@@ -1,12 +1,12 @@
 ---
 name: mermaid-diagram
 description: Create, edit, and regenerate Mermaid architecture diagrams for the README and website. Use when the user asks to create, update, or regenerate diagrams.
-allowed-tools: Bash(mise:*), Bash(mmdc:*), Read, Write, Edit, Glob
+allowed-tools: Bash(mise:*), Bash(node:*), Read, Write, Edit, Glob
 ---
 
 # Mermaid Diagrams
 
-Architecture diagrams are authored as Mermaid `.mmd` files and rendered to SVGs for the static website when it is deployed. The README uses inline mermaid code blocks (rendered natively by GitHub).
+Architecture diagrams are authored as Mermaid `.mmd` files and rendered to SVGs for the static website with [pele](https://github.com/obsidianmd/pele). The README uses inline mermaid code blocks (rendered natively by GitHub).
 
 ## Source files
 
@@ -15,81 +15,44 @@ Architecture diagrams are authored as Mermaid `.mmd` files and rendered to SVGs 
 | `web/arch-explicit.mmd` | Explicit proxy mode diagram |
 | `web/arch-transparent.mmd` | Transparent proxy mode diagram |
 | `web/arch-dns.mmd` | DNS resolver mode diagram |
-| `web/mermaid-config.json` | Custom theme matching the website palette |
+| `web/arch-*.svg` | Rendered output, committed |
+| `tools/diagrams/render.mjs` | Renderer and theme matching the website palette |
 
-The `.mmd` files are the **source of truth**. The `.svg` files are generated artifacts: they are gitignored and never committed. The Pages deploy (`.github/workflows/pages.yml`) renders them from the `.mmd` sources, and CI only checks that every `.mmd` renders. The README contains the same mermaid syntax inline as fenced code blocks.
+The `.mmd` files are the **source of truth**. The `.svg` files are generated from them and committed; never edit them by hand. CI fails if they are out of date. The README contains the same mermaid syntax inline as fenced code blocks.
 
 When updating a diagram, update **both** the `.mmd` file and the corresponding mermaid code block in `README.md`.
 
-## Tool setup
-
-The mermaid CLI (`mmdc`) is installed via mise:
-
-```toml
-# mise.toml
-"npm:@mermaid-js/mermaid-cli" = "12.2.0" # keep in sync with .github/workflows/{ci,pages}.yml
-```
-
-Ensure it's installed:
-
-```bash
-mise install
-```
-
 ## Generating SVGs
 
-SVGs are only needed locally to preview `web/index.html`; don't commit them. Regenerate all of them with `mise run diagrams`, or a single diagram:
-
 ```bash
-mise exec -- mmdc \
-  -i web/arch-explicit.mmd \
-  -o web/arch-explicit.svg \
-  -c web/mermaid-config.json \
-  -b transparent
+mise run diagrams           # write web/arch-*.svg
+mise run diagrams --check   # only verify they are up to date (what CI runs)
 ```
 
-Generate all three:
-
-```bash
-for mode in explicit transparent dns; do
-  mise exec -- mmdc \
-    -i "web/arch-${mode}.mmd" \
-    -o "web/arch-${mode}.svg" \
-    -c web/mermaid-config.json \
-    -b transparent
-done
-```
+This installs pele from `tools/diagrams/package-lock.json` (pinned, no install scripts) and needs Node, not a browser. To upgrade pele, change the exact version in `tools/diagrams/package.json`, run `npm install --package-lock-only --ignore-scripts` there, re-render, and review the SVG diff.
 
 ## Previewing
 
-To visually inspect a diagram, render to PNG in `tmp/`:
+Screenshot an SVG into `tmp/`, then use the Read tool on the PNG:
 
 ```bash
-mise exec -- mmdc \
-  -i web/arch-explicit.mmd \
-  -o tmp/arch-explicit.png \
-  -c web/mermaid-config.json \
-  -b transparent
+google-chrome --headless --window-size=900,500 --screenshot="$PWD/tmp/arch-explicit.png" "file://$PWD/web/arch-explicit.svg"
 ```
-
-Then use the Read tool on the PNG to see the result.
 
 ## Custom theme
 
-The file `web/mermaid-config.json` defines a custom Mermaid theme that matches the website's color palette:
+`THEME` in `tools/diagrams/render.mjs` sets pele's CSS variables to match the website's palette. The values are written into each SVG, because the site loads them through `<img>` and page CSS can't reach them:
 
-| Theme variable | Value | Maps to site variable |
-|---------------|-------|----------------------|
-| `primaryColor` | `#12121a` | `--bg-card` |
-| `primaryBorderColor` | `#00ff41` | `--green` / `--accent` |
-| `primaryTextColor` | `#c8c8d0` | `--text` |
-| `lineColor` | `#00e5ff` | `--cyan` |
-| `clusterBkg` | `rgba(0,255,65,0.06)` | `--accent-glow` |
-| `clusterBorder` | `rgba(0,255,65,0.3)` | green with transparency |
-| `background` | `transparent` | sits on site's `--bg` |
-| `fontFamily` | `monospace` | `--font-mono` |
+| pele variable | Value | Used for |
+|---------------|-------|----------|
+| `--pele-bg` | `#12121a` | behind edge labels (site `--bg-card`) |
+| `--pele-fg`, `--pele-muted` | `#c8c8d0` | text, group titles (site `--text`) |
+| `--pele-line`, `--pele-accent` | `#00e5ff` | arrows (site `--cyan`) |
+| `--pele-surface` | `#12121a` | node fill |
+| `--pele-surface-alt` | `rgba(0,255,65,0.12)` | group fill (drawn at half opacity) |
+| `--pele-border` | `#00ff41` | node and group borders (site `--green`) |
 
-If the website palette changes, update `mermaid-config.json` to match.
+If the website palette changes, update `THEME` and re-render.
 
 ## Mermaid syntax quick reference
 
@@ -130,7 +93,7 @@ The generated SVGs are referenced in `web/index.html` as `<img>` tags inside `.a
 </div>
 ```
 
-The SVGs have a transparent background and use colors from `mermaid-config.json` that match the site's dark theme. No additional CSS styling is needed.
+The SVGs have a transparent background and use colors from `render.mjs` that match the site's dark theme. No additional CSS styling is needed.
 
 ## README integration
 
@@ -149,17 +112,17 @@ GitHub renders these natively. The syntax should match the `.mmd` files exactly.
 ## Workflow: editing a diagram
 
 1. Edit the `.mmd` source file in `web/`
-2. Generate a preview PNG: `mise exec -- mmdc -i web/arch-foo.mmd -o tmp/arch-foo.png -c web/mermaid-config.json -b transparent`
-3. Inspect the PNG with the Read tool
+2. Run `mise run diagrams`
+3. Preview it (see above) and inspect the PNG with the Read tool
 4. Iterate until it looks right
 5. Update the matching mermaid code block in `README.md`
 6. If adding a new diagram, add an `<img>` tag in `web/index.html`
-7. Commit the `.mmd` change only. The SVG is built at deploy time
+7. Commit the `.mmd` and `.svg` together
 
 ## Adding a new diagram
 
 1. Create `web/arch-newmode.mmd` with the mermaid source
-2. Preview it locally with `mise run diagrams` (generates the gitignored SVG)
+2. Run `mise run diagrams` to generate the SVG, and commit both files
 3. Add to `web/index.html` inside the `.arch-modes` grid:
    ```html
    <div class="arch-mode-card">

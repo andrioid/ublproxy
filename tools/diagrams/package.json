@@ -1,0 +1,13 @@
+{
+  "name": "ublproxy-diagrams",
+  "private": true,
+  "type": "module",
+  "description": "Renders web/arch-*.mmd to SVG for the website",
+  "scripts": {
+    "render": "node render.mjs",
+    "check": "node render.mjs --check"
+  },
+  "dependencies": {
+    "pele": "1.13.0"
+  }
+}
