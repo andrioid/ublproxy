@@ -16,6 +16,7 @@ mise install    # installs Go 1.25
 mise run build  # build the binary
 mise run test   # run all tests
 mise run dev    # build and start the proxy
+mise run diagrams  # re-render web/arch-*.svg after editing a .mmd file (needs Node)
 ```
 
 Pass flags through to the underlying command with `--`:
