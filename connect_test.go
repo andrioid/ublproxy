@@ -159,16 +159,14 @@ func (h *logHook) Handle(ctx context.Context, r slog.Record) error {
 func checkTrippedWhenLogged(t *testing.T, message string, tracker *handshakeTracker, clientIP, host string, connect func() error) {
 	t.Helper()
 	var logged, tripped atomic.Bool
-	original := slog.Default()
-	defer slog.SetDefault(original)
-	slog.SetDefault(slog.New(&logHook{
+	defer replaceLogger(&logHook{
 		Handler: slog.NewTextHandler(io.Discard, nil),
 		message: message,
 		fn: func() {
 			logged.Store(true)
 			tripped.Store(tracker.IsTripped(clientIP, host))
 		},
-	}))
+	})()
 
 	if err := connect(); err == nil {
 		t.Fatal("connection should be intercepted and rejected")
