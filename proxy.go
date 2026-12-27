@@ -30,8 +30,8 @@ type proxyHandler struct {
 	// activityLog records recent proxy events for the activity feed.
 	activityLog *ActivityLog
 
-	// handshakeTracker detects cert-pinned hosts via repeated TLS
-	// handshake failures and auto-switches them to passthrough.
+	// handshakeTracker detects clients that reject our certificate for a
+	// host (e.g. cert pinning) and auto-switches them to passthrough.
 	handshakeTracker *handshakeTracker
 
 	// baselineRules are the always-active rules loaded from --blocklist

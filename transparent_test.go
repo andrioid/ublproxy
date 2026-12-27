@@ -891,3 +891,71 @@ func TestTransparentHTTPBlockRecordsRule(t *testing.T) {
 	}
 	t.Fatal("no blocked activity entry recorded")
 }
+
+// remoteAddrConn overrides the client address seen by the proxy.
+type remoteAddrConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c *remoteAddrConn) RemoteAddr() net.Addr { return c.remote }
+
+// connectAs attempts a TLS handshake through the transparent proxy as
+// clientIP and waits for the proxy to finish with the connection.
+func (e *transparentTestEnv) connectAs(t *testing.T, clientIP, sni string, roots *x509.CertPool) error {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := e.proxyListener.Accept()
+		if err != nil {
+			t.Errorf("accept: %v", err)
+			return
+		}
+		client := &remoteAddrConn{Conn: conn, remote: &net.TCPAddr{IP: net.ParseIP(clientIP), Port: 12345}}
+		handleTransparentTLSConn(client, e.proxy, e.certs, e.portalHost, nil, e.trustTracker)
+	}()
+
+	conn, err := net.DialTimeout("tcp", e.proxyListener.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	err = tls.Client(conn, &tls.Config{ServerName: sni, RootCAs: roots}).Handshake()
+	conn.Close()
+	<-done
+	return err
+}
+
+func TestTransparentPassesThroughAfterFirstRejection(t *testing.T) {
+	env := startTransparentTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), nil)
+	env.proxy.handshakeTracker = newHandshakeTracker(env.portalHost, nil)
+	const host = "pinned.test"
+
+	autoPassthroughs := func() (ips []string) {
+		for _, entry := range env.proxy.activityLog.Recent(100) {
+			if entry.Type == string(ActivityAutoPassthrough) && entry.Host == host {
+				ips = append(ips, entry.IP)
+			}
+		}
+		return ips
+	}
+
+	if err := env.connectAs(t, "192.0.2.1", host, env.upstreamPool); err == nil {
+		t.Fatal("first connection should be intercepted and rejected")
+	}
+	if got := autoPassthroughs(); len(got) != 0 {
+		t.Fatalf("first connection was passed through: %v", got)
+	}
+
+	// pinned.test:443 does not exist, so the retry can't complete. The
+	// activity log shows whether the proxy chose passthrough.
+	env.connectAs(t, "192.0.2.1", host, env.upstreamPool)
+	if got := autoPassthroughs(); len(got) != 1 || got[0] != "192.0.2.1" {
+		t.Errorf("retry should be passed through, got auto-passthrough for %v", got)
+	}
+
+	if err := env.connectAs(t, "192.0.2.2", host, env.caPool); err != nil {
+		t.Errorf("another client should still be intercepted: %v", err)
+	}
+}

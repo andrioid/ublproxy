@@ -314,10 +314,12 @@ graph TB
         BLK -->|Yes| CLOSE["Close connection"]
         BLK -->|No| EXC{"Excepted?"}
         EXC -->|"@@"| PASS["Passthrough<br/>(raw TCP relay)"]
-        EXC -->|No| MITM["MITM<br/>(generate cert)"]
+        EXC -->|No| AUTO{"Client recently rejected<br/>cert for this host?"}
+        AUTO -->|Yes| PASS
+        AUTO -->|No| MITM["MITM<br/>(generate cert)"]
         MITM --> HS{"TLS handshake<br/>succeeds?"}
         HS -->|Yes| TRUST["Mark trusted +<br/>proxy requests"]
-        HS -->|No| DROP["Close<br/>(client doesn't trust CA)"]
+        HS -->|No| DROP["Close + record failure<br/>(no CA or cert-pinned)"]
     end
 
     DEV -->|":80"| NAT
@@ -441,6 +443,10 @@ Once the CA certificate is installed and the device makes a successful HTTPS con
 ### Passthrough behavior
 
 Passthrough (`@@||domain^`) works the same as in explicit mode. The proxy extracts the SNI hostname from the TLS ClientHello, checks exception rules, and relays the raw TCP connection to the upstream server without MITM.
+
+Passthrough also turns on automatically, in both modes, when a device rejects the proxy's certificate for a host, as certificate-pinned apps do. The first connection fails, and that device's later connections to the host pass through for an hour. Dropped connections and timeouts only count after three failures within 10 minutes. Other devices are not affected.
+
+A device without the CA certificate also rejects the proxy's certificate, so hosts it visits before setup pass through unfiltered. This is cleared the first time the device completes an intercepted HTTPS connection after installing the CA.
 
 ### Limitations
 

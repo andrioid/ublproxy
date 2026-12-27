@@ -1,157 +1,212 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"testing"
 	"time"
 )
 
-func TestBelowThresholdDoesNotTrip(t *testing.T) {
-	tr := newHandshakeTracker("portal.local", nil)
+const (
+	phone      = "192.0.2.1"
+	laptop     = "192.0.2.2"
+	pinnedHost = "pinned.example.com"
+)
 
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
+var (
+	// crypto/tls reports an alert sent by the peer in this form.
+	errRejected = &net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}
+	errDropped  = io.EOF
+)
 
-	if tr.IsTripped("pinned.example.com") {
-		t.Error("expected not tripped after only 2 failures")
+// age moves a record's timestamps into the past.
+func (t *handshakeTracker) age(clientIP, host string, d time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec := t.failures[handshakeKey{clientIP, host}]
+	rec.firstSeen = rec.firstSeen.Add(-d)
+	if !rec.trippedAt.IsZero() {
+		rec.trippedAt = rec.trippedAt.Add(-d)
 	}
 }
 
-func TestThresholdReachedTrips(t *testing.T) {
-	tr := newHandshakeTracker("portal.local", nil)
-
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-	tripped := tr.RecordFailure("pinned.example.com")
-
-	if !tripped {
-		t.Error("expected RecordFailure to return true when breaker trips")
-	}
-	if !tr.IsTripped("pinned.example.com") {
-		t.Error("expected host to be tripped after 3 failures")
-	}
-}
-
-func TestWindowExpiryResetsCounter(t *testing.T) {
-	tr := newHandshakeTracker("portal.local", nil)
-
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-
-	// Simulate window expiry by backdating firstSeen
-	tr.mu.Lock()
-	tr.failures["pinned.example.com"].firstSeen = time.Now().Add(-handshakeFailureWindow - time.Second)
-	tr.mu.Unlock()
-
-	// This failure should start a new window, not accumulate
-	tr.RecordFailure("pinned.example.com")
-
-	if tr.IsTripped("pinned.example.com") {
-		t.Error("expected not tripped after window expired and only 1 new failure")
+func TestRejectionTripsImmediately(t *testing.T) {
+	for name, err := range map[string]error{
+		"alert":         errRejected,
+		"wrapped alert": fmt.Errorf("handshake: %w", errRejected),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := newHandshakeTracker("portal.local", nil)
+			if !tr.RecordFailure(phone, pinnedHost, err) {
+				t.Error("RecordFailure should report the trip")
+			}
+			if !tr.IsTripped(phone, pinnedHost) {
+				t.Error("one rejection should trip")
+			}
+		})
 	}
 }
 
-func TestTrippedTTLExpires(t *testing.T) {
-	tr := newHandshakeTracker("portal.local", nil)
-
-	// Trip the breaker
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-
-	if !tr.IsTripped("pinned.example.com") {
-		t.Fatal("expected tripped")
-	}
-
-	// Simulate TTL expiry
-	tr.mu.Lock()
-	tr.failures["pinned.example.com"].trippedAt = time.Now().Add(-handshakeTrippedTTL - time.Second)
-	tr.mu.Unlock()
-
-	if tr.IsTripped("pinned.example.com") {
-		t.Error("expected not tripped after TTL expired")
+func TestDroppedConnectionsNeedThreeFailures(t *testing.T) {
+	for name, err := range map[string]error{
+		"eof":     errDropped,
+		"timeout": &net.OpError{Op: "read", Err: errors.New("i/o timeout")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := newHandshakeTracker("portal.local", nil)
+			tr.RecordFailure(phone, pinnedHost, err)
+			tr.RecordFailure(phone, pinnedHost, err)
+			if tr.IsTripped(phone, pinnedHost) {
+				t.Fatal("two drops should not trip")
+			}
+			if !tr.RecordFailure(phone, pinnedHost, err) || !tr.IsTripped(phone, pinnedHost) {
+				t.Error("the third drop should trip")
+			}
+		})
 	}
 }
 
-func TestSuccessClearsAllState(t *testing.T) {
+func TestDropsOutsideWindowDoNotAccumulate(t *testing.T) {
 	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordFailure(phone, pinnedHost, errDropped)
+	tr.RecordFailure(phone, pinnedHost, errDropped)
+	tr.age(phone, pinnedHost, handshakeFailureWindow+time.Second)
+	tr.RecordFailure(phone, pinnedHost, errDropped)
 
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-
-	tr.RecordSuccess("pinned.example.com")
-
-	// A single new failure should not trip (counter was reset)
-	tr.RecordFailure("pinned.example.com")
-	if tr.IsTripped("pinned.example.com") {
-		t.Error("expected not tripped after success cleared state")
+	if tr.IsTripped(phone, pinnedHost) {
+		t.Error("drops from an earlier window should not count")
 	}
 }
 
-func TestDifferentHostsIndependent(t *testing.T) {
+func TestTripIsLimitedToClientAndHost(t *testing.T) {
 	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordFailure(phone, pinnedHost, errRejected)
 
-	tr.RecordFailure("host-a.example.com")
-	tr.RecordFailure("host-a.example.com")
-	tr.RecordFailure("host-a.example.com")
-
-	if tr.IsTripped("host-b.example.com") {
-		t.Error("failures on host-a should not trip host-b")
+	if tr.IsTripped(laptop, pinnedHost) {
+		t.Error("a trip should not affect other clients")
 	}
-	if !tr.IsTripped("host-a.example.com") {
-		t.Error("host-a should be tripped")
+	if tr.IsTripped(phone, "other.example.com") {
+		t.Error("a trip should not affect other hosts")
 	}
 }
 
-func TestPreviouslyTrippedHostRetripsOnSingleFailure(t *testing.T) {
+func TestSuccessClearsCountButKeepsActiveTrip(t *testing.T) {
 	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordSuccess(phone, "other.example.com") // client already trusts the CA
 
-	// Trip the breaker
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-	tr.RecordFailure("pinned.example.com")
-
-	// Expire the TTL (this should set prevTripped=true)
-	tr.mu.Lock()
-	tr.failures["pinned.example.com"].trippedAt = time.Now().Add(-handshakeTrippedTTL - time.Second)
-	tr.mu.Unlock()
-
-	// Confirm it's no longer tripped
-	if tr.IsTripped("pinned.example.com") {
-		t.Fatal("expected not tripped after TTL expired")
+	tr.RecordFailure(phone, pinnedHost, errDropped)
+	tr.RecordFailure(phone, pinnedHost, errDropped)
+	tr.RecordSuccess(phone, pinnedHost)
+	tr.RecordFailure(phone, pinnedHost, errDropped)
+	if tr.IsTripped(phone, pinnedHost) {
+		t.Error("success should reset the failure count")
 	}
 
-	// A single failure should re-trip immediately
-	tripped := tr.RecordFailure("pinned.example.com")
-	if !tripped {
-		t.Error("expected RecordFailure to return true for previously tripped host")
-	}
-	if !tr.IsTripped("pinned.example.com") {
-		t.Error("expected re-tripped after single failure on previously tripped host")
+	tr.RecordFailure(phone, pinnedHost, errRejected)
+	tr.RecordSuccess(phone, pinnedHost)
+	if !tr.IsTripped(phone, pinnedHost) {
+		t.Error("success should not undo an active trip")
 	}
 }
 
-func TestExcludedHostNeverTrips(t *testing.T) {
+func TestFirstSuccessClearsTripsFromBeforeCAInstall(t *testing.T) {
 	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordFailure(phone, "a.example.com", errRejected)
+	tr.RecordFailure(phone, "b.example.com", errRejected)
+	tr.RecordFailure(laptop, "a.example.com", errRejected)
 
-	for range 10 {
-		tr.RecordFailure("portal.local")
+	tr.RecordSuccess(phone, "c.example.com")
+
+	if tr.IsTripped(phone, "a.example.com") || tr.IsTripped(phone, "b.example.com") {
+		t.Error("the client's first success should clear its trips")
+	}
+	if !tr.IsTripped(laptop, "a.example.com") {
+		t.Error("another client's trip should remain")
 	}
 
-	if tr.IsTripped("portal.local") {
-		t.Error("portal host should never be tripped")
+	tr.RecordFailure(phone, "a.example.com", errRejected)
+	tr.RecordSuccess(phone, "c.example.com")
+	if !tr.IsTripped(phone, "a.example.com") {
+		t.Error("later successes should not clear trips")
 	}
 }
 
-func TestExcludedIPNeverTrips(t *testing.T) {
-	lanIP := net.ParseIP("192.168.1.100")
-	tr := newHandshakeTracker("portal.local", []net.IP{lanIP})
+// A browser user can click through the portal's certificate warning, so
+// reaching the portal doesn't show that the CA is installed.
+func TestPortalSuccessDoesNotClearTrips(t *testing.T) {
+	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordFailure(phone, pinnedHost, errRejected)
+	tr.RecordSuccess(phone, "portal.local")
 
-	for range 10 {
-		tr.RecordFailure("192.168.1.100")
+	if !tr.IsTripped(phone, pinnedHost) {
+		t.Error("a portal handshake should not clear trips")
+	}
+}
+
+func TestExpiredTrip(t *testing.T) {
+	expired := func() *handshakeTracker {
+		tr := newHandshakeTracker("portal.local", nil)
+		tr.RecordSuccess(phone, "other.example.com")
+		tr.RecordFailure(phone, pinnedHost, errRejected)
+		tr.age(phone, pinnedHost, handshakeTrippedTTL+time.Second)
+		return tr
 	}
 
-	if tr.IsTripped("192.168.1.100") {
-		t.Error("portal IP should never be tripped")
+	t.Run("is intercepted again", func(t *testing.T) {
+		if expired().IsTripped(phone, pinnedHost) {
+			t.Error("trip should expire")
+		}
+	})
+	t.Run("re-trips on one drop", func(t *testing.T) {
+		tr := expired()
+		if !tr.RecordFailure(phone, pinnedHost, errDropped) || !tr.IsTripped(phone, pinnedHost) {
+			t.Error("one failure of any kind should re-trip")
+		}
+	})
+	t.Run("is forgotten after success", func(t *testing.T) {
+		tr := expired()
+		tr.RecordSuccess(phone, pinnedHost)
+		tr.RecordFailure(phone, pinnedHost, errDropped)
+		if tr.IsTripped(phone, pinnedHost) {
+			t.Error("success should clear an expired trip")
+		}
+	})
+	t.Run("is forgotten after the memory period", func(t *testing.T) {
+		tr := expired()
+		tr.age(phone, pinnedHost, handshakeTrippedMemory)
+		tr.RecordFailure(phone, pinnedHost, errDropped)
+		if tr.IsTripped(phone, pinnedHost) {
+			t.Error("an old trip should not cause a re-trip")
+		}
+	})
+}
+
+func TestStaleRecordsArePruned(t *testing.T) {
+	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordFailure(phone, "dropped.example.com", errDropped)
+	tr.RecordFailure(phone, "old-trip.example.com", errRejected)
+	tr.RecordFailure(phone, "active-trip.example.com", errRejected)
+	tr.age(phone, "dropped.example.com", handshakeFailureWindow+time.Second)
+	tr.age(phone, "old-trip.example.com", handshakeTrippedMemory+time.Second)
+
+	tr.lastPrune = time.Now().Add(-handshakePruneInterval - time.Second)
+	tr.RecordFailure(phone, "new.example.com", errDropped)
+
+	if len(tr.failures) != 2 {
+		t.Errorf("got %d records, want the active trip and the new failure", len(tr.failures))
+	}
+	if !tr.IsTripped(phone, "active-trip.example.com") {
+		t.Error("active trip should survive pruning")
+	}
+}
+
+func TestPortalNeverTrips(t *testing.T) {
+	tr := newHandshakeTracker("portal.local", []net.IP{net.ParseIP("192.168.1.100")})
+	for _, host := range []string{"portal.local", "192.168.1.100", "localhost"} {
+		if tr.RecordFailure(phone, host, errRejected) || tr.IsTripped(phone, host) {
+			t.Errorf("%s should never trip", host)
+		}
 	}
 }
