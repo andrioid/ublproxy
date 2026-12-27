@@ -12,14 +12,29 @@ import (
 	"ublproxy/internal/store"
 )
 
-// ONB-04, SEC-06: restarting and connectivity probes never renew setup
-// memory, and it cannot supply a session, privileges or filtering exemptions.
-func TestSetupMemoryRestartExpiryIsolation(t *testing.T) {
+// A clean checkout has no gitignored tmp directory. Create it before
+// allocating test databases, keeping all artifacts inside the project.
+func setupMemoryTempDir(t *testing.T) string {
+	t.Helper()
+	if err := os.MkdirAll("tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
 	dir, err := os.MkdirTemp("tmp", "setup-memory-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+// ONB-04, SEC-06: restarting and connectivity probes never renew setup
+// memory, and it cannot supply a session, privileges or filtering exemptions.
+func TestSetupMemoryRestartExpiryIsolation(t *testing.T) {
+	dir := setupMemoryTempDir(t)
 	path := filepath.Join(dir, "proxy.db")
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	open := func() *store.Store {
@@ -89,11 +104,7 @@ func TestSetupMemoryRestartExpiryIsolation(t *testing.T) {
 // Only intercepted success can write or renew setup memory. Portal TLS and
 // rejected MITM handshakes must not suppress a new device's setup prompt.
 func TestSetupMemoryTLSOnly(t *testing.T) {
-	dir, err := os.MkdirTemp("tmp", "setup-tls-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := setupMemoryTempDir(t)
 	db, err := store.Open(filepath.Join(dir, "proxy.db"))
 	if err != nil {
 		t.Fatal(err)
