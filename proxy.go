@@ -44,6 +44,11 @@ type proxyHandler struct {
 	// Loaded lazily on first proxied request for that user.
 	userRules sync.Map // credential ID -> *blocklist.RuleSet
 
+	// Guard cache publication and invalidation together. Never hold this lock
+	// while loading rules: a slow subscription must not delay other users.
+	userRulesMu       sync.Mutex
+	userRulesVersions map[string]uint64
+
 	// blocklistSources are the static blocklist file paths/URLs loaded at
 	// startup (from CLI --blocklist flags).
 	blocklistSources []string
@@ -80,17 +85,30 @@ func (p *proxyHandler) getUserRules(credentialID string) *blocklist.RuleSet {
 		return nil
 	}
 
-	if cached, ok := p.userRules.Load(credentialID); ok {
-		return cached.(*blocklist.RuleSet)
-	}
+	for {
+		p.userRulesMu.Lock()
+		if cached, ok := p.userRules.Load(credentialID); ok {
+			p.userRulesMu.Unlock()
+			return cached.(*blocklist.RuleSet)
+		}
+		version := p.userRulesVersions[credentialID]
+		p.userRulesMu.Unlock()
 
-	if p.store == nil {
-		return nil
-	}
+		if p.store == nil {
+			return nil
+		}
+		rs := p.loadUserRules(credentialID)
 
-	rs := p.loadUserRules(credentialID)
-	p.userRules.Store(credentialID, rs)
-	return rs
+		p.userRulesMu.Lock()
+		if p.userRulesVersions[credentialID] == version {
+			p.userRules.Store(credentialID, rs)
+			p.userRulesMu.Unlock()
+			return rs
+		}
+		p.userRulesMu.Unlock()
+		// A mutation completed during this load. Retry its current state rather
+		// than publishing the old snapshot after the invalidation (RULE-05).
+	}
 }
 
 // loadUserRules builds a RuleSet from a user's DB rules and subscriptions.
@@ -126,6 +144,12 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 // invalidateUserRules evicts the cached RuleSet for a user so it will be
 // reloaded from the database on the next proxied request.
 func (p *proxyHandler) invalidateUserRules(credentialID string) {
+	p.userRulesMu.Lock()
+	defer p.userRulesMu.Unlock()
+	if p.userRulesVersions == nil {
+		p.userRulesVersions = make(map[string]uint64)
+	}
+	p.userRulesVersions[credentialID]++
 	p.userRules.Delete(credentialID)
 }
 
@@ -358,8 +382,10 @@ func (p *proxyHandler) loadBlocklistSource(rs *blocklist.RuleSet, src string) er
 // available and fresh. Downloads and caches when stale or missing.
 func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error {
 	// Try cache first
+	var cached *store.CachedBlocklist
 	if p.store != nil {
-		cached, err := p.store.GetCachedBlocklist(url)
+		var err error
+		cached, err = p.store.GetCachedBlocklist(url)
 		if err == nil && cached != nil && time.Since(cached.FetchedAt) < blocklistCacheTTL {
 			return rs.LoadReader(strings.NewReader(string(cached.Content)))
 		}
@@ -381,8 +407,14 @@ func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error
 
 	// Save to cache
 	if p.store != nil {
-		if cacheErr := p.store.SetCachedBlocklist(url, content); cacheErr != nil {
+		if saved, cacheErr := p.store.CacheBlocklistDownload(url, content, cached); cacheErr != nil {
 			slog.Warn("reload: failed to cache", "url", url, "err", cacheErr)
+		} else if !saved {
+			// A refresh or another load won while we downloaded. Use that copy
+			// rather than returning or caching the older response (RULE-05).
+			if current, err := p.store.GetCachedBlocklist(url); err == nil && current != nil {
+				content = current.Content
+			}
 		}
 	}
 

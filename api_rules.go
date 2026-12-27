@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -135,14 +134,9 @@ func (a *apiHandler) handlePatchRule(w http.ResponseWriter, r *http.Request, pat
 // credential ID whose rules changed so only that user's cache is invalidated.
 func (a *apiHandler) triggerReload(credentialID string) {
 	if a.onRulesChanged != nil {
-		go func() {
-			defer func() {
-				if r := recover(); r != nil {
-					slog.Error("panic in onRulesChanged", "err", r)
-				}
-			}()
-			a.onRulesChanged(credentialID)
-		}()
+		// Invalidation is cheap and must finish before the mutation response.
+		// Actual rule loading stays lazy, outside the API request.
+		a.onRulesChanged(credentialID)
 	}
 }
 

@@ -115,7 +115,7 @@ mise run dev -- --blocklist examples/is.rules --blocklist examples/dk.rules
 
 ### Using remote blocklists
 
-The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the cached copy is used, unless "Refresh all" in the portal has cleared it (issue #18).
+The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the last good cached copy is used. "Refresh all" in the portal downloads only the requesting user's enabled subscriptions and preserves failed downloads and unrelated cache entries.
 
 ```sh
 mise run dev -- --blocklist https://easylist.to/easylist/easylist.txt --blocklist examples/dk.rules
@@ -169,6 +169,8 @@ go test -v ./...
 ```
 
 Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
+
+The subscription cache regression tests in `subscription_cache_test.go` use channels to pause downloads while subscriptions change or refresh completes. Per-user cache versions guard rule publication; invalidation finishes before mutation responses, and rule loading runs without holding the publication lock. Each persisted URL cache entry also has a revision: lazy downloads replace an entry only if its revision still matches the snapshot from before the download, so an older response cannot overwrite a completed refresh, even if its content and timestamp are identical. Existing databases gain this column automatically. Refreshes update the shared URL cache but invalidate only the requesting user's in-memory rules; other users and baseline rules keep their loaded snapshots until their normal reload.
 
 ## Website images
 

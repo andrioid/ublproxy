@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -141,11 +142,26 @@ func (a *apiHandler) handlePatchSubscription(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// handleRefreshSubscriptions forces re-download of all cached blocklists.
+// handleRefreshSubscriptions refreshes only this user's enabled lists. Keep
+// last good copies on failure, including when another user shares a URL (REL-02).
 func (a *apiHandler) handleRefreshSubscriptions(w http.ResponseWriter, r *http.Request, sess *store.Session) {
-	if err := a.store.ClearBlocklistCache(); err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to clear cache"})
+	urls, err := a.store.ListEnabledSubscriptionURLs(sess.CredentialID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to list subscriptions"})
 		return
+	}
+	for _, url := range urls {
+		content, err := downloadBlocklist(url)
+		if err != nil {
+			slog.Warn("refresh: keeping cached list", "url", url, "err", err)
+			continue
+		}
+		if err := a.store.SetCachedBlocklist(url, content); err != nil {
+			// Publish any other successfully refreshed lists even on a DB error.
+			a.triggerReload(sess.CredentialID)
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to cache subscription"})
+			return
+		}
 	}
 
 	a.triggerReload(sess.CredentialID)
