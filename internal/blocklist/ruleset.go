@@ -886,17 +886,20 @@ func (rs *RuleSet) ShouldBlockByHeader(rawURL string, ctx MatchContext, respHead
 	return blocked
 }
 
-// MatchesHeaderException checks the existing header-exception URL and type
-// semantics independently of blocking rules, so personal exceptions can also
-// override the baseline. Safe to call on a nil receiver.
-func (rs *RuleSet) MatchesHeaderException(rawURL string, ctx MatchContext) bool {
+// headerRuleExcepted checks one candidate filter. Only bare $header is a
+// blanket exception; named exceptions target the same parsed header predicate.
+// Value includes regex delimiters, so a literal, regex and negation remain
+// distinct even if they happen to match the same response value.
+func (rs *RuleSet) headerRuleExcepted(header *HeaderOpt, rawURL, lowerURL string, ctx MatchContext) bool {
 	if rs == nil {
 		return false
 	}
-	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := ctx.normalized()
 	for _, exc := range rs.headerExceptions {
-		if exc.matchWithContextLower(rawURL, lowerURL, lowerCtx) {
+		h := exc.options.Header
+		if h.Name != "" && (h.Name != header.Name || h.Value != header.Value || h.Negated != header.Negated) {
+			continue
+		}
+		if exc.matchWithContextLower(rawURL, lowerURL, ctx) {
 			return true
 		}
 	}
@@ -906,16 +909,27 @@ func (rs *RuleSet) MatchesHeaderException(rawURL string, ctx MatchContext) bool 
 // MatchHeaderBlockingRule is like ShouldBlockByHeader but returns the original
 // matching filter for logs and Activity. Safe to call on a nil receiver.
 func (rs *RuleSet) MatchHeaderBlockingRule(rawURL string, ctx MatchContext, respHeaders http.Header) (string, bool) {
-	if rs == nil || len(rs.headerRules) == 0 || rs.MatchesHeaderException(rawURL, ctx) {
+	return rs.MatchHeaderBlockingRuleWithExceptions(rawURL, ctx, respHeaders, nil)
+}
+
+// MatchHeaderBlockingRuleWithExceptions also applies a higher-priority layer's
+// exceptions to each candidate. Cancelling one filter must not stop evaluation
+// of unrelated filters. Neither ruleset is modified. Safe on a nil receiver.
+func (rs *RuleSet) MatchHeaderBlockingRuleWithExceptions(rawURL string, ctx MatchContext, respHeaders http.Header, overrides *RuleSet) (string, bool) {
+	if rs == nil {
 		return "", false
 	}
 	lowerURL := strings.ToLower(rawURL)
 	lowerCtx := ctx.normalized()
 	for _, rule := range rs.headerRules {
-		if rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) &&
-			headerMatchesOpt(rule.options.Header, respHeaders.Values(rule.options.Header.Name)) {
-			return rule.raw, true
+		h := rule.options.Header
+		if !rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) || !headerMatchesOpt(h, respHeaders.Values(h.Name)) {
+			continue
 		}
+		if rs.headerRuleExcepted(h, rawURL, lowerURL, lowerCtx) || overrides.headerRuleExcepted(h, rawURL, lowerURL, lowerCtx) {
+			continue
+		}
+		return rule.raw, true
 	}
 	return "", false
 }

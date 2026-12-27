@@ -259,18 +259,15 @@ func (p *proxyHandler) shouldBlockByHeader(clientIP, rawURL string, ctx blocklis
 	return blocked
 }
 
-// headerBlockingRule applies personal exceptions before either layer's blocks.
+// headerBlockingRule applies personal exceptions to matching filters in either layer.
 // Neither RuleSet is modified: other users and guests retain baseline filtering.
 func (p *proxyHandler) headerBlockingRule(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) (string, bool) {
 	baseline := p.getBaselineRules()
 	userRS := p.getUserRules(p.credentialForIP(clientIP))
-	if userRS.MatchesHeaderException(rawURL, ctx) {
-		return "", false
-	}
 	if rule, ok := userRS.MatchHeaderBlockingRule(rawURL, ctx, respHeaders); ok {
 		return rule, true
 	}
-	return baseline.MatchHeaderBlockingRule(rawURL, ctx, respHeaders)
+	return baseline.MatchHeaderBlockingRuleWithExceptions(rawURL, ctx, respHeaders, userRS)
 }
 
 // applyModifierHeaders collects $csp and $permissions header values from

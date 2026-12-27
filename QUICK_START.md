@@ -170,7 +170,9 @@ The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad
 
 ## Custom rules
 
-Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Header exceptions retain their URL and request-type matching. Baseline exceptions do not suppress independent personal blocks or scriptlets.
+Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
+
+Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.
 
 After ublproxy restarts, a user's own rules apply again once they open the portal on that device. They don't need to sign in again.
 

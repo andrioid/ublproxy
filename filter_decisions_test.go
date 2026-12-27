@@ -153,3 +153,95 @@ func TestPersonalBlocksSurviveBaselineExceptions(t *testing.T) {
 		t.Error("baseline exception suppressed personal scriptlet")
 	}
 }
+
+// RULE-01, RULE-04, ADM-05: named exceptions cancel only their target filter,
+// and matching continues to the actual winning block in either rule layer.
+func TestNamedHeaderExceptionScope(t *testing.T) {
+	for _, layer := range []string{"baseline", "personal", "cross"} {
+		t.Run(layer, func(t *testing.T) {
+			for _, tc := range []struct {
+				name      string
+				blocks    []string
+				exception string
+				want      string
+			}{
+				{"unrelated name", []string{"*$header=x-ad"}, "@@||example.com^$header=x-other", "*$header=x-ad"},
+				{"matching name", []string{"*$header=x-ad"}, "@@||example.com^$header=x-ad", ""},
+				{"blanket", []string{"*$header=x-ad", "*$header=x-other"}, "@@||example.com^$header", ""},
+				{"wrong domain", []string{"*$header=x-ad"}, "@@||other.com^$header=x-ad", "*$header=x-ad"},
+				{"wrong type", []string{"*$header=x-ad"}, "@@||example.com^$image,header=x-ad", "*$header=x-ad"},
+				{"matching type", []string{"*$header=x-ad"}, "@@||example.com^$script,header=x-ad", ""},
+				{"wrong page domain", []string{"*$header=x-ad"}, "@@*$domain=other.com,header=x-ad", "*$header=x-ad"},
+				{"matching page domain", []string{"*$header=x-ad"}, "@@*$domain=page.com,header=x-ad", ""},
+				{"different value", []string{"*$header=x-ad:yes"}, "@@||example.com^$header=x-ad:no", "*$header=x-ad:yes"},
+				{"matching value", []string{"*$header=x-ad:yes"}, "@@||example.com^$header=X-Ad:yes", ""},
+				{"different predicate", []string{"*$header=x-ad:yes"}, "@@||example.com^$header=x-ad:/yes/", "*$header=x-ad:yes"},
+				{"matching regex", []string{"*$header=x-ad:/yes/"}, "@@||example.com^$header=x-ad:/yes/", ""},
+				{"different negation", []string{"*$header=x-ad:~no"}, "@@||example.com^$header=x-ad:no", "*$header=x-ad:~no"},
+				{"matching negation", []string{"*$header=x-ad:~no"}, "@@||example.com^$header=x-ad:~no", ""},
+				{"next header", []string{"*$header=x-ad", "||example.com^$header=x-other"}, "@@||example.com^$header=x-ad", "||example.com^$header=x-other"},
+				{"next predicate", []string{"*$header=x-ad:yes", "*$header=x-ad:other"}, "@@||example.com^$header=x-ad:yes", "*$header=x-ad:other"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					p := newTestProxyHandler()
+					p.sessions.Set("owner", sessionEntry{CredentialID: "owner"})
+					if layer == "baseline" {
+						p.baselineRules.Store(decisionRules(append(append([]string{}, tc.blocks...), tc.exception)...))
+					}
+					if layer == "personal" {
+						p.userRules.Store("owner", decisionRules(append(append([]string{}, tc.blocks...), tc.exception)...))
+					}
+					if layer == "cross" {
+						p.baselineRules.Store(decisionRules(tc.blocks...))
+						p.userRules.Store("owner", decisionRules(tc.exception))
+					}
+					headers := http.Header{"X-Ad": {"yes other"}, "X-Other": {"yes"}}
+					ctx := blocklist.MatchContext{ResourceType: blocklist.ResourceScript, PageDomain: "page.com"}
+					rule, blocked := p.headerBlockingRule("owner", "https://example.com/a", ctx, headers)
+					if rule != tc.want || blocked != (tc.want != "") {
+						t.Errorf("rule=%q blocked=%v want %q", rule, blocked, tc.want)
+					}
+					if layer == "cross" {
+						rule, blocked = p.headerBlockingRule("guest", "https://example.com/a", ctx, headers)
+						if !blocked || rule != tc.blocks[0] {
+							t.Errorf("guest rule=%q blocked=%v want %q", rule, blocked, tc.blocks[0])
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+// RULE-04, ADM-05: cancelling the first personal block must still check baseline
+// blocks, and Activity/logs must identify that surviving rule.
+func TestNamedHeaderExceptionWinningRuleReporting(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+	env := startTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Ad", "yes")
+		w.Header().Set("X-Other", "yes")
+		w.Write([]byte("body"))
+	}), decisionRules("*$header=x-other"))
+	env.handler.sessions = newSessionMap()
+	env.handler.sessions.Set("127.0.0.1", sessionEntry{CredentialID: "owner"})
+	env.handler.userRules.Store("owner", decisionRules("*$header=x-ad", "@@*$header=x-ad"))
+	env.handler.activityLog = NewActivityLog(10)
+	resp, err := env.httpClient(t).Get(env.httpURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status=%d want 204", resp.StatusCode)
+	}
+	entries := env.handler.activityLog.Recent(1)
+	if len(entries) != 1 || entries[0].Rule != "*$header=x-other" {
+		t.Errorf("activity=%+v", entries)
+	}
+	if !strings.Contains(logs.String(), "*$header=x-other") {
+		t.Errorf("winning rule absent from logs: %s", logs.String())
+	}
+}
