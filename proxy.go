@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -46,6 +48,11 @@ type proxyHandler struct {
 	// Loaded lazily on first proxied request for that user.
 	userRules sync.Map // credential ID -> *blocklist.RuleSet
 
+	// Guard cache publication and invalidation together. Never hold this lock
+	// while loading rules: a slow subscription must not delay other users.
+	userRulesMu       sync.Mutex
+	userRulesVersions map[string]uint64
+
 	// blocklistSources are the static blocklist file paths/URLs loaded at
 	// startup (from CLI --blocklist flags).
 	blocklistSources []string
@@ -84,17 +91,30 @@ func (p *proxyHandler) getUserRules(credentialID string) *blocklist.RuleSet {
 		return nil
 	}
 
-	if cached, ok := p.userRules.Load(credentialID); ok {
-		return cached.(*blocklist.RuleSet)
-	}
+	for {
+		p.userRulesMu.Lock()
+		if cached, ok := p.userRules.Load(credentialID); ok {
+			p.userRulesMu.Unlock()
+			return cached.(*blocklist.RuleSet)
+		}
+		version := p.userRulesVersions[credentialID]
+		p.userRulesMu.Unlock()
 
-	if p.store == nil {
-		return nil
-	}
+		if p.store == nil {
+			return nil
+		}
+		rs := p.loadUserRules(credentialID)
 
-	rs := p.loadUserRules(credentialID)
-	p.userRules.Store(credentialID, rs)
-	return rs
+		p.userRulesMu.Lock()
+		if p.userRulesVersions[credentialID] == version {
+			p.userRules.Store(credentialID, rs)
+			p.userRulesMu.Unlock()
+			return rs
+		}
+		p.userRulesMu.Unlock()
+		// A mutation completed during this load. Retry its current state rather
+		// than publishing the old snapshot after the invalidation (RULE-05).
+	}
 }
 
 // loadUserRules builds a RuleSet from a user's DB rules and subscriptions.
@@ -130,6 +150,12 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 // invalidateUserRules evicts the cached RuleSet for a user so it will be
 // reloaded from the database on the next proxied request.
 func (p *proxyHandler) invalidateUserRules(credentialID string) {
+	p.userRulesMu.Lock()
+	defer p.userRulesMu.Unlock()
+	if p.userRulesVersions == nil {
+		p.userRulesVersions = make(map[string]uint64)
+	}
+	p.userRulesVersions[credentialID]++
 	p.userRules.Delete(credentialID)
 }
 
@@ -233,17 +259,19 @@ func (p *proxyHandler) applyRemoveParams(clientIP, rawURL string, ctx blocklist.
 // shouldBlockByHeader checks whether a response should be blocked based on
 // $header= rules matching the response headers.
 func (p *proxyHandler) shouldBlockByHeader(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) bool {
-	baseline := p.getBaselineRules()
-	credID := p.credentialForIP(clientIP)
-	userRS := p.getUserRules(credID)
+	_, blocked := p.headerBlockingRule(clientIP, rawURL, ctx, respHeaders)
+	return blocked
+}
 
-	if userRS != nil && userRS.ShouldBlockByHeader(rawURL, ctx, respHeaders) {
-		return true
+// headerBlockingRule applies personal exceptions to matching filters in either layer.
+// Neither RuleSet is modified: other users and guests retain baseline filtering.
+func (p *proxyHandler) headerBlockingRule(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) (string, bool) {
+	baseline := p.getBaselineRules()
+	userRS := p.getUserRules(p.credentialForIP(clientIP))
+	if rule, ok := userRS.MatchHeaderBlockingRule(rawURL, ctx, respHeaders); ok {
+		return rule, true
 	}
-	if baseline != nil && baseline.ShouldBlockByHeader(rawURL, ctx, respHeaders) {
-		return true
-	}
-	return false
+	return baseline.MatchHeaderBlockingRuleWithExceptions(rawURL, ctx, respHeaders, userRS)
 }
 
 // applyModifierHeaders collects $csp and $permissions header values from
@@ -298,26 +326,22 @@ func (p *proxyHandler) isHostExcepted(clientIP, host string) bool {
 // shouldBlockHost checks whether a host should be blocked at the CONNECT
 // level, applying layered evaluation like shouldBlock.
 func (p *proxyHandler) shouldBlockHost(clientIP, host string) bool {
+	_, blocked := p.hostBlockingRule(clientIP, host)
+	return blocked
+}
+
+// hostBlockingRule preserves host-level precedence and returns the matching
+// entry (which may be a parent domain), rather than fabricating a filter.
+func (p *proxyHandler) hostBlockingRule(clientIP, host string) (string, bool) {
 	baseline := p.getBaselineRules()
-	credID := p.credentialForIP(clientIP)
-	userRS := p.getUserRules(credID)
-
-	// User exception overrides baseline block
-	if userRS != nil && userRS.MatchesExceptionHost(host) {
-		return false
+	userRS := p.getUserRules(p.credentialForIP(clientIP))
+	if userRS.MatchesExceptionHost(host) {
+		return "", false
 	}
-
-	// User-specific block
-	if userRS != nil && userRS.IsHostBlocked(host) {
-		return true
+	if rule, ok := userRS.MatchHostBlockingRule(host); ok {
+		return rule, true
 	}
-
-	// Baseline block
-	if baseline != nil && baseline.IsHostBlocked(host) {
-		return true
-	}
-
-	return false
+	return baseline.MatchHostBlockingRule(host)
 }
 
 // blocklistCacheTTL is how long a cached blocklist download is considered
@@ -362,10 +386,16 @@ func (p *proxyHandler) loadBlocklistSource(rs *blocklist.RuleSet, src string) er
 // available and fresh. Downloads and caches when stale or missing.
 func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error {
 	// Try cache first
+	var cached *store.CachedBlocklist
 	if p.store != nil {
-		cached, err := p.store.GetCachedBlocklist(url)
+		var err error
+		cached, err = p.store.GetCachedBlocklist(url)
 		if err == nil && cached != nil && time.Since(cached.FetchedAt) < blocklistCacheTTL {
-			return rs.LoadReader(strings.NewReader(string(cached.Content)))
+			if err := loadBlocklistContent(rs, cached.Content); err == nil {
+				return nil
+			}
+			// An older version may have cached an unreadable list. Try repairing
+			// it without applying any of its partial rules.
 		}
 	}
 
@@ -377,7 +407,7 @@ func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error
 			cached, cacheErr := p.store.GetCachedBlocklist(url)
 			if cacheErr == nil && cached != nil {
 				slog.Warn("reload: using stale cache", "url", url, "err", err)
-				return rs.LoadReader(strings.NewReader(string(cached.Content)))
+				return loadBlocklistContent(rs, cached.Content)
 			}
 		}
 		return err
@@ -385,12 +415,35 @@ func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error
 
 	// Save to cache
 	if p.store != nil {
-		if cacheErr := p.store.SetCachedBlocklist(url, content); cacheErr != nil {
+		if saved, cacheErr := p.store.CacheBlocklistDownload(url, content, cached); cacheErr != nil {
 			slog.Warn("reload: failed to cache", "url", url, "err", cacheErr)
+		} else if !saved {
+			// A refresh or another load won while we downloaded. Use that copy
+			// rather than returning or caching the older response (RULE-05).
+			if current, err := p.store.GetCachedBlocklist(url); err == nil && current != nil {
+				content = current.Content
+			}
 		}
 	}
 
-	return rs.LoadReader(strings.NewReader(string(content)))
+	return loadBlocklistContent(rs, content)
+}
+
+// validateBlocklist checks the full input against LoadReader's Scanner limits.
+// LoadReader deliberately tolerates unsupported rules, but a read/scan failure
+// must reject the entire list before cache replacement or rule application.
+func validateBlocklist(content []byte) error {
+	scanner := bufio.NewScanner(bytes.NewReader(content))
+	for scanner.Scan() {
+	}
+	return scanner.Err()
+}
+
+func loadBlocklistContent(rs *blocklist.RuleSet, content []byte) error {
+	if err := validateBlocklist(content); err != nil {
+		return err
+	}
+	return rs.LoadReader(bytes.NewReader(content))
 }
 
 // downloadBlocklist fetches a blocklist URL and returns its raw content.
@@ -410,7 +463,11 @@ func downloadBlocklist(url string) ([]byte, error) {
 	if _, err := io.Copy(&buf, body); err != nil {
 		return nil, fmt.Errorf("read %s: %w", url, err)
 	}
-	return []byte(buf.String()), nil
+	content := []byte(buf.String())
+	if err := validateBlocklist(content); err != nil {
+		return nil, fmt.Errorf("validate %s: %w", url, err)
+	}
+	return content, nil
 }
 
 // logActivity records a proxy event to the activity log if available.

@@ -293,6 +293,13 @@ func (rs *RuleSet) computeElementHiding(domain string) *ElementHiding {
 // excluding those suppressed by #@#+js() exceptions.
 // Safe to call on a nil receiver (returns nil).
 func (rs *RuleSet) ScriptletsForDomain(domain string) []*ScriptletRule {
+	return rs.ScriptletsForDomainWithExceptions(domain, nil)
+}
+
+// ScriptletsForDomainWithExceptions also applies a higher-priority layer's
+// exceptions, without changing either ruleset or letting baseline exceptions
+// suppress personal injections.
+func (rs *RuleSet) ScriptletsForDomainWithExceptions(domain string, overrides *RuleSet) []*ScriptletRule {
 	if rs == nil {
 		return nil
 	}
@@ -301,9 +308,14 @@ func (rs *RuleSet) ScriptletsForDomain(domain string) []*ScriptletRule {
 
 	// Build a set of excepted scriptlet names for this domain
 	excepted := make(map[string]bool)
-	for _, rule := range rs.scriptletRules {
-		if rule.Exception && rule.appliesTo(domain) {
-			excepted[rule.Name] = true
+	for _, layer := range []*RuleSet{rs, overrides} {
+		if layer == nil {
+			continue
+		}
+		for _, rule := range layer.scriptletRules {
+			if rule.Exception && rule.appliesTo(domain) {
+				excepted[rule.Name] = true
+			}
 		}
 	}
 
