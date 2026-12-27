@@ -332,11 +332,14 @@ func (p *proxyHandler) handlePortalUsers(w http.ResponseWriter, r *http.Request)
 }
 
 func (p *proxyHandler) handleSetup(w http.ResponseWriter, r *http.Request) {
-	servePage(w, setupTmpl, setupData{PortalURL: p.portalOrigin, HttpOrigin: p.httpOrigin})
+	servePage(w, setupTmpl, setupData{PortalURL: p.portalOrigin, HttpOrigin: p.httpOrigin, Transparent: p.transparent})
 }
 
 func (p *proxyHandler) handleMobileconfig(w http.ResponseWriter, r *http.Request) {
 	pacURL := p.httpOrigin + "/mobile.pac"
+	if p.transparent {
+		pacURL = ""
+	}
 	mobileconfig.Serve(w, p.certs.CACert, pacURL)
 }
 

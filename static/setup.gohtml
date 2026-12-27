@@ -61,8 +61,8 @@
         Download Profile (.mobileconfig)
       </a>
       <p style="margin-top:0.75rem; font-size:0.85rem; color:var(--color-text-muted)">
-        This profile installs the CA certificate <strong>and</strong> configures
-        proxy settings in one step.
+        {{if .Transparent}}This profile installs the CA certificate. No proxy configuration is needed.{{else}}This profile installs the CA certificate <strong>and</strong> configures
+        proxy settings in one step.{{end}}
       </p>
       <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
         <li>Download the profile above</li>

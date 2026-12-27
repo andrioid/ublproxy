@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/urfave/cli/v3"
 
@@ -216,12 +217,16 @@ func runExplicitProxy(handler *proxyHandler, api *apiHandler, certs *ca.Cache, c
 }
 
 func runTransparent(handler *proxyHandler, certs *ca.Cache, hostname string, extraIPs []net.IP, httpsAddr, httpAddr string) error {
-	trustTracker := newCATrustTracker()
+	handler.transparent = true
+	trustTracker, err := loadCATrustTracker(handler.store, time.Now)
+	if err != nil {
+		return fmt.Errorf("load setup memory: %w", err)
+	}
 
 	slog.Info("ublproxy running in transparent proxy mode")
 
 	go startTransparentHTTPS(httpsAddr, handler, certs, hostname, extraIPs, trustTracker)
-	startTransparentHTTP(httpAddr, handler, trustTracker, hostname)
+	startTransparentHTTP(httpAddr, handler, trustTracker, hostname, extraIPs)
 	return nil
 }
 

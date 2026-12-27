@@ -50,6 +50,7 @@ functional:
       ONB-01: set up a desktop or mobile device by following instructions for its platform; so that I can start without help from the operator.
       ONB-02: be led to setup when I join a network that intercepts traffic; so that I learn why secure sites fail and how to fix it.
       ONB-03: create an account with only a passkey, without a username, password or approval; so that being on the network is all the permission I need.
+      ONB-04: avoid repeated setup prompts across restarts for up to 24 hours after successful intercepted HTTPS from my IP address; so that restarting the proxy does not interrupt a device already set up.
   deployment:
     As an operator, I can:
       DEP-01: filter a whole network segment without configuring proxy settings on each device; so that apps that ignore proxy settings are covered too.
@@ -74,6 +75,7 @@ non_functional:
     SEC-03: session tokens are out of reach of scripts on visited pages; so that a website can't act as the user.
     SEC-04: rules, subscriptions, activity and user management are only available with a session token that browsers never send by themselves; so that pages on other origins can't use the API on a user's behalf.
     SEC-05: filter rule text can't break out of the style or script it is injected into; so that a rule can't run arbitrary code on a page.
+    SEC-06: remembered certificate setup affects setup prompts only and never authentication, authorization or filtering; so that sharing or inheriting an IP address cannot grant access or bypass filtering through setup memory.
   interoperability:
     INT-01: HTML compressed with gzip, brotli or zstd is filtered; so that pages from modern CDNs don't bypass filtering.
     INT-02: clients' encoding preferences are forwarded unchanged and responses that can't be filtered pass through as they are; so that ublproxy never makes a response unreadable.

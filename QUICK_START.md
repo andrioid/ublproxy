@@ -441,7 +441,11 @@ Network mode `host` is required so ublproxy receives the redirected traffic dire
 
 When a device first connects to the VLAN, its OS performs a connectivity check (e.g. `captive.apple.com` for iOS/macOS, `connectivitycheck.gstatic.com` for Android). In transparent mode, ublproxy intercepts these HTTP requests from devices that haven't installed the CA certificate and redirects them to the setup page. The OS detects this as a captive portal and shows the setup page in a browser window.
 
-Once the CA certificate is installed and the device makes a successful HTTPS connection through the proxy, the device is marked as trusted and captive portal redirects stop.
+Once the CA certificate is installed and the device completes an intercepted HTTPS TLS handshake through the proxy, captive portal redirects stop for that IP address. This setup status is stored in the `--db` database across restarts and expires 24 hours after the latest successful intercepted handshake. Connectivity probes, portal verification, passthrough connections and restarts do not extend it. Expired records are removed at startup and when setup status is checked or updated.
+
+Setup status only suppresses setup prompts; it never signs a user in, grants permissions, changes filtering or restores certificate-pinning passthrough state. DHCP may give a remembered IP to another device, which can then miss the setup prompt until the record expires. That device can still open `/setup` manually; successful intercepted HTTPS renews the 24-hour window. Shared IP addresses have the same prompt limitation.
+
+Without `--hostname`, the setup URL uses the detected LAN IP, which is recognized as the portal over HTTP. Other private addresses and unrelated hostnames remain upstream destinations. Both modes provide the CA download, Apple profile and setup QR code over HTTP and HTTPS. In transparent mode the Apple profile installs only the CA certificate; explicit mode also includes the mobile PAC settings.
 
 ### Passthrough behavior
 

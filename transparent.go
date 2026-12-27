@@ -16,31 +16,8 @@ import (
 	"time"
 
 	"ublproxy/internal/ca"
+	"ublproxy/internal/mobileconfig"
 )
-
-// caTrustTracker tracks which client IPs have successfully completed a
-// TLS handshake with a MITM certificate, indicating they trust the proxy CA.
-// Untrusted clients are redirected to the captive portal on HTTP requests.
-type caTrustTracker struct {
-	mu      sync.RWMutex
-	trusted map[string]bool
-}
-
-func newCATrustTracker() *caTrustTracker {
-	return &caTrustTracker{trusted: make(map[string]bool)}
-}
-
-func (t *caTrustTracker) isTrusted(ip string) bool {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.trusted[ip]
-}
-
-func (t *caTrustTracker) markTrusted(ip string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.trusted[ip] = true
-}
 
 // extractSNI reads the TLS ClientHello from a buffered reader and returns
 // the Server Name Indication (SNI) hostname. The bytes are peeked, not
@@ -227,6 +204,7 @@ type transparentHTTPHandler struct {
 	proxy        *proxyHandler
 	trustTracker *caTrustTracker
 	portalHost   string
+	portalIPs    []net.IP
 }
 
 func (h *transparentHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -236,14 +214,11 @@ func (h *transparentHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Strip port for hostname matching
-	hostOnly := host
-	if i := strings.LastIndex(hostOnly, ":"); i != -1 {
-		hostOnly = hostOnly[:i]
-	}
-
-	// Requests to the proxy's own hostname serve the portal/setup page
-	if hostOnly == h.portalHost {
+	// Match only configured portal identities, never arbitrary LAN hosts.
+	hostOnly := (&url.URL{Host: host}).Hostname()
+	origin, _ := url.Parse(h.proxy.httpOrigin)
+	if strings.EqualFold(hostOnly, h.portalHost) || isPortalIP(hostOnly, h.portalIPs) ||
+		(origin != nil && net.ParseIP(hostOnly) != nil && hostOnly == origin.Hostname()) {
 		h.servePortal(w, r)
 		return
 	}
@@ -264,25 +239,21 @@ func (h *transparentHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 // servePortal serves the setup page and related resources when clients
 // access the proxy's own hostname in transparent mode.
 func (h *transparentHTTPHandler) servePortal(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/ca.crt" {
-		w.Header().Set("Content-Type", "application/x-pem-file")
-		w.Header().Set("Content-Disposition", `attachment; filename="ublproxy-ca.crt"`)
-		w.WriteHeader(http.StatusOK)
-		w.Write(h.proxy.caCertPEM)
-		return
+	// Share setup resources with explicit mode, without accepting proxy requests.
+	switch r.URL.Path {
+	case "/ca.crt":
+		h.proxy.handlePortalCACert(w, r)
+	case "/ublproxy.mobileconfig":
+		mobileconfig.Serve(w, h.proxy.certs.CACert, "")
+	case "/qr.png":
+		h.proxy.handleQR(w, r)
+	case "/", "/setup":
+		servePage(w, setupTmpl, setupData{PortalURL: h.proxy.portalOrigin, HttpOrigin: h.proxy.httpOrigin, Transparent: true})
+	default:
+		if !serveStaticFile(w, r.URL.Path) {
+			http.NotFound(w, r)
+		}
 	}
-	if serveStaticFile(w, r.URL.Path) {
-		return
-	}
-	if r.URL.Path == "/" || r.URL.Path == "/setup" {
-		servePage(w, setupTmpl, setupData{
-			PortalURL:   h.proxy.portalOrigin,
-			HttpOrigin:  h.proxy.httpOrigin,
-			Transparent: true,
-		})
-		return
-	}
-	http.NotFound(w, r)
 }
 
 // forwardHTTP forwards an HTTP request to the upstream server determined
@@ -684,11 +655,12 @@ func (c *notifyCloseConn) Close() error {
 // startTransparentHTTP starts the HTTP server for transparent proxy mode.
 // It intercepts plain HTTP traffic, serves captive portal for untrusted
 // clients, and forwards requests upstream for trusted clients.
-func startTransparentHTTP(listenAddr string, proxy *proxyHandler, trustTracker *caTrustTracker, portalHost string) {
+func startTransparentHTTP(listenAddr string, proxy *proxyHandler, trustTracker *caTrustTracker, portalHost string, portalIPs []net.IP) {
 	handler := &transparentHTTPHandler{
 		proxy:        proxy,
 		trustTracker: trustTracker,
 		portalHost:   portalHost,
+		portalIPs:    portalIPs,
 	}
 
 	slog.Info("ublproxy transparent HTTP", "url", "http://"+listenAddr)
