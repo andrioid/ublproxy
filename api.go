@@ -56,20 +56,12 @@ func newAPIHandler(s *store.Store, cfg webauthn.Config, sm *sessionMap) *apiHand
 }
 
 func (a *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// CORS: reflect the requesting origin. Injected scripts run on arbitrary
-	// proxied pages (e.g. https://example.com) and make cross-origin requests
-	// to the portal (e.g. https://127.0.0.1:8443). All state-changing endpoints
-	// require a Bearer token, so reflecting the origin is safe — the token is
-	// never auto-sent by the browser.
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = a.webauthnCfg.RPOrigin
+	// Management requests are same-origin. Only the public picker asset
+	// needs to be readable by scripts running on visited pages.
+	if r.URL.Path == "/api/picker.js" && r.Method == http.MethodGet {
+		a.handlePickerJS(w, r)
+		return
 	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-	w.Header().Set("Access-Control-Allow-Credentials", "true")
-	w.Header().Set("Vary", "Origin")
 
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -94,12 +86,6 @@ func (a *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Whoami: returns admin status for the current session
 	if path == "/whoami" && r.Method == http.MethodGet {
 		a.handleWhoami(w, sess)
-		return
-	}
-
-	// Picker script (served with auth so only authenticated users can load it)
-	if path == "/picker.js" && r.Method == http.MethodGet {
-		a.handlePickerJS(w, r)
 		return
 	}
 
@@ -252,8 +238,8 @@ func jsonDecode(data []byte, v any) error {
 
 // handlePickerJS serves the element picker JavaScript. This is loaded by the
 // bootstrap script when the user presses the keyboard shortcut (Alt+Shift+B).
-// Requires authentication via Bearer token.
 func (a *apiHandler) handlePickerJS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/javascript")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)

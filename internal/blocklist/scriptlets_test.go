@@ -314,18 +314,24 @@ func TestScriptletSourceRemoveAttr(t *testing.T) {
 	}
 }
 
-// TestScriptletSourceScriptTagSanitization verifies that </script> in
-// arguments is escaped to prevent XSS when injected inside a <script> tag.
 func TestScriptletSourceScriptTagSanitization(t *testing.T) {
-	got := blocklist.ScriptletSource("set-constant", []string{"x</script><img onerror=alert(1)>", "true"})
-	if got == "" {
-		t.Fatal("expected non-empty output")
-	}
-	if strings.Contains(got, "</script") {
-		t.Error("output must not contain literal </script — XSS vulnerability")
-	}
-	if !strings.Contains(got, `<\/script`) {
-		t.Error("</script should be escaped to <\\/script")
+	for name, count := range map[string]int{
+		"set-constant": 2, "abort-on-property-read": 1, "abort-on-property-write": 1,
+		"abort-current-inline-script": 2, "addEventListener-defuser": 2,
+		"no-setTimeout-if": 2, "no-setInterval-if": 2, "prevent-fetch": 1,
+		"json-prune": 1, "remove-attr": 2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for i := range count {
+				args := []string{"prop", "true"}
+				args[i] = "</script></ScRiPt></SCRIPT><!--"
+				got := blocklist.ScriptletSource(name, args[:count])
+				if !strings.Contains(got, "\\x3C/script>\\x3C/ScRiPt>\\x3C/SCRIPT>\\x3C!--") ||
+					strings.Contains(strings.ToLower(got), "</script") || strings.Contains(got, "<!--") {
+					t.Errorf("argument %d must be escaped for HTML script data", i)
+				}
+			}
+		})
 	}
 }
 

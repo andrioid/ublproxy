@@ -8,6 +8,10 @@ Browsers were supposed to be "user-agents", but modern browsers are far more cat
 
 Existing solutions, such as [pihole](https://pi-hole.net/) and other dns-based solutions are only sufficient, if you want to block an entire hostname. Browser extensions used to work well, but with the latest [Manifest changes](https://adlock.com/blog/chrome-killing-adblock/), they are not as effective as they used to be.
 
+## Upgrading from a version that embedded session tokens
+
+The first startup with this fix signs everyone out because visited pages may have read earlier session tokens. Sign in again with your existing passkey. Accounts, rules and subscriptions are preserved. Later restarts keep new sessions valid until logout or expiry.
+
 ## Architecture
 
 ublproxy sits between your devices and the internet, intercepting HTTP/HTTPS traffic to block ads and tracking at the network level. It operates in three modes:
@@ -65,7 +69,7 @@ Subscribe to community-maintained blocklists like EasyList, EasyPrivacy, and uBl
 
 ### Custom rules
 
-Add your own blocking and element-hiding rules using adblock filter syntax, or use the interactive element picker (Alt+Shift+B) to visually select elements to hide on any proxied page.
+Add your own blocking and element-hiding rules using adblock filter syntax, or use the interactive element picker (Alt+Shift+B) on filtered pages when signed in through the HTTPS proxy. Review the proposed rule in the portal, save it, and reload the page. The picker never receives your session token.
 
 ### Encrypted, all the way
 
@@ -111,7 +115,7 @@ It's important to be aware, that by using this solution, you're essentially decr
 
 - **No re-compression**: After decompressing HTML (gzip/brotli/zstd) for CSS injection, HTML is served uncompressed to the client. This is fine when the proxy runs on localhost.
 - **Session-to-IP mapping**: Sessions are bound to client IP. Multiple users behind the same NAT IP share a single session slot (last login wins).
-- **Mobile proxy connection is unencrypted**: iOS and Android don't support HTTPS proxy connections. Mobile devices use a plain HTTP CONNECT proxy on port 8080. The CONNECT metadata (target hostname) is visible on the LAN, though the tunneled content is TLS-encrypted. The element picker is disabled on mobile connections to avoid leaking the session token.
+- **Mobile proxy connection is unencrypted**: iOS and Android don't support HTTPS proxy connections. Mobile devices use a plain HTTP CONNECT proxy on port 8080. The CONNECT metadata (target hostname) is visible on the LAN, though the tunneled content is TLS-encrypted. The element picker is disabled on plain HTTP proxy connections.
 - **No Windows Hello in Chrome/Edge**: Only ES256 passkeys are supported. Chromium on Windows only offers Windows Hello when RS256 is accepted, so Windows users must register with a phone, security key, passkey-capable password manager, or Firefox. See [Quick Start](QUICK_START.md#1-register-an-account).
 
 ## Comparison with DNS-based blockers

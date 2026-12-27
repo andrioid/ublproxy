@@ -22,6 +22,17 @@
       <p class="page-subtitle">Custom blocking and element hiding rules.</p>
     </div>
 
+    <section class="card hidden" id="picker-review">
+      <h2 class="card-title">Review element hiding rule</h2>
+      <p>A website proposed this rule. Check the domain and selector before saving.</p>
+      <pre id="picker-rule" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+      <div class="form-row">
+        <button class="btn btn-primary" id="picker-confirm">Save rule</button>
+        <button class="btn btn-secondary" id="picker-cancel">Cancel</button>
+      </div>
+    </section>
+    <div class="msg" id="picker-msg"></div>
+
     <div class="card">
       <div class="card-header">
         <h3 class="card-title">Add Rule</h3>
@@ -133,19 +144,75 @@
     });
   }
 
+  function validPickerSelector(selector) {
+    if (/[\x00-\x1f\x7f<{}\u202a-\u202e\u2066-\u2069]|#[@?$]#|##\+js\(/i.test(selector)) return false;
+    try {
+      // Standalone selector parsers can auto-close unfinished input.
+      // Test a complete rule in a detached sheet, including the comma
+      // used to join this selector to the next one in the injected CSS.
+      if (selector.endsWith('\\') || selector.includes('/*')) return false;
+      new CSSStyleSheet().insertRule(selector + ',\n.ad { display: none; }');
+      return CSS.supports('selector(' + selector + ')');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function reviewPickerRule() {
+    if (!location.hash) return;
+    var params = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname);
+    var host = params.get('host') || '';
+    var selector = params.get('selector') || '';
+    var msg = document.getElementById('picker-msg');
+
+    // The entire fragment is controlled by the visited page. Accept a
+    // single host and CSS selector, never a filter list or scriptlet.
+    var validHost = host.length <= 253 && host.split('.').every(function(label) {
+      return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label);
+    });
+    if (!validHost || !validPickerSelector(selector)) {
+      U.showMsg(msg, 'Invalid picker proposal. Select the element again or add a rule manually.', 'error');
+      return;
+    }
+
+    var rule = host + '##' + selector;
+    var review = document.getElementById('picker-review');
+    var save = document.getElementById('picker-confirm');
+    var cancel = document.getElementById('picker-cancel');
+    document.getElementById('picker-rule').textContent = rule;
+    U.show(review);
+    cancel.onclick = function() { U.hide(review); U.clearMsg(msg); };
+    save.onclick = async function() {
+      save.disabled = cancel.disabled = true;
+      try {
+        await saveRule(rule, host);
+        U.hide(review);
+        U.showMsg(msg, 'Rule saved. Reload the original page to hide the element.', 'success');
+      } catch (err) {
+        U.showMsg(msg, 'Failed: ' + err.message, 'error');
+        save.disabled = cancel.disabled = false;
+      }
+    };
+  }
+
+  async function saveRule(rule, domain) {
+    var resp = await fetch('/api/rules', {
+      method: 'POST', headers: U.authHeaders(), body: JSON.stringify({ rule: rule, domain: domain })
+    });
+    if (!resp.ok) { var e = await resp.json(); throw new Error(e.error || 'Failed to add rule'); }
+    loadRules();
+  }
+
   async function addRule() {
     U.clearMsg(rulesMsgEl);
     var rule = ruleInput.value.trim();
     if (!rule) { U.showMsg(rulesMsgEl, 'Rule text is required.', 'error'); return; }
     var domain = ruleDomain.value.trim();
     try {
-      var resp = await fetch('/api/rules', {
-        method: 'POST', headers: U.authHeaders(), body: JSON.stringify({ rule: rule, domain: domain })
-      });
-      if (!resp.ok) { var e = await resp.json(); throw new Error(e.error || 'Failed to add rule'); }
+      await saveRule(rule, domain);
       ruleInput.value = '';
       ruleDomain.value = '';
-      loadRules();
     } catch (err) {
       U.showMsg(rulesMsgEl, 'Failed: ' + err.message, 'error');
     }
@@ -166,7 +233,10 @@
   ruleInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') addRule(); });
   searchInput.addEventListener('input', function() { renderRules(allRules); });
 
-  U.authGate(loadRules);
+  U.authGate(function() {
+    loadRules();
+    reviewPickerRule();
+  });
 })();
 </script>
 </body>

@@ -118,7 +118,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Replace ad elements in HTML responses (skip HEAD — no body to modify).
 	// If the proxy connection is plain HTTP (r.TLS == nil), skip the
-	// bootstrap script injection to avoid leaking the session token.
+	// picker bootstrap script.
 	insecure := r.TLS == nil
 	if r.Method != http.MethodHead {
 		if modified, stats := p.applyElementHiding(resp, r.URL.Hostname(), clientIP, insecure); stats.Modified {

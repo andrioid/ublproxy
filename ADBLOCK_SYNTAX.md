@@ -142,6 +142,8 @@ Note: ublproxy has its own resource stripping that removes `<script>`, `<iframe>
 
 ## Scriptlet Injection
 
+Use literal `<` characters in scriptlet arguments as usual. ublproxy escapes them when generating inline JavaScript so the HTML parser cannot interpret argument text as markup. The scriptlet receives the original characters.
+
 | Feature | Status | Notes |
 |---------|--------|-------|
 | `##+js(token, args)` | Supported | 11 scriptlets: `set-constant`, `abort-on-property-read`, `abort-on-property-write`, `abort-current-inline-script`, `addEventListener-defuser`, `nowebrtc`, `no-setTimeout-if`, `no-setInterval-if`, `prevent-fetch`, `json-prune`, `remove-attr`. Aliases: `set`, `aopr`, `aopw`, `acis`, `aeld`, `ra`, `rc` |

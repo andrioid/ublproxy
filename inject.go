@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"strings"
 )
 
@@ -11,23 +12,23 @@ var bootstrapJS string
 //go:embed static/picker.js
 var pickerJS string
 
-// bootstrapScriptTag generates the inline <script> tag with the portal URL,
-// session token, and page host embedded. Returns empty string if there is no
+// bootstrapScriptTag generates the inline <script> tag with the portal URL
+// and page host embedded. Returns empty string if there is no
 // session for this client (user hasn't authenticated on the portal).
 func (p *proxyHandler) bootstrapScriptTag(clientIP, host string) string {
 	if p.sessions == nil || p.portalOrigin == "" {
 		return ""
 	}
 
-	entry := p.sessions.Get(clientIP)
-	if entry == nil {
+	if p.sessions.Get(clientIP) == nil {
 		return ""
 	}
 
-	script := bootstrapJS
-	script = strings.ReplaceAll(script, "__UBLPROXY_PORTAL__", p.portalOrigin)
-	script = strings.ReplaceAll(script, "__UBLPROXY_TOKEN__", entry.Token)
-	script = strings.ReplaceAll(script, "__UBLPROXY_HOST__", host)
+	// JSON string literals also escape HTML delimiters in inline scripts.
+	portal, _ := json.Marshal(p.portalOrigin)
+	pageHost, _ := json.Marshal(host)
+	script := strings.NewReplacer("__UBLPROXY_PORTAL__", string(portal),
+		"__UBLPROXY_HOST__", string(pageHost)).Replace(bootstrapJS)
 
 	return "<script>" + script + "</script>"
 }

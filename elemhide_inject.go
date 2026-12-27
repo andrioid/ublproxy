@@ -100,7 +100,7 @@ func (sc srcBlockContext) resolveSrc(src string) string {
 // content that happens to match generic selectors.
 // The bootstrap script for the element picker is injected when a session
 // exists for the client IP, unless insecure is true (plain HTTP proxy
-// connection) — the token must not be sent over unencrypted connections.
+// connection).
 // Returns the modified body and true, or nil and false if unmodified.
 // Handles gzip, brotli, and zstd compressed responses transparently.
 func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP string, insecure bool) ([]byte, elementHidingStats) {
@@ -132,8 +132,6 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	)
 
 	// Generate bootstrap script tag (empty string if no session).
-	// Skip on insecure (plain HTTP) connections to avoid leaking the
-	// session token over unencrypted traffic.
 	var scriptTag string
 	if !insecure {
 		scriptTag = p.bootstrapScriptTag(clientIP, host)
