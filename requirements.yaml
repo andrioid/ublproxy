@@ -107,4 +107,3 @@ docs:
   QUICK_START.md: setup, modes, rule precedence, passthrough timings and options — read before changing behaviour that users configure.
   ADBLOCK_SYNTAX.md: which filter syntax is supported, how request types are detected and what is out of scope — read before changing filtering.
   CONTRIBUTING.md: building, testing, project structure and code style — read before changing code.
-  ROADMAP.md: detail behind the deferred userstyles and userscripts — read before starting either.

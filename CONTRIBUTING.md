@@ -48,19 +48,7 @@ mise run dev
 ./ublproxy [flags]
 ```
 
-| Flag | Env var | Default | Description |
-|---|---|---|---|
-| `--addr` | `UBLPROXY_ADDR` | `0.0.0.0` | Address to listen on |
-| `--http-port` | `UBLPROXY_HTTP_PORT` | `8080` | HTTP port for setup page, CA certificate download, and mobile proxy |
-| `--https-port` | `UBLPROXY_HTTPS_PORT` | `8443` | HTTPS port for proxy, portal, and API |
-| `--hostname` | `UBLPROXY_HOSTNAME` | `localhost` | Portal hostname for WebAuthn and TLS cert (must be a domain, not an IP) |
-| `--ca-dir` | `UBLPROXY_CA_DIR` | `~/.ublproxy/` | Directory for CA certificate and key |
-| `--db` | `UBLPROXY_DB` | `~/.ublproxy/ublproxy.db` | Path to SQLite database |
-| `--blocklist` | `UBLPROXY_BLOCKLIST` | *(none)* | Path or URL to a blocklist file (repeatable, comma-separated in env var) |
-| `--transparent` | `UBLPROXY_TRANSPARENT` | `false` | Run in transparent proxy mode (intercept redirected traffic) |
-| `--dns-port` | `UBLPROXY_DNS_PORT` | `0` (disabled) | DNS resolver port for host-level blocking (disabled when 0) |
-| `--dns-upstream` | `UBLPROXY_DNS_UPSTREAM` | `1.1.1.1:53` | Upstream DNS resolver address |
-| `--log-level` | `UBLPROXY_LOG_LEVEL` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`. Use `debug` to log all proxied requests. |
+See [CLI flags and environment variables](QUICK_START.md#cli-flags-and-environment-variables) for all options.
 
 On first run, a CA certificate and key are generated in the `--ca-dir` directory. You need to trust the CA certificate (`ca.crt`) in your OS or browser for HTTPS interception to work without warnings. Restart your browser after trusting the certificate.
 
@@ -127,7 +115,7 @@ mise run dev -- --blocklist examples/is.rules --blocklist examples/dk.rules
 
 ### Using remote blocklists
 
-The `--blocklist` flag accepts URLs. Lists are downloaded once at startup (5-second timeout).
+The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the cached copy is used.
 
 ```sh
 mise run dev -- --blocklist https://easylist.to/easylist/easylist.txt --blocklist examples/dk.rules
@@ -209,7 +197,7 @@ graph TB
     end
 
     subgraph Static["static/ (go:embed)"]
-        UI["portal.html, rules.html,<br/>subscriptions.html, activity.html,<br/>users.html, setup.html"]
+        UI["portal.gohtml, rules.gohtml,<br/>subscriptions.gohtml, activity.gohtml,<br/>users.gohtml, setup.gohtml, nav.gohtml"]
         JS["bootstrap.js, picker.js,<br/>shared.js"]
         CSS["shared.css"]
     end
