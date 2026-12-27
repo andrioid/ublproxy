@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
@@ -12,7 +14,8 @@ import (
 // Store provides access to the SQLite database for credentials, sessions,
 // and user-created rules.
 type Store struct {
-	db *sql.DB
+	db                 *sql.DB
+	blocklistRefreshes sync.Map // URL -> *blocklistRefreshState
 }
 
 // Open opens (or creates) the SQLite database at the given path and runs
@@ -47,6 +50,11 @@ func (s *Store) Close() error {
 func (s *Store) migrate() error {
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
+	}
+	// Existing databases need a cache revision independent of timestamp
+	// resolution and content, so identical refreshes still supersede old loads.
+	if _, err := s.db.Exec("ALTER TABLE blocklist_cache ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+		return fmt.Errorf("add blocklist cache revision: %w", err)
 	}
 	// Add is_admin column to existing databases. Ignore "duplicate column"
 	// error for databases that already have it.
@@ -114,6 +122,7 @@ CREATE TABLE IF NOT EXISTS blocklist_subscriptions (
 CREATE TABLE IF NOT EXISTS blocklist_cache (
 	url        TEXT PRIMARY KEY,
 	content    BLOB NOT NULL,
-	fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+	fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+	revision   INTEGER NOT NULL DEFAULT 0
 );
 `

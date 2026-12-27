@@ -115,7 +115,7 @@ mise run dev -- --blocklist examples/is.rules --blocklist examples/dk.rules
 
 ### Using remote blocklists
 
-The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the cached copy is used, unless "Refresh all" in the portal has cleared it (issue #18).
+The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the last good cached copy is used. "Refresh all" in the portal downloads only the requesting user's enabled subscriptions and preserves failed downloads and unrelated cache entries.
 
 ```sh
 mise run dev -- --blocklist https://easylist.to/easylist/easylist.txt --blocklist examples/dk.rules
@@ -169,6 +169,16 @@ go test -v ./...
 ```
 
 Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
+
+The subscription cache regression tests in `subscription_cache_test.go` and `subscription_refresh_test.go` use channels to pause downloads while subscriptions change or refreshes overlap. Per-user cache versions guard rule publication; invalidation finishes before mutation responses, and rule loading runs without holding the publication lock. Each persisted URL cache entry also has a revision: lazy downloads replace an entry only if its revision still matches the snapshot from before the download, so an older response cannot overwrite a completed refresh, even if its content and timestamp are identical. Existing databases gain this column automatically.
+
+Explicit refreshes reserve a generation per URL before downloading; only the latest-started generation can publish, even if the newer refresh fails. An active explicit refresh prevents lazy cache writes for that URL. URL locks protect only reservation and cache operations, never downloads or validation; unrelated URLs use independent locks. Refreshes update the shared URL cache but invalidate only the requesting user's in-memory rules; other users and baseline rules keep their loaded snapshots until their normal reload.
+
+Every download is scanned completely using the same line-length limits as `RuleSet.LoadReader` before cache replacement. Cached copies are also validated before application, so a failed scan cannot leak prefix rules into a combined RuleSet. Unsupported filter syntax remains tolerated as before. A failed download or validation uses the previous copy only if it can be read completely.
+
+`POST /api/subscriptions/refresh` returns counts (`refreshed`, `failed`, `superseded`) and a `results` array containing each URL's `status` (`refreshed`, `failed` or `superseded`), `cachedFallback` boolean and optional `error`. `cachedFallback` is true only for a failed list with a usable persisted copy. HTTP 200 uses aggregate `status: "ok"` for complete success (including an empty enabled list), `"partial"` for mixed outcomes, or `"superseded"` when all results were replaced by newer refreshes. When every attempted list fails, HTTP 502 returns `status: "failed"` with the same per-list details, even if some lists can fall back to cache. HTTP 500 is reserved for failure to list subscriptions. The portal displays these details, including on HTTP 502, rather than claiming all lists refreshed.
+
+Run the portal handler regression tests with `node --test static/subscriptions.test.mjs` (Node 24). They exercise the actual inline handler with stubbed fetch and DOM boundaries, and run in the CI `portal` job.
 
 ## Website images
 

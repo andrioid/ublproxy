@@ -128,6 +128,10 @@ environment:
 
 Authenticated users can add their own subscriptions (EasyList, EasyPrivacy, etc.) via the portal's Subscriptions page, which includes a "Popular Lists" section with one-click buttons.
 
+"Refresh all" downloads your enabled subscriptions immediately, even if their cached copies are still fresh. It keeps the last good copy of any list that cannot be downloaded or read completely, skips disabled subscriptions and preserves unrelated cached lists. Downloads are shared by URL, but other users' loaded rules and network-wide loaded rules are not rebuilt. Your next page load uses the refreshed rules. If refreshes overlap for the same URL, the latest refresh started takes priority; an older response cannot replace it, even if the latest refresh fails.
+
+The portal reports how many lists refreshed or failed. Each failed URL shows whether its previous cached copy is still usable or whether the list is unavailable because no usable cached copy exists. A refresh replaced by a newer one is reported as skipped. Each download has a 5-second timeout, so refreshing several unreachable lists can take longer. Other users continue browsing during the refresh.
+
 ### Finding which rule blocked a request
 
 URL-level blocks are logged with the filter that caused them, both in the proxy log and on the portal's Activity page:
