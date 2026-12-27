@@ -77,6 +77,11 @@ func (s *Store) migrate() error {
 }
 
 const schema = `
+CREATE TABLE IF NOT EXISTS setup_successes (
+	ip         TEXT PRIMARY KEY,
+	expires_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS credentials (
 	id         TEXT PRIMARY KEY,
 	public_key BLOB NOT NULL,

@@ -34,7 +34,7 @@ var tmpl = template.Must(template.New("mobileconfig").Parse(`<?xml version="1.0"
 			<key>PayloadContent</key>
 			<data>{{.CACertDER}}</data>
 		</dict>
-		<dict>
+		{{if .PACURL}}<dict>
 			<key>PayloadType</key>
 			<string>com.apple.proxy.http.global</string>
 			<key>PayloadIdentifier</key>
@@ -52,11 +52,12 @@ var tmpl = template.Must(template.New("mobileconfig").Parse(`<?xml version="1.0"
 			<key>ProxyPACURL</key>
 			<string>{{.PACURL}}</string>
 		</dict>
+		{{end}}
 	</array>
 	<key>PayloadDisplayName</key>
 	<string>ublproxy</string>
 	<key>PayloadDescription</key>
-	<string>Installs the ublproxy CA certificate and configures proxy settings for ad blocking.</string>
+	<string>Installs the ublproxy CA certificate{{if .PACURL}} and configures proxy settings{{end}} for ad blocking.</string>
 	<key>PayloadIdentifier</key>
 	<string>com.ublproxy.profile</string>
 	<key>PayloadUUID</key>
@@ -91,6 +92,7 @@ func deterministicUUID(caCert *x509.Certificate, namespace string) string {
 		sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
+// Serve omits the proxy payload when pacURL is empty (transparent mode).
 func Serve(w http.ResponseWriter, caCert *x509.Certificate, pacURL string) {
 	d := data{
 		CACertDER:   base64.StdEncoding.EncodeToString(caCert.Raw),

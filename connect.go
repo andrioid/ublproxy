@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -97,7 +98,7 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// If the outer connection is plain HTTP (r.TLS == nil), mark as insecure
 	// so the picker bootstrap script is not injected.
 	insecure := r.TLS == nil
-	p.proxyTLSRequests(tlsClientConn, host, port, clientIP, credID, insecure)
+	p.proxyTLSRequests(context.Background(), tlsClientConn, host, port, clientIP, credID, insecure)
 }
 
 // withBufferedData returns a connection that replays data the HTTP server had
@@ -148,7 +149,7 @@ func (p *proxyHandler) tunnelPassthrough(w http.ResponseWriter, r *http.Request,
 // by looping until the client closes the connection or an error occurs.
 // When insecure is true the outer proxy connection is plain HTTP, so the
 // picker bootstrap script is not injected.
-func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientIP, credID string, insecure bool) {
+func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.Conn, host, port, clientIP, credID string, insecure bool) {
 	clientReader := bufio.NewReader(clientTLS)
 
 	for {
@@ -159,6 +160,10 @@ func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientI
 			}
 			return
 		}
+
+		// Transparent shutdown must cancel upstream waits as well as closing the
+		// client socket, so pending setup hints can flush before database shutdown.
+		req = req.WithContext(connCtx)
 
 		targetURL := "https://" + host + req.URL.String()
 
@@ -267,7 +272,6 @@ func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientI
 				resp.Body.Close()
 				resp.Body = io.NopCloser(bytes.NewReader(modified))
 				resp.ContentLength = int64(len(modified))
-				resp.Header.Del("Content-Length")
 				resp.Header.Set(statsHeaderName, stats.header())
 			}
 		}

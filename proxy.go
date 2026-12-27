@@ -24,6 +24,8 @@ type proxyHandler struct {
 	api       *apiHandler
 	sessions  *sessionMap
 
+	transparent bool // Setup presentation only; never alters filtering.
+
 	portalOrigin string
 	httpOrigin   string
 
@@ -59,6 +61,8 @@ func newProxyHandler(certs *ca.Cache, caCertPEM []byte) *proxyHandler {
 		// Force HTTP/1.1 upstream. Go's default HTTP/2 support causes hangs
 		// with certain Cloudflare hosts in a MITM proxy scenario.
 		transport: &http.Transport{
+			// INT-02: preserve the client header, including its absence, and wire body.
+			DisableCompression:    true,
 			TLSNextProto:          make(map[string]func(authority string, c *tls.Conn) http.RoundTripper),
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
