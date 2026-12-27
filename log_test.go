@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"log"
 	"log/slog"
 	"strings"
 	"testing"
@@ -26,14 +28,38 @@ func TestShortUserID(t *testing.T) {
 	}
 }
 
+// replaceLogger makes handler the default slog handler and returns a function
+// that restores the previous logging setup.
+func replaceLogger(handler slog.Handler) (restore func()) {
+	prev, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(handler))
+	return func() {
+		slog.SetDefault(prev)
+		// slog.SetDefault also redirects the standard logger, and setting
+		// the original default again doesn't undo that.
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	}
+}
+
+func TestReplaceLoggerRestoresStandardLogger(t *testing.T) {
+	writer, flags := log.Writer(), log.Flags()
+	replaceLogger(slog.NewTextHandler(io.Discard, nil))()
+
+	if log.Writer() != writer {
+		t.Error("log writer was not restored")
+	}
+	if log.Flags() != flags {
+		t.Errorf("log flags = %d, want %d", log.Flags(), flags)
+	}
+}
+
 // withLogCapture sets up a slog logger that writes to a buffer at the given
 // level, runs fn, then restores the previous default logger.
 func withLogCapture(level slog.Level, fn func()) string {
 	var buf bytes.Buffer
 	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: level})
-	prev := slog.Default()
-	slog.SetDefault(slog.New(handler))
-	defer slog.SetDefault(prev)
+	defer replaceLogger(handler)()
 	fn()
 	return buf.String()
 }

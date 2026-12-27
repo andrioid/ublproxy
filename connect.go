@@ -38,9 +38,9 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Circuit breaker: skip MITM for hosts with repeated handshake
-	// failures (likely cert-pinned).
-	if p.handshakeTracker != nil && p.handshakeTracker.IsTripped(host) {
+	// Circuit breaker: skip MITM for hosts where this client recently
+	// failed the handshake (likely cert-pinned).
+	if p.handshakeTracker != nil && p.handshakeTracker.IsTripped(clientIP, host) {
 		p.logActivity(ActivityAutoPassthrough, host, "", "auto-passthrough", clientIP, credID)
 		logAutoPassthrough(host, clientIP, credID)
 		p.tunnelPassthrough(w, r, host, port, clientIP, credID)
@@ -56,12 +56,13 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// Tell the client the tunnel is established
 	w.WriteHeader(http.StatusOK)
 
-	clientConn, _, err := hijacker.Hijack()
+	clientConn, clientBuf, err := hijacker.Hijack()
 	if err != nil {
 		logError("connect/hijack", err, clientIP, credID)
 		return
 	}
 	defer clientConn.Close()
+	clientConn = withBufferedData(clientConn, clientBuf.Reader)
 
 	tlsCert, err := p.certs.GetCert(host)
 	if err != nil {
@@ -76,16 +77,17 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 		Certificates: []tls.Certificate{*tlsCert},
 	})
 	if err := tlsClientConn.Handshake(); err != nil {
-		logError("connect/client-tls", err, clientIP, credID)
+		// Record before logging, so a quick retry is already passed through.
 		if p.handshakeTracker != nil {
-			p.handshakeTracker.RecordFailure(host)
+			p.handshakeTracker.RecordFailure(clientIP, host, err)
 		}
+		logError("connect/client-tls", err, clientIP, credID)
 		return
 	}
 	defer tlsClientConn.Close()
 
 	if p.handshakeTracker != nil {
-		p.handshakeTracker.RecordSuccess(host)
+		p.handshakeTracker.RecordSuccess(clientIP, host)
 	}
 
 	// Clear the deadline after successful handshake
@@ -95,6 +97,17 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// so the bootstrap script (which contains the session token) is not injected.
 	insecure := r.TLS == nil
 	p.proxyTLSRequests(tlsClientConn, host, port, clientIP, credID, insecure)
+}
+
+// withBufferedData returns a connection that replays data the HTTP server had
+// already read from the client when the connection was hijacked. The server
+// reads ahead in the background, so this can include the start of the TLS
+// ClientHello.
+func withBufferedData(conn net.Conn, br *bufio.Reader) net.Conn {
+	if br.Buffered() == 0 {
+		return conn
+	}
+	return &replayConn{Conn: conn, reader: br}
 }
 
 // tunnelPassthrough establishes a transparent TCP tunnel between the client
@@ -117,12 +130,13 @@ func (p *proxyHandler) tunnelPassthrough(w http.ResponseWriter, r *http.Request,
 
 	w.WriteHeader(http.StatusOK)
 
-	clientConn, _, err := hijacker.Hijack()
+	clientConn, clientBuf, err := hijacker.Hijack()
 	if err != nil {
 		logError("passthrough/hijack", err, clientIP, credID)
 		return
 	}
 	defer clientConn.Close()
+	clientConn = withBufferedData(clientConn, clientBuf.Reader)
 
 	logPassthrough(host, clientIP, credID)
 	bidirectionalCopy(clientConn, upstream)
