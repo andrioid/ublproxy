@@ -55,7 +55,7 @@
         <button class="btn btn-primary btn-sm" id="btn-add-sub">Add</button>
       </div>
 
-      <div class="msg" id="subs-msg"></div>
+      <div class="msg" id="subs-msg" style="white-space:pre-line;overflow-wrap:anywhere" role="status"></div>
     </div>
   </div>
 </main>
@@ -161,8 +161,24 @@
     btn.textContent = 'Refreshing\u2026';
     try {
       var resp = await fetch('/api/subscriptions/refresh', { method: 'POST', headers: U.authHeaders() });
-      if (!resp.ok) { var e = await resp.json(); throw new Error(e.error || 'Refresh failed'); }
-      U.showMsg(subsMsgEl, 'All blocklists refreshed.', 'success');
+      var result = await resp.json();
+      // Total failures use HTTP 502 but still carry per-list fallback details.
+      if (!Array.isArray(result.results)) throw new Error(result.error || 'Refresh failed');
+      var message;
+      if (result.results.length === 0) {
+        message = 'No enabled subscriptions to refresh.';
+      } else {
+        message = result.refreshed + ' blocklists refreshed; ' + result.failed + ' failed.';
+        result.results.forEach(function(list) {
+          if (list.status === 'failed') {
+            message += '\n' + list.url + ': ' + list.error + '. ' +
+              (list.cachedFallback ? 'Using cached copy.' : 'No usable cached copy; this list is unavailable.');
+          } else if (list.status === 'superseded') {
+            message += '\n' + list.url + ': skipped because a newer refresh started.';
+          }
+        });
+      }
+      U.showMsg(subsMsgEl, message, result.failed > 0 ? 'error' : (result.superseded > 0 ? 'info' : 'success'));
     } catch (err) {
       U.showMsg(subsMsgEl, 'Refresh failed: ' + err.message, 'error');
     } finally {

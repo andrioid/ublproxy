@@ -128,15 +128,19 @@ environment:
 
 Authenticated users can add their own subscriptions (EasyList, EasyPrivacy, etc.) via the portal's Subscriptions page, which includes a "Popular Lists" section with one-click buttons.
 
+"Refresh all" downloads your enabled subscriptions immediately, even if their cached copies are still fresh. It keeps the last good copy of any list that cannot be downloaded or read completely, skips disabled subscriptions and preserves unrelated cached lists. Downloads are shared by URL, but other users' loaded rules and network-wide loaded rules are not rebuilt. Your next page load uses the refreshed rules. If refreshes overlap for the same URL, the latest refresh started takes priority; an older response cannot replace it, even if the latest refresh fails.
+
+The portal reports how many lists refreshed or failed. Each failed URL shows whether its previous cached copy is still usable or whether the list is unavailable because no usable cached copy exists. A refresh replaced by a newer one is reported as skipped. Each download has a 5-second timeout, so refreshing several unreachable lists can take longer. Other users continue browsing during the refresh.
+
 ### Finding which rule blocked a request
 
-URL-level blocks are logged with the filter that caused them, both in the proxy log and on the portal's Activity page:
+URL, connection-time (CONNECT/SNI), response-header and DNS blocks record the matching filter on the portal's Activity page and in the log (DNS blocks are logged at debug level):
 
 ```text
 msg=blocked host=tracker.net ip=192.168.1.20 user=anon url=http://tracker.net/collect rule="*$ping,third-party"
 ```
 
-Hostname-list entries show as `||host^` (the matching entry, which may be a parent domain). Blocks made at connection time (CONNECT/SNI) show the requested hostname as `||host^`, and response-header blocks show `$header`. To disable a rule from a `--blocklist` list without editing the list, put the rule with `$badfilter` appended (e.g. `*$ping,third-party,badfilter`) in a local file and pass it as another `--blocklist` source. `$badfilter` only affects rules in the same layer: baseline `--blocklist` sources, or one user's own rules and subscriptions.
+Hostname-list entries show as `||host^` (the matching entry, which may be a parent domain). Connection-time and DNS blocks also show the matching hostname-list entry, including a parent domain when it caused the block. Response-header blocks show the original `$header=...` rule text. To disable a rule from a `--blocklist` list without editing the list, put the rule with `$badfilter` appended (e.g. `*$ping,third-party,badfilter`) in a local file and pass it as another `--blocklist` source. `$badfilter` only affects rules in the same layer: baseline `--blocklist` sources, or one user's own rules and subscriptions.
 
 ## Install the CA certificate
 
@@ -166,7 +170,9 @@ The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad
 
 ## Custom rules
 
-Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags.
+Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
+
+Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.
 
 After ublproxy restarts, a user's own rules apply again once they open the portal on that device. They don't need to sign in again.
 
@@ -187,6 +193,8 @@ graph TB
 ### 1. Register an account
 
 Visit `https://<host>:<https-port>/` and register a passkey. No username or password — the passkey is your identity. Anyone on the network can register.
+
+The first account saved becomes admin automatically. If people register at the same time on a new installation, exactly one becomes admin; the others still register successfully as ordinary accounts. Once accounts exist, new registrations are ordinary accounts. An admin can grant admin rights to other users through the portal.
 
 > **Windows (Chrome / Edge):** Windows Hello is not offered. ublproxy only supports ES256 passkeys, and Chromium only shows Windows Hello when the site also accepts RS256. Register with one of these instead:
 >
