@@ -101,6 +101,13 @@ func (sc srcBlockContext) resolveSrc(src string) string {
 // Returns the modified body and true, or nil and false if unmodified.
 // Handles gzip, brotli, and zstd compressed responses transparently.
 func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP string, insecure bool) ([]byte, elementHidingStats) {
+	// INT-02: range offsets refer to the upstream representation's exact bytes.
+	// Skip before reading: injection or recompression would invalidate them.
+	_, hasContentRange := resp.Header["Content-Range"]
+	if resp.StatusCode == http.StatusPartialContent || hasContentRange {
+		return nil, elementHidingStats{}
+	}
+
 	contentType := resp.Header.Get("Content-Type")
 	if !strings.Contains(contentType, "text/html") {
 		return nil, elementHidingStats{}

@@ -366,3 +366,123 @@ func TestHTMLVaryPreserved(t *testing.T) {
 		}
 	}
 }
+
+// INT-02: ranges describe upstream representation bytes and cannot be rewritten.
+func TestHTMLRangesSkipBeforeReading(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		contentRange []string
+	}{
+		{"partial_status", http.StatusPartialContent, nil},
+		{"range_header", http.StatusOK, []string{"bytes 0-9/100"}},
+		{"empty_range_header", http.StatusOK, []string{""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "http://example.com", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			source := &unreadRangeBody{Reader: strings.NewReader("0123456789")}
+			resp := &http.Response{Request: req, StatusCode: tc.status, ContentLength: 10, Header: http.Header{"Content-Type": {"text/html"}, "Content-Length": {"10"}, "Etag": {`"range"`}}, Body: source}
+			if tc.contentRange != nil {
+				resp.Header["Content-Range"] = tc.contentRange
+			}
+			headers := resp.Header.Clone()
+			modified, stats := encodingProxy().applyElementHiding(resp, "example.com", "", true)
+			if source.reads != 0 || source.closed {
+				t.Errorf("range body consumed before passthrough: reads=%d closed=%v", source.reads, source.closed)
+			}
+			if modified != nil || stats.Modified || resp.ContentLength != 10 || !reflect.DeepEqual(resp.Header, headers) {
+				t.Error("range response was modified")
+			}
+			got, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil || string(got) != "0123456789" {
+				t.Errorf("range body=%q err=%v", got, err)
+			}
+		})
+	}
+}
+
+type unreadRangeBody struct {
+	io.Reader
+	reads  int
+	closed bool
+}
+
+func (b *unreadRangeBody) Read(p []byte) (int, error) { b.reads++; return b.Reader.Read(p) }
+func (b *unreadRangeBody) Close() error               { b.closed = true; return nil }
+
+// INT-02: preserve the exact range representation on each forwarding path,
+// even with gzip accepted and active filters that would otherwise transform it.
+func TestHTMLRangesWirePassthrough(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		contentRange string
+	}{
+		{"partial_status", http.StatusPartialContent, ""},
+		{"range_header", http.StatusOK, "bytes 0-9/100"},
+		{"partial_with_range", http.StatusPartialContent, "bytes 0-9/100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := []byte("0123456789")
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Accept-Encoding") != "gzip" {
+					t.Errorf("upstream encoding=%q", r.Header.Get("Accept-Encoding"))
+				}
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set("Content-Length", "10")
+				w.Header().Set("ETag", `"range"`)
+				w.Header().Set("Vary", "Origin")
+				if tc.contentRange != "" {
+					w.Header().Set("Content-Range", tc.contentRange)
+				}
+				w.WriteHeader(tc.status)
+				w.Write(wire)
+			})
+			rs := blocklist.NewRuleSet()
+			rs.AddLine("##.ad")
+			env := startTestEnv(t, upstream, rs)
+			trans := startTransparentHTTPTestEnv(t)
+			trans.proxy.baselineRules.Store(rs)
+			for _, path := range []string{"http", "connect", "transparent"} {
+				t.Run(path, func(t *testing.T) {
+					target := env.httpURL
+					if path == "connect" {
+						target = env.httpsURL
+					}
+					if path == "transparent" {
+						target = trans.server.URL
+					}
+					req, _ := http.NewRequest("GET", target, nil)
+					req.Header.Set("Accept-Encoding", "gzip")
+					client := env.httpClient(t)
+					client.Transport.(*http.Transport).DisableCompression = true
+					if path == "transparent" {
+						req.Host = strings.TrimPrefix(env.httpURL, "http://")
+						client = &http.Client{Transport: &http.Transport{DisableCompression: true}}
+					}
+					defer client.CloseIdleConnections()
+					resp, err := client.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !bytes.Equal(got, wire) {
+						t.Errorf("wire body=%q, want %q", got, wire)
+					}
+					if resp.StatusCode != tc.status || resp.ContentLength != 10 || resp.Header.Get("Content-Length") != "10" || resp.Header.Get("Content-Range") != tc.contentRange {
+						t.Errorf("changed range status/length: status=%d headers=%v", resp.StatusCode, resp.Header)
+					}
+					if resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("ETag") != `"range"` || resp.Header.Get("Vary") != "Origin" || resp.Header.Get(statsHeaderName) != "" {
+						t.Errorf("changed representation headers: %v", resp.Header)
+					}
+				})
+			}
+		})
+	}
+}

@@ -101,7 +101,11 @@ INT-01 and INT-02 cover decompression and preserving the client's upstream
 `Accept-Encoding` header, including its absence. PERF-03 covers recompression.
 `html_encoding.go` keeps decoder-consumed wire bytes for replay ahead of the
 unread upstream body on failure, and forwards unsupported or stacked encodings
-unchanged. A persistent upstream read error still prevents a complete transfer;
+unchanged. Responses with status 206 Partial Content or any Content-Range
+header bypass HTML filtering and recompression before the body is read, keeping
+range offsets, bytes and representation headers intact. This includes a 206
+without Content-Range and a Content-Range header on another status.
+A persistent upstream read error still prevents a complete transfer;
 the proxy cannot recover bytes the upstream never delivered.
 
 Modified HTML prefers the original gzip, Brotli or zstd coding whenever its
