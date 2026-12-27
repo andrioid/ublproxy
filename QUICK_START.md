@@ -188,6 +188,8 @@ graph TB
 
 Visit `https://<host>:<https-port>/` and register a passkey. No username or password — the passkey is your identity. Anyone on the network can register.
 
+The first account saved becomes admin automatically. If people register at the same time on a new installation, exactly one becomes admin; the others still register successfully as ordinary accounts. Once accounts exist, new registrations are ordinary accounts. An admin can grant admin rights to other users through the portal.
+
 > **Windows (Chrome / Edge):** Windows Hello is not offered. ublproxy only supports ES256 passkeys, and Chromium only shows Windows Hello when the site also accepts RS256. Register with one of these instead:
 >
 > - **A phone** — pick "iPhone, iPad, or Android device" in the dialog and scan the QR code (passkey stored on the phone, needs Bluetooth on the PC)
