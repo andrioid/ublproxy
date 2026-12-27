@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
 	"fmt"
 	htmlpkg "html"
 	"io"
@@ -11,8 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/andybalholm/brotli"
-	"github.com/klauspost/compress/zstd"
 	"golang.org/x/net/html"
 
 	"ublproxy/internal/blocklist"
@@ -142,37 +139,13 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		return nil, elementHidingStats{}
 	}
 
-	var body []byte
-	var err error
-	encoding := resp.Header.Get("Content-Encoding")
-	switch {
-	case strings.Contains(encoding, "gzip"):
-		gr, gzErr := gzip.NewReader(resp.Body)
-		if gzErr != nil {
-			slog.Warn("elemhide/skip", "reason", "gzip init failed", "host", host, "err", gzErr)
-			return nil, elementHidingStats{}
-		}
-		body, err = io.ReadAll(gr)
-		gr.Close()
-	case strings.Contains(encoding, "br"):
-		body, err = io.ReadAll(brotli.NewReader(resp.Body))
-	case strings.Contains(encoding, "zstd"):
-		var zr *zstd.Decoder
-		zr, err = zstd.NewReader(resp.Body)
-		if err != nil {
-			slog.Warn("elemhide/skip", "reason", "zstd init failed", "host", host, "err", err)
-			return nil, elementHidingStats{}
-		}
-		body, err = io.ReadAll(zr)
-		zr.Close()
-	case encoding == "":
-		body, err = io.ReadAll(resp.Body)
-	default:
-		slog.Warn("elemhide/skip", "reason", "unsupported encoding", "encoding", encoding, "host", host)
+	encoding, acceptable := outputEncoding(resp)
+	if !acceptable {
 		return nil, elementHidingStats{}
 	}
+	body, err := readHTML(resp)
 	if err != nil {
-		slog.Warn("elemhide/skip", "reason", "decompression failed", "encoding", encoding, "host", host, "err", err)
+		slog.Warn("elemhide/skip", "reason", "decompression failed", "host", host, "err", err)
 		return nil, elementHidingStats{}
 	}
 
@@ -216,9 +189,12 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		modified = injectBeforeClose(modified, []byte(scriptTag), []byte("</body>"), []byte("</html>"))
 	}
 
-	// Remove Content-Encoding since we send uncompressed to the client.
-	// The proxy-to-client hop is typically localhost so this is fine.
-	resp.Header.Del("Content-Encoding")
+	modified, err = encodeHTML(modified, encoding)
+	if err != nil {
+		slog.Warn("elemhide/skip", "reason", "compression failed", "host", host, "err", err)
+		return nil, elementHidingStats{}
+	}
+	setHTMLRepresentation(resp, modified, encoding)
 
 	return modified, stats
 }

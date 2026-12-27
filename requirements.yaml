@@ -80,6 +80,7 @@ non_functional:
   performance:
     PERF-01: matching a request against full public filter lists adds no noticeable delay; so that people never have to choose between good lists and fast browsing.
     PERF-02: one person's rule changes never hold up other people's traffic; so that personal rules stay personal.
+    PERF-03: filtered HTML reaches devices compressed; so that pages aren't several times larger over weak wifi.
   reliability:
     REL-01: loading every network-wide list is attempted before any traffic is accepted; so that nothing goes unfiltered during startup, yet an unreachable list doesn't take the network down.
     REL-02: a filter list that can't be downloaded falls back to its last good copy; so that an outage at the list's host doesn't turn off filtering.
@@ -93,8 +94,6 @@ deferred:
     "[deferred] RULE-12": users can point at elements to hide on phones too; so that they can block things there without learning filter syntax.
   administration:
     "[deferred] ADM-08": people sharing or inheriting an IP address don't share a session; so that nobody gets another person's rules or access.
-  performance:
-    "[deferred] PERF-03": filtered HTML reaches devices compressed; so that pages aren't several times larger over weak wifi.
 
 references:
   FLT-03: [SEC-05]

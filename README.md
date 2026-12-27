@@ -81,7 +81,7 @@ Blocked requests for scripts, images, iframes and other embedded resources are s
 
 ### Hides the rest
 
-CSS is injected into HTML responses to hide elements matching element-hiding rules. The proxy decompresses HTML (gzip, brotli, zstd), injects the CSS, and serves it back — removing ad containers, banners and other unwanted elements visually.
+CSS is injected into HTML responses to hide elements matching element-hiding rules. The proxy decompresses HTML (gzip, brotli, zstd), injects the CSS, and recompresses it using a client-accepted encoding — removing ad containers, banners and other unwanted elements visually.
 
 ### Scriptlet injection
 
@@ -113,7 +113,7 @@ It's important to be aware, that by using this solution, you're essentially decr
 
 ## Known limitations
 
-- **No re-compression**: After decompressing HTML (gzip/brotli/zstd) for CSS injection, HTML is served uncompressed to the client. This is fine when the proxy runs on localhost.
+- **Best-effort HTML filtering**: Unsupported encodings or decompression/read failures pass through the original response, including bytes already read. Modified HTML uses fast gzip, Brotli or zstd compression when accepted by the client, preferring the upstream encoding. An absent `Accept-Encoding` header preserves supported upstream compression; an explicitly empty header uses uncompressed HTML. If neither a supported encoding nor identity is acceptable, filtering is skipped.
 - **Session-to-IP mapping**: Sessions are bound to client IP. Multiple users behind the same NAT IP share a single session slot (last login wins).
 - **Mobile proxy connection is unencrypted**: iOS and Android don't support HTTPS proxy connections. Mobile devices use a plain HTTP CONNECT proxy on port 8080. The CONNECT metadata (target hostname) is visible on the LAN, though the tunneled content is TLS-encrypted. The element picker is disabled on plain HTTP proxy connections.
 - **No Windows Hello in Chrome/Edge**: Only ES256 passkeys are supported. Chromium on Windows only offers Windows Hello when RS256 is accepted, so Windows users must register with a phone, security key, passkey-capable password manager, or Firefox. See [Quick Start](QUICK_START.md#1-register-an-account).

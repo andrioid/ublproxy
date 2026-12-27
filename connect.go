@@ -267,7 +267,6 @@ func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientI
 				resp.Body.Close()
 				resp.Body = io.NopCloser(bytes.NewReader(modified))
 				resp.ContentLength = int64(len(modified))
-				resp.Header.Del("Content-Length")
 				resp.Header.Set(statsHeaderName, stats.header())
 			}
 		}

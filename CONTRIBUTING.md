@@ -95,6 +95,32 @@ curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://1819.is \
 
 Modified HTML responses also carry an `X-Ublproxy-Stats: hidden=N; stripped=N` header with the number of hiding selectors injected and elements stripped. It shows that the page went through filtering. Both counts can be 0, and hidden counts selectors, not visible elements.
 
+### HTML encoding and fallback
+
+INT-01 and INT-02 cover decompression and preserving the client's upstream
+`Accept-Encoding` header, including its absence. PERF-03 covers recompression.
+`html_encoding.go` keeps decoder-consumed wire bytes for replay ahead of the
+unread upstream body on failure, and forwards unsupported or stacked encodings
+unchanged. A persistent upstream read error still prevents a complete transfer;
+the proxy cannot recover bytes the upstream never delivered.
+
+Modified HTML prefers the original gzip, Brotli or zstd coding whenever its
+quality is positive. Otherwise it chooses the supported coding with the highest
+quality (ties: gzip, Brotli, zstd), honoring an explicitly higher identity
+quality; otherwise identity is the fallback if allowed. Explicit exclusions
+override wildcards. An absent header preserves supported upstream compression (or identity if the
+upstream is uncompressed); an explicitly empty header selects identity, per
+[RFC 9110 section 12.5.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3).
+No acceptable output skips filtering and preserves the upstream response. Compression uses gzip
+BestSpeed, Brotli level 1, and zstd SpeedFastest with one encoder worker to keep
+CPU use reasonable on routers. This favors latency over the smallest output.
+
+Only after successful encoding does the proxy replace representation headers:
+Content-Length counts encoded bytes, upstream validators and digests are removed,
+and Vary gains Accept-Encoding without losing existing tokens or `*`. The HTTP,
+CONNECT and transparent HTTP paths all use this representation metadata.
+Scriptlet selection and matching are independent of this encoding layer.
+
 ### Comparing proxy vs direct
 
 ```sh
