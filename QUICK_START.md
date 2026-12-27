@@ -168,6 +168,8 @@ The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad
 
 Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags.
 
+After ublproxy restarts, a user's own rules apply again once they open the portal on that device. They don't need to sign in again.
+
 ```mermaid
 graph TB
     REQ["Incoming Request<br/>URL + hostname"] --> UE{"User exception<br/>@@rule?"}
