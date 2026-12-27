@@ -198,7 +198,7 @@ mise run test -- -v
 go test -v ./...
 ```
 
-Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
+Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required. Setup-memory tests create the gitignored `tmp/` directory themselves on a clean checkout, then remove their temporary database directories during test cleanup. They also hold a real SQLite write lock to check that handshake tracking and expiry reads remain responsive, and verify background persistence, coalescing, retries, shutdown flushing and the rendered setup wizard.
 
 ## Website images
 

@@ -441,7 +441,13 @@ Network mode `host` is required so ublproxy receives the redirected traffic dire
 
 When a device first connects to the VLAN, its OS performs a connectivity check (e.g. `captive.apple.com` for iOS/macOS, `connectivitycheck.gstatic.com` for Android). In transparent mode, ublproxy intercepts these HTTP requests from devices that haven't installed the CA certificate and redirects them to the setup page. The OS detects this as a captive portal and shows the setup page in a browser window.
 
-Once the CA certificate is installed and the device makes a successful HTTPS connection through the proxy, the device is marked as trusted and captive portal redirects stop.
+Once the CA certificate is installed and the device completes an intercepted HTTPS TLS handshake through the proxy, captive portal redirects stop for that IP address. This setup status is stored in the `--db` database across restarts and expires 24 hours after the latest successful intercepted handshake. Connectivity probes, portal verification, passthrough connections and restarts do not extend it. Expiry is checked in memory immediately. A background worker coalesces repeated successes per IP and normally persists them within one second, also removing stale database records without requiring a probe. Storage waits and retries never block setup reads or handshake tracking. An orderly transparent-mode shutdown (Ctrl+C or SIGTERM) stops traffic and flushes pending records before closing the database, with a five-second timeout for the final flush. An abrupt termination or storage failure can lose unflushed hints and cause setup prompts to return after restart; it cannot extend an existing hint's expiry. Final flush failures are reported.
+
+Setup status only suppresses setup prompts; it never signs a user in, grants permissions, changes filtering or restores certificate-pinning passthrough state. DHCP may give a remembered IP to another device, which can then miss the setup prompt until the record expires. That device can still open `/setup` manually; successful intercepted HTTPS renews the 24-hour window. Shared IP addresses have the same prompt limitation.
+
+Without `--hostname`, the setup URL uses the detected LAN IP, which is recognized as the portal over HTTP. Other private addresses and unrelated hostnames remain upstream destinations. Both modes provide the CA download, Apple profile and setup QR code over HTTP and HTTPS. In transparent mode the Apple profile installs only the CA certificate; explicit mode also includes the mobile PAC settings.
+
+For remote devices using the default `--hostname=localhost`, the transparent setup wizard explains that automatic verification and passkey registration require the operator to configure a domain name that resolves to the proxy on the LAN, for example `--hostname=proxy.local`. It omits the unreachable localhost verification request and management link, and asks the user to test HTTPS browsing instead of claiming verification. Localhost verification remains available when setup is opened locally. Using an IP literal for verification is also unavailable on the transparent TLS listener because browsers omit SNI for IP addresses; WebAuthn additionally needs a domain name. Once a resolvable hostname is configured, reopen setup using that name. Explicit-mode setup retains its existing verification and proxy configuration behavior.
 
 ### Passthrough behavior
 
@@ -455,7 +461,7 @@ A device without the CA certificate also rejects the proxy's certificate, so hos
 
 - **No SNI = no proxy**: Clients that don't send the SNI extension in TLS ClientHello (very rare) cannot be proxied. The connection is closed.
 - **HTTP-only captive portal**: The captive portal is triggered via HTTP connectivity checks. If a device only makes HTTPS requests, the captive portal won't trigger (the TLS handshake will fail with a certificate error instead).
-- **No WebAuthn in transparent mode**: The management portal is served over HTTPS on the proxy's hostname, but WebAuthn requires a stable origin. Configure `--hostname` with a domain name (not an IP) for WebAuthn to work.
+- **WebAuthn needs a domain name**: The management portal is served over HTTPS on the proxy's hostname, but WebAuthn requires a stable origin. Configure `--hostname` with a domain name (not an IP) for WebAuthn to work.
 
 ## DNS resolver
 

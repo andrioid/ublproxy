@@ -5,8 +5,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"html/template"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	qrcode "github.com/skip2/go-qrcode"
 
@@ -157,6 +159,38 @@ type setupData struct {
 	PortalURL   string
 	HttpOrigin  string
 	Transparent bool
+}
+
+// setupPageData only advertises a portal origin that the visiting device can
+// use. IP literals cannot verify through transparent TLS without SNI, and a
+// remote browser's localhost refers to that browser rather than this server.
+func setupPageData(r *http.Request, portalOrigin, httpOrigin string, transparent bool) setupData {
+	data := setupData{PortalURL: portalOrigin, HttpOrigin: httpOrigin, Transparent: transparent}
+	if !transparent {
+		return data
+	}
+	origin, err := url.Parse(portalOrigin)
+	if err != nil {
+		data.PortalURL = ""
+		return data
+	}
+	host := origin.Hostname()
+	localHost := strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
+	if ip := net.ParseIP(host); ip != nil {
+		// Even local IP literals omit SNI on the transparent TLS listener.
+		data.PortalURL = ""
+		return data
+	}
+	if localHost {
+		requestHost := (&url.URL{Host: r.Host}).Hostname()
+		clientIP := net.ParseIP(clientIPFromRequest(r))
+		requestIP := net.ParseIP(requestHost)
+		localRequest := strings.EqualFold(strings.TrimSuffix(requestHost, "."), "localhost") || requestIP != nil && requestIP.IsLoopback()
+		if clientIP == nil || !clientIP.IsLoopback() || !localRequest {
+			data.PortalURL = ""
+		}
+	}
+	return data
 }
 
 // handleSetupVerify responds to /api/setup/verify on the HTTPS portal.
@@ -332,11 +366,14 @@ func (p *proxyHandler) handlePortalUsers(w http.ResponseWriter, r *http.Request)
 }
 
 func (p *proxyHandler) handleSetup(w http.ResponseWriter, r *http.Request) {
-	servePage(w, setupTmpl, setupData{PortalURL: p.portalOrigin, HttpOrigin: p.httpOrigin})
+	servePage(w, setupTmpl, setupPageData(r, p.portalOrigin, p.httpOrigin, p.transparent))
 }
 
 func (p *proxyHandler) handleMobileconfig(w http.ResponseWriter, r *http.Request) {
 	pacURL := p.httpOrigin + "/mobile.pac"
+	if p.transparent {
+		pacURL = ""
+	}
 	mobileconfig.Serve(w, p.certs.CACert, pacURL)
 }
 
