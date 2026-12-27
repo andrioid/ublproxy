@@ -330,7 +330,6 @@ func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Requ
 		if modified, stats := h.proxy.applyElementHiding(resp, host, clientIP, insecure); stats.Modified {
 			copyHeaders(w.Header(), resp.Header)
 			removeHopByHopHeaders(w.Header())
-			w.Header().Del("Content-Length")
 			w.Header().Set(statsHeaderName, stats.header())
 			w.WriteHeader(resp.StatusCode)
 			w.Write(modified)
