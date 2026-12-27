@@ -133,6 +133,46 @@ func TestFirstSuccessClearsTripsFromBeforeCAInstall(t *testing.T) {
 	}
 }
 
+func TestFirstSuccessKeepsOtherHostsFailureCounts(t *testing.T) {
+	tr := newHandshakeTracker("portal.local", nil)
+	for _, host := range []string{pinnedHost, "ok.example.com"} {
+		tr.RecordFailure(phone, host, errDropped)
+		tr.RecordFailure(phone, host, errDropped)
+	}
+	tr.RecordSuccess(phone, "ok.example.com")
+
+	if !tr.RecordFailure(phone, pinnedHost, errDropped) {
+		t.Error("the third drop should trip despite a success on another host")
+	}
+	if tr.RecordFailure(phone, "ok.example.com", errDropped) {
+		t.Error("success should reset the count for its own host")
+	}
+}
+
+func TestInactiveClientsAreForgotten(t *testing.T) {
+	tr := newHandshakeTracker("portal.local", nil)
+	tr.RecordSuccess(phone, "ok.example.com")
+	tr.RecordSuccess(laptop, "ok.example.com")
+	tr.succeeded[phone] = time.Now().Add(-handshakeClientMemory - time.Second)
+
+	// The address may now belong to a device that just installed the CA.
+	tr.RecordFailure(phone, pinnedHost, errRejected)
+	tr.RecordSuccess(phone, "ok.example.com")
+	if tr.IsTripped(phone, pinnedHost) {
+		t.Error("the first success after inactivity should clear trips")
+	}
+
+	tr.succeeded[phone] = time.Now().Add(-handshakeClientMemory - time.Second)
+	tr.lastPrune = time.Now().Add(-handshakePruneInterval - time.Second)
+	tr.RecordSuccess(laptop, "ok.example.com")
+	if _, ok := tr.succeeded[phone]; ok {
+		t.Error("inactive client should be pruned")
+	}
+	if _, ok := tr.succeeded[laptop]; !ok {
+		t.Error("active client should be kept")
+	}
+}
+
 // A browser user can click through the portal's certificate warning, so
 // reaching the portal doesn't show that the CA is installed.
 func TestPortalSuccessDoesNotClearTrips(t *testing.T) {

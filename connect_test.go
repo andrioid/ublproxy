@@ -2,13 +2,17 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -133,4 +137,70 @@ func TestConnectPassesThroughAfterFirstRejection(t *testing.T) {
 	if err := env.connectAs(t, "192.0.2.2", env.caPool); err != nil {
 		t.Errorf("another client should still be intercepted: %v", err)
 	}
+}
+
+// logHook calls fn for each log record with the given message.
+type logHook struct {
+	slog.Handler
+	message string
+	fn      func()
+}
+
+func (h *logHook) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == h.message {
+		h.fn()
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+// checkTrippedWhenLogged verifies that the breaker has already tripped when
+// the rejection is logged. Logging can be slow, and a client that retries
+// meanwhile must not be intercepted again.
+func checkTrippedWhenLogged(t *testing.T, message string, tracker *handshakeTracker, clientIP, host string, connect func() error) {
+	t.Helper()
+	var logged, tripped atomic.Bool
+	original := slog.Default()
+	defer slog.SetDefault(original)
+	slog.SetDefault(slog.New(&logHook{
+		Handler: slog.NewTextHandler(io.Discard, nil),
+		message: message,
+		fn: func() {
+			logged.Store(true)
+			tripped.Store(tracker.IsTripped(clientIP, host))
+		},
+	}))
+
+	if err := connect(); err == nil {
+		t.Fatal("connection should be intercepted and rejected")
+	}
+	if !logged.Load() {
+		t.Fatalf("no %q log entry", message)
+	}
+	if !tripped.Load() {
+		t.Error("the rejection was logged before it was recorded")
+	}
+}
+
+func TestRejectionIsRecordedBeforeLogging(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+	const client = "192.0.2.1"
+
+	t.Run("explicit", func(t *testing.T) {
+		env := startTestEnv(t, ok, nil)
+		tracker := newHandshakeTracker("portal.local", nil)
+		delete(tracker.excluded, "127.0.0.1")
+		env.handler.handshakeTracker = tracker
+		checkTrippedWhenLogged(t, "connect/client-tls", tracker, client, "127.0.0.1", func() error {
+			return env.connectAs(t, client, env.upstreamPool)
+		})
+	})
+
+	t.Run("transparent", func(t *testing.T) {
+		env := startTransparentTestEnv(t, ok, nil)
+		tracker := newHandshakeTracker(env.portalHost, nil)
+		env.proxy.handshakeTracker = tracker
+		checkTrippedWhenLogged(t, "transparent-tls/client-tls", tracker, client, "pinned.test", func() error {
+			return env.connectAs(t, client, "pinned.test", env.upstreamPool)
+		})
+	})
 }

@@ -77,10 +77,11 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 		Certificates: []tls.Certificate{*tlsCert},
 	})
 	if err := tlsClientConn.Handshake(); err != nil {
-		logError("connect/client-tls", err, clientIP, credID)
+		// Record before logging, so a quick retry is already passed through.
 		if p.handshakeTracker != nil {
 			p.handshakeTracker.RecordFailure(clientIP, host, err)
 		}
+		logError("connect/client-tls", err, clientIP, credID)
 		return
 	}
 	defer tlsClientConn.Close()

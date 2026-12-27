@@ -607,10 +607,11 @@ func handleTransparentMITM(conn net.Conn, br *bufio.Reader, proxy *proxyHandler,
 	})
 	if err := tlsConn.Handshake(); err != nil {
 		// Client doesn't trust our CA — this is expected for unconfigured clients
-		logError("transparent-tls/client-tls", err, clientIP, credID)
+		// Record before logging, so a quick retry is already passed through.
 		if proxy.handshakeTracker != nil {
 			proxy.handshakeTracker.RecordFailure(clientIP, sni, err)
 		}
+		logError("transparent-tls/client-tls", err, clientIP, credID)
 		return
 	}
 	defer tlsConn.Close()

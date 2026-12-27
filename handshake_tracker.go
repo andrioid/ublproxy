@@ -18,6 +18,9 @@ const (
 	// handshakeTrippedMemory is how long after a trip a single failure of
 	// any kind trips again.
 	handshakeTrippedMemory = 24 * time.Hour
+	// handshakeClientMemory is how long a client counts as trusting the CA
+	// after its last MITM handshake. Its IP may be reassigned later.
+	handshakeClientMemory  = 24 * time.Hour
 	handshakePruneInterval = 1 * time.Minute
 )
 
@@ -52,7 +55,7 @@ func (r *failureRecord) stale(now time.Time) bool {
 type handshakeTracker struct {
 	mu        sync.Mutex
 	failures  map[handshakeKey]*failureRecord
-	succeeded map[string]bool // client IPs that have completed a MITM handshake
+	succeeded map[string]time.Time // client IP -> last completed MITM handshake
 	excluded  map[string]bool
 	lastPrune time.Time
 }
@@ -70,7 +73,7 @@ func newHandshakeTracker(portalHost string, portalIPs []net.IP) *handshakeTracke
 	}
 	return &handshakeTracker{
 		failures:  make(map[handshakeKey]*failureRecord),
-		succeeded: make(map[string]bool),
+		succeeded: make(map[string]time.Time),
 		excluded:  excluded,
 		lastPrune: time.Now(),
 	}
@@ -141,23 +144,26 @@ func (t *handshakeTracker) RecordSuccess(clientIP, host string) {
 		return
 	}
 
-	if !t.succeeded[clientIP] {
-		t.succeeded[clientIP] = true
-		for key := range t.failures {
-			if key.clientIP == clientIP {
+	now := time.Now()
+	t.prune(now)
+
+	last, known := t.succeeded[clientIP]
+	t.succeeded[clientIP] = now
+	if !known || now.Sub(last) > handshakeClientMemory {
+		for key, rec := range t.failures {
+			if key.clientIP == clientIP && !rec.trippedAt.IsZero() {
 				delete(t.failures, key)
 			}
 		}
-		return
 	}
 
 	key := handshakeKey{clientIP, host}
-	if rec, ok := t.failures[key]; ok && !rec.active(time.Now()) {
+	if rec, ok := t.failures[key]; ok && !rec.active(now) {
 		delete(t.failures, key)
 	}
 }
 
-// prune drops stale records, at most once per handshakePruneInterval.
+// prune drops stale records and inactive clients, at most once per handshakePruneInterval.
 // The caller must hold t.mu.
 func (t *handshakeTracker) prune(now time.Time) {
 	if now.Sub(t.lastPrune) < handshakePruneInterval {
@@ -167,6 +173,11 @@ func (t *handshakeTracker) prune(now time.Time) {
 	for key, rec := range t.failures {
 		if rec.stale(now) {
 			delete(t.failures, key)
+		}
+	}
+	for clientIP, last := range t.succeeded {
+		if now.Sub(last) > handshakeClientMemory {
+			delete(t.succeeded, clientIP)
 		}
 	}
 }

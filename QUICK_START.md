@@ -444,7 +444,7 @@ Once the CA certificate is installed and the device makes a successful HTTPS con
 
 Passthrough (`@@||domain^`) works the same as in explicit mode. The proxy extracts the SNI hostname from the TLS ClientHello, checks exception rules, and relays the raw TCP connection to the upstream server without MITM.
 
-Passthrough also turns on automatically, in both modes, when a device rejects the proxy's certificate for a host, as certificate-pinned apps do. The first connection fails, and that device's later connections to the host pass through for an hour. Dropped connections and timeouts only count after three failures within 10 minutes. Other devices are not affected.
+Passthrough also turns on automatically, in both modes, when a device rejects the proxy's certificate for a host, as certificate-pinned apps do. The first connection fails, and that device's later connections to the host pass through for an hour. Dropped connections and timeouts only count after three failures within 10 minutes, or after one failure within 24 hours of the last switch to passthrough. Devices are told apart by IP address, so others are not affected unless they share one (e.g. behind NAT).
 
 A device without the CA certificate also rejects the proxy's certificate, so hosts it visits before setup pass through unfiltered. This is cleared the first time the device completes an intercepted HTTPS connection after installing the CA.
 
