@@ -304,9 +304,9 @@ func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	if h.proxy.shouldBlock(clientIP, targetURL, ctx) {
-		h.proxy.logActivity(ActivityBlocked, host, targetURL, "", clientIP, credID)
-		logBlocked(host, targetURL, "", clientIP, credID)
+	if rule, blocked := h.proxy.blockingRule(clientIP, targetURL, ctx); blocked {
+		h.proxy.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
+		logBlocked(host, targetURL, rule, clientIP, credID)
 		// Serve neutered resource if a $redirect directive matches
 		if name, ok := h.proxy.matchRedirect(clientIP, targetURL, ctx); ok {
 			if serveRedirectResource(w, name) {

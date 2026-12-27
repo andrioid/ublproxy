@@ -241,11 +241,11 @@ func TestResourceTypeOption(t *testing.T) {
 			want:    false,
 		},
 		{
-			name:    "script rule matches unknown type (backward compat)",
+			name:    "script rule does not match unknown type (needs evidence)",
 			pattern: "/ads/*.js$script",
 			url:     "http://example.com/ads/tracker.js",
 			resType: 0,
-			want:    true,
+			want:    false,
 		},
 
 		// $image only blocks image requests
@@ -346,11 +346,11 @@ func TestResourceTypeOption(t *testing.T) {
 			want:    false,
 		},
 		{
-			name:    "popup rule matches unknown type (backward compat)",
+			name:    "popup rule does not match unknown type",
 			pattern: "||popup.example.com^$popup",
 			url:     "http://popup.example.com/page",
 			resType: 0,
-			want:    true,
+			want:    false,
 		},
 
 		// Combined with other options: $script,third-party

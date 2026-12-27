@@ -814,3 +814,80 @@ func TestCATrustTracker(t *testing.T) {
 		t.Error("different IP should not be trusted")
 	}
 }
+
+// Issue #6: with only *$ping,third-party loaded, ordinary unclassified
+// requests must reach upstream; a real hyperlink-audit ping is still blocked.
+func TestTransparentHTTPPingRuleOnlyBlocksPings(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	rs := blocklist.NewRuleSet()
+	rs.AddLine("*$ping,third-party")
+
+	env := startTransparentHTTPTestEnv(t)
+	env.proxy.baselineRules.Store(rs)
+	upstreamHost := strings.TrimPrefix(upstream.URL, "http://")
+
+	cases := []struct {
+		name   string
+		method string
+		hdr    map[string]string
+		want   int
+	}{
+		{"GET accept */*", "GET", map[string]string{"Accept": "*/*"}, http.StatusOK},
+		{"GET accept text/html", "GET", map[string]string{"Accept": "text/html"}, http.StatusOK},
+		{"POST no headers", "POST", nil, http.StatusOK},
+		{"hyperlink audit ping", "POST", map[string]string{"Ping-To": "http://dest.example/", "Content-Type": "text/ping"}, http.StatusNoContent},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			req, _ := http.NewRequest(tt.method, env.server.URL+"/static/hotspot.txt", nil)
+			req.Host = upstreamHost
+			for k, v := range tt.hdr {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("request: %v", err)
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != tt.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tt.want)
+			}
+		})
+	}
+}
+
+// Blocked URL-level requests must record the matching filter in the
+// Activity feed so users can find the cause without bisecting lists.
+func TestTransparentHTTPBlockRecordsRule(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer upstream.Close()
+
+	rs := blocklist.NewRuleSet()
+	rs.AddLine("*$ping,third-party")
+	env := startTransparentHTTPTestEnv(t)
+	env.proxy.baselineRules.Store(rs)
+
+	req, _ := http.NewRequest("POST", env.server.URL+"/collect", nil)
+	req.Host = strings.TrimPrefix(upstream.URL, "http://")
+	req.Header.Set("Ping-To", "http://dest.example/")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	resp.Body.Close()
+
+	for _, e := range env.proxy.activityLog.Recent(10) {
+		if e.Type == ActivityBlocked {
+			if e.Rule != "*$ping,third-party" {
+				t.Errorf("activity rule = %q, want %q", e.Rule, "*$ping,third-party")
+			}
+			return
+		}
+	}
+	t.Fatal("no blocked activity entry recorded")
+}

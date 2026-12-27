@@ -146,26 +146,29 @@ func (p *proxyHandler) credentialForIP(clientIP string) string {
 // evaluation: user exceptions override baseline blocks, then user blocks
 // are checked, then baseline blocks.
 func (p *proxyHandler) shouldBlock(clientIP, url string, ctx blocklist.MatchContext) bool {
+	_, blocked := p.blockingRule(clientIP, url, ctx)
+	return blocked
+}
+
+// blockingRule is like shouldBlock but also returns the filter that caused
+// the block, for logs and the Activity feed.
+func (p *proxyHandler) blockingRule(clientIP, url string, ctx blocklist.MatchContext) (string, bool) {
 	baseline := p.getBaselineRules()
 	credID := p.credentialForIP(clientIP)
 	userRS := p.getUserRules(credID)
 
 	// User exception overrides baseline block
 	if userRS != nil && userRS.MatchesException(url, ctx) {
-		return false
+		return "", false
 	}
 
 	// User-specific block
-	if userRS != nil && userRS.ShouldBlockRequest(url, ctx) {
-		return true
+	if rule, ok := userRS.MatchBlockingRule(url, ctx); ok {
+		return rule, true
 	}
 
 	// Baseline block
-	if baseline != nil && baseline.ShouldBlockRequest(url, ctx) {
-		return true
-	}
-
-	return false
+	return baseline.MatchBlockingRule(url, ctx)
 }
 
 // matchRedirect checks whether a blocked URL has a $redirect or $redirect-rule

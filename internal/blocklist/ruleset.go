@@ -461,114 +461,122 @@ func (rs *RuleSet) ShouldBlock(rawURL string) bool {
 // Rules with $important bypass exception filters entirely.
 // Safe to call on a nil receiver (returns false).
 func (rs *RuleSet) ShouldBlockRequest(rawURL string, ctx MatchContext) bool {
+	_, blocked := rs.MatchBlockingRule(rawURL, ctx)
+	return blocked
+}
+
+// MatchBlockingRule is like ShouldBlockRequest but also returns the filter
+// that caused the block: the original rule text, or "||host^" for a
+// hostname-list entry. Returns ("", false) when the request is not blocked.
+// Safe to call on a nil receiver.
+func (rs *RuleSet) MatchBlockingRule(rawURL string, ctx MatchContext) (string, bool) {
 	if rs == nil {
-		return false
+		return "", false
 	}
 
 	// Pre-lowercase once to avoid redundant ToLower in each rule match
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-		Method:       strings.ToUpper(ctx.Method),
-	}
+	lowerCtx := ctx.normalized()
 	host := extractHostFromURL(lowerURL)
 
 	hasBadfilters := len(rs.badfilters) > 0
 
 	// Check $important rules first — these bypass all exceptions
-	if rs.matchImportantDomainIndexed(host, rawURL, lowerURL, lowerCtx, hasBadfilters) {
-		return true
+	if rule := rs.matchImportantDomainIndexed(host, rawURL, lowerURL, lowerCtx, hasBadfilters); rule != nil {
+		return rule.raw, true
 	}
 	for _, rule := range rs.rules {
 		if rule.Important() && rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) {
 			if !hasBadfilters || !rs.isBadfiltered(rule) {
-				return true
+				return rule.raw, true
 			}
 		}
 	}
 
-	blocked := false
+	matched := ""
 
 	// Fast path: check hostname against the hostname map
-	if rs.isHostBlocked(host) {
+	if h, ok := rs.blockedHostEntry(host); ok {
 		if !hasBadfilters || !rs.isHostBadfiltered(host) {
-			blocked = true
+			matched = "||" + h + "^"
 		}
 	}
 
 	// Check domain-indexed rules by walking up the hostname hierarchy
-	if !blocked {
-		blocked = rs.matchDomainIndexedFiltered(rs.domainRules, host, rawURL, lowerURL, lowerCtx, hasBadfilters)
+	if matched == "" {
+		if rule := rs.matchDomainIndexedFiltered(rs.domainRules, host, rawURL, lowerURL, lowerCtx, hasBadfilters); rule != nil {
+			matched = rule.raw
+		}
 	}
 
 	// Fall through to generic rules (non-domain-anchored)
-	if !blocked {
+	if matched == "" {
 		for _, rule := range rs.rules {
 			if rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) {
 				if !hasBadfilters || !rs.isBadfiltered(rule) {
-					blocked = true
+					matched = rule.raw
 					break
 				}
 			}
 		}
 	}
 
-	if !blocked {
-		return false
+	if matched == "" {
+		return "", false
 	}
 
 	// Check domain-indexed exceptions
-	if rs.matchDomainIndexedFiltered(rs.domainExc, host, rawURL, lowerURL, lowerCtx, hasBadfilters) {
-		return false
+	if rs.matchDomainIndexedFiltered(rs.domainExc, host, rawURL, lowerURL, lowerCtx, hasBadfilters) != nil {
+		return "", false
 	}
 
 	// Check generic exceptions
 	for _, exc := range rs.exceptions {
 		if exc.matchWithContextLower(rawURL, lowerURL, lowerCtx) {
 			if !hasBadfilters || !rs.isBadfiltered(exc) {
-				return false
+				return "", false
 			}
 		}
 	}
 
-	return true
+	return matched, true
 }
 
-// matchImportantDomainIndexed walks up the hostname hierarchy and checks
-// only $important rules in the domain-indexed map.
-func (rs *RuleSet) matchImportantDomainIndexed(host, rawURL, lowerURL string, ctx MatchContext, hasBadfilters bool) bool {
+// matchImportantDomainIndexed walks up the hostname hierarchy and returns
+// the first matching $important rule in the domain-indexed map, or nil.
+func (rs *RuleSet) matchImportantDomainIndexed(host, rawURL, lowerURL string, ctx MatchContext, hasBadfilters bool) *Rule {
 	h := host
 	for {
 		for _, rule := range rs.domainRules[h] {
 			if rule.Important() && rule.matchWithContextLower(rawURL, lowerURL, ctx) {
 				if !hasBadfilters || !rs.isBadfiltered(rule) {
-					return true
+					return rule
 				}
 			}
 		}
 		dot := strings.IndexByte(h, '.')
 		if dot < 0 {
-			return false
+			return nil
 		}
 		h = h[dot+1:]
 	}
 }
 
-// matchDomainIndexedFiltered is like matchDomainIndexed but skips badfiltered rules.
-func (rs *RuleSet) matchDomainIndexedFiltered(index map[string][]*Rule, host, rawURL, lowerURL string, ctx MatchContext, hasBadfilters bool) bool {
+// matchDomainIndexedFiltered is like matchDomainIndexed but skips badfiltered
+// rules. Returns the first matching rule, or nil.
+func (rs *RuleSet) matchDomainIndexedFiltered(index map[string][]*Rule, host, rawURL, lowerURL string, ctx MatchContext, hasBadfilters bool) *Rule {
 	h := host
 	for {
 		for _, rule := range index[h] {
 			if rule.matchWithContextLower(rawURL, lowerURL, ctx) {
 				if !hasBadfilters || !rs.isBadfiltered(rule) {
-					return true
+					return rule
 				}
 			}
 		}
 		dot := strings.IndexByte(h, '.')
 		if dot < 0 {
-			return false
+			return nil
 		}
 		h = h[dot+1:]
 	}
@@ -616,13 +624,20 @@ func (rs *RuleSet) IsHostBlocked(host string) bool {
 }
 
 func (rs *RuleSet) isHostBlocked(host string) bool {
+	_, ok := rs.blockedHostEntry(host)
+	return ok
+}
+
+// blockedHostEntry walks up the hostname hierarchy and returns the
+// hostname-map entry that blocks host (host itself or a parent domain).
+func (rs *RuleSet) blockedHostEntry(host string) (string, bool) {
 	for {
 		if _, ok := rs.hosts[host]; ok {
-			return true
+			return host, true
 		}
 		dot := strings.IndexByte(host, '.')
 		if dot < 0 {
-			return false
+			return "", false
 		}
 		host = host[dot+1:]
 	}
@@ -638,10 +653,7 @@ func (rs *RuleSet) MatchesException(rawURL string, ctx MatchContext) bool {
 	}
 
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-	}
+	lowerCtx := ctx.normalized()
 	host := extractHostFromURL(lowerURL)
 
 	if rs.matchDomainIndexed(rs.domainExc, host, rawURL, lowerURL, lowerCtx) {
@@ -662,9 +674,10 @@ func (rs *RuleSet) MatchesExceptionHost(host string) bool {
 	if rs == nil {
 		return false
 	}
-	// Build a synthetic URL so the exception rule matching works
+	// Build a synthetic URL so the exception rule matching works. No request
+	// exists yet, so any type-restricted exception for the host counts.
 	syntheticURL := "https://" + host + "/"
-	return rs.MatchesException(syntheticURL, MatchContext{})
+	return rs.MatchesException(syntheticURL, MatchContext{anyType: true})
 }
 
 // CosmeticFilterExceptions returns a bitmask of cosmetic filter exceptions
@@ -677,8 +690,10 @@ func (rs *RuleSet) CosmeticFilterExceptions(pageURL string) CosmeticFilter {
 	}
 
 	lowerURL := strings.ToLower(pageURL)
+	// The page itself is a first-party document request.
 	lowerCtx := MatchContext{
-		PageDomain: extractHostFromURL(lowerURL),
+		PageDomain:   extractHostFromURL(lowerURL),
+		ResourceType: ResourceDocument,
 	}
 	host := lowerCtx.PageDomain
 
@@ -724,11 +739,7 @@ func (rs *RuleSet) ApplyRemoveParams(rawURL string, ctx MatchContext) string {
 	}
 
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-		Method:       strings.ToUpper(ctx.Method),
-	}
+	lowerCtx := ctx.normalized()
 
 	// Collect which params to remove
 	var stripAll bool
@@ -806,11 +817,7 @@ func (rs *RuleSet) MatchRedirect(rawURL string, ctx MatchContext) (string, bool)
 	}
 
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-		Method:       strings.ToUpper(ctx.Method),
-	}
+	lowerCtx := ctx.normalized()
 
 	// Check for blanket exception first
 	for _, exc := range rs.redirectExc {
@@ -869,11 +876,7 @@ func (rs *RuleSet) ShouldBlockByHeader(rawURL string, ctx MatchContext, respHead
 	}
 
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-		Method:       strings.ToUpper(ctx.Method),
-	}
+	lowerCtx := ctx.normalized()
 
 	// Check for blanket exception first (@@...$header without value)
 	for _, exc := range rs.headerExceptions {
@@ -967,11 +970,7 @@ func applyModifierHeaders(
 	}
 
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-		Method:       strings.ToUpper(ctx.Method),
-	}
+	lowerCtx := ctx.normalized()
 
 	// Check for blanket exception first
 	for _, exc := range excRules {

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"ublproxy/internal/blocklist"
@@ -64,9 +65,9 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if p.shouldBlock(clientIP, r.URL.String(), ctx) {
-		p.logActivity(ActivityBlocked, r.URL.Hostname(), r.URL.String(), "", clientIP, credID)
-		logBlocked(r.URL.Hostname(), r.URL.String(), "", clientIP, credID)
+	if rule, blocked := p.blockingRule(clientIP, r.URL.String(), ctx); blocked {
+		p.logActivity(ActivityBlocked, r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
+		logBlocked(r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
 		// Serve neutered resource if a $redirect directive matches
 		if name, ok := p.matchRedirect(clientIP, r.URL.String(), ctx); ok {
 			if serveRedirectResource(w, name) {
@@ -211,24 +212,40 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	bidirectionalCopy(clientConn, upstreamConn)
 }
 
-// matchContextFromRequest builds a MatchContext from the HTTP request,
-// extracting the page domain (from Referer) and resource type (from
-// Sec-Fetch-Dest, Accept header, or URL extension).
+// matchContextFromRequest builds a MatchContext from the HTTP request.
+// Resource type comes from ping headers, Sec-Fetch-Dest, Accept, or the URL
+// extension. Party comes from Sec-Fetch-Site when present. The page domain
+// comes from Referer, falling back to Origin (sent on CORS and POST requests).
 func matchContextFromRequest(req *http.Request) blocklist.MatchContext {
 	ctx := blocklist.MatchContext{
 		ResourceType: blocklist.InferResourceType(req),
 		Method:       req.Method,
 	}
-	referer := req.Header.Get("Referer")
-	if referer == "" {
-		return ctx
+	switch strings.ToLower(req.Header.Get("Sec-Fetch-Site")) {
+	case "same-origin", "same-site", "none":
+		ctx.Party = blocklist.PartyFirst
+	case "cross-site":
+		ctx.Party = blocklist.PartyThird
 	}
-	parsed, err := url.Parse(referer)
-	if err != nil {
-		return ctx
+	if host := hostFromHeaderURL(req.Header.Get("Referer")); host != "" {
+		ctx.PageDomain = host
+	} else {
+		ctx.PageDomain = hostFromHeaderURL(req.Header.Get("Origin"))
 	}
-	ctx.PageDomain = parsed.Hostname()
 	return ctx
+}
+
+// hostFromHeaderURL returns the hostname of a URL-valued header such as
+// Referer or Origin, or "" when absent, opaque ("null"), or unparseable.
+func hostFromHeaderURL(v string) string {
+	if v == "" || v == "null" {
+		return ""
+	}
+	parsed, err := url.Parse(v)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
 }
 
 func copyHeaders(dst, src http.Header) {
