@@ -18,7 +18,7 @@ mise install    # installs Go 1.27
 mise run build  # build the binary
 mise run test   # run all tests
 mise run dev    # build and start the proxy
-mise run diagrams  # re-render web/arch-*.svg after editing a .mmd file (needs Node)
+mise run diagrams  # re-render web/public/arch-*.svg after editing a .mmd file (needs Node)
 ```
 
 Pass flags through to the underlying command with `--`:
@@ -200,6 +200,19 @@ go test -v ./...
 
 Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required. Setup-memory tests create the gitignored `tmp/` directory themselves on a clean checkout, then remove their temporary database directories during test cleanup. They also hold a real SQLite write lock to check that handshake tracking and expiry reads remain responsive, and verify background persistence, coalescing, retries, shutdown flushing and the rendered setup wizard.
 
+## Website development
+
+The public website is a static Astro project in `web/`, separate from the Go portal. Use Node 24 and run:
+
+```sh
+npm ci --prefix web
+npm test --prefix web          # builds and checks the deployable artifact
+npm run dev --prefix web      # http://localhost:4321/ublproxy/
+npm run preview --prefix web  # previews the last production build
+```
+
+See [web/README.md](web/README.md) for asset locations, local font provenance and the Pages workflow. The dependency lockfile is committed; build output is ignored. Pages builds and tests PRs and deploys only from `main` or a manual dispatch.
+
 The subscription cache regression tests in `subscription_cache_test.go` and `subscription_refresh_test.go` use channels to pause downloads while subscriptions change or refreshes overlap. Per-user cache versions guard rule publication; invalidation finishes before mutation responses, and rule loading runs without holding the publication lock. Each persisted URL cache entry also has a revision: lazy downloads replace an entry only if its revision still matches the snapshot from before the download, so an older response cannot overwrite a completed refresh, even if its content and timestamp are identical. Existing databases gain this column automatically.
 
 Explicit refreshes reserve a generation per URL before downloading; only the latest-started generation can publish, even if the newer refresh fails. An active explicit refresh prevents lazy cache writes for that URL. URL locks protect only reservation and cache operations, never downloads or validation; unrelated URLs use independent locks. Refreshes update the shared URL cache but invalidate only the requesting user's in-memory rules; other users and baseline rules keep their loaded snapshots until their normal reload.
@@ -212,8 +225,8 @@ Run the portal handler regression tests with `node --test static/subscriptions.t
 
 ## Website images
 
-- `web/og-image.png` is a 1200x630 screenshot of `web/og-image.html`. Edit the HTML and take a new one with `playwright-cli`.
-- `web/portal-*.png` are screenshots of the portal with mocked API responses, so they contain no real browsing data.
+- `web/public/og-image.png` is a 1200x630 screenshot of `web/public/og-image.html`. Edit the HTML and take a new one with `playwright-cli`.
+- `web/public/portal-*.png` are screenshots of the portal with mocked API responses, so they contain no real browsing data.
 
 ## Project structure
 

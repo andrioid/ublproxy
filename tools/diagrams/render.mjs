@@ -1,4 +1,4 @@
-// Renders web/arch-*.mmd to the SVGs used by web/index.html.
+// Renders web/arch-*.mmd to the SVGs used by web/src/pages/index.astro.
 //
 //   node render.mjs           write the SVGs
 //   node render.mjs --check   fail if a committed SVG is missing, out of date or has no source
@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { render } from 'pele';
 
 const WEB = new URL('../../web/', import.meta.url);
+const OUTPUT = new URL('../../web/public/', import.meta.url);
 
-// Matches the palette in web/index.html. The site loads the SVGs through <img>,
+// Matches the palette in web/src/pages/index.astro. The site loads the SVGs through <img>,
 // which page CSS can't reach, so the colors are written into each file.
 const THEME = {
   '--pele-bg': '#12121a', // behind edge labels; same as the card
@@ -60,17 +61,17 @@ for (const name of sources) {
   const out = name.replace(/\.mmd$/, '.svg');
   const svg = renderDiagram(readFileSync(new URL(name, WEB), 'utf8'));
   if (!check) {
-    writeFileSync(new URL(out, WEB), svg);
-    console.log(`Generated web/${out}`);
-  } else if (read(new URL(out, WEB)) !== svg) {
-    console.error(`web/${out} is missing or out of date; run: mise run diagrams`);
+    writeFileSync(new URL(out, OUTPUT), svg);
+    console.log(`Generated web/public/${out}`);
+  } else if (read(new URL(out, OUTPUT)) !== svg) {
+    console.error(`web/public/${out} is missing or out of date; run: mise run diagrams`);
     stale = true;
   }
 }
 // An SVG whose source is gone would still be deployed.
-for (const name of readdirSync(WEB).filter((name) => /^arch-.*\.svg$/.test(name))) {
+for (const name of readdirSync(OUTPUT).filter((name) => /^arch-.*\.svg$/.test(name))) {
   if (!sources.includes(name.replace(/\.svg$/, '.mmd'))) {
-    console.error(`web/${name} has no .mmd source; delete it and its references`);
+    console.error(`web/public/${name} has no .mmd source; delete it and its references`);
     stale = true;
   }
 }

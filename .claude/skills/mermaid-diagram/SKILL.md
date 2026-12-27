@@ -15,17 +15,19 @@ Architecture diagrams are authored as Mermaid `.mmd` files and rendered to SVGs 
 | `web/arch-explicit.mmd` | Explicit proxy mode diagram |
 | `web/arch-transparent.mmd` | Transparent proxy mode diagram |
 | `web/arch-dns.mmd` | DNS resolver mode diagram |
-| `web/arch-*.svg` | Rendered output, committed |
+| `web/public/arch-*.svg` | Rendered output, committed |
 | `tools/diagrams/render.mjs` | Renderer and theme matching the website palette |
 
 The `.mmd` files are the **source of truth**. The `.svg` files are generated from them and committed; never edit them by hand. CI fails if they are out of date. The README contains the same mermaid syntax inline as fenced code blocks.
+
+`.gitattributes` keeps `web/public/arch-*.svg` at LF even with `core.autocrlf=true`, so Windows checkouts still match the renderer byte for byte. Keep this rule aligned with the output directory if diagrams move. `npm test --prefix web` checks an isolated Git checkout with conversion enabled; its temporary repository stays under `tmp/`.
 
 When updating a diagram, update **both** the `.mmd` file and the corresponding mermaid code block in `README.md`.
 
 ## Generating SVGs
 
 ```bash
-mise run diagrams           # write web/arch-*.svg
+mise run diagrams           # write web/public/arch-*.svg
 mise run diagrams --check   # only verify they are up to date (what CI runs)
 ```
 
@@ -36,7 +38,7 @@ This installs pele from `tools/diagrams/package-lock.json` (pinned, no install s
 Screenshot an SVG into `tmp/`, then use the Read tool on the PNG:
 
 ```bash
-google-chrome --headless --window-size=900,500 --screenshot="$PWD/tmp/arch-explicit.png" "file://$PWD/web/arch-explicit.svg"
+google-chrome --headless --window-size=900,500 --screenshot="$PWD/tmp/arch-explicit.png" "file://$PWD/web/public/arch-explicit.svg"
 ```
 
 ## Custom theme
@@ -83,7 +85,7 @@ Full syntax reference: https://mermaid.js.org/syntax/flowchart.html
 
 ## Website integration
 
-The generated SVGs are referenced in `web/index.html` as `<img>` tags inside `.arch-mode-card` divs:
+The generated SVGs are referenced in `web/src/pages/index.astro` as `<img>` tags inside `.arch-mode-card` divs:
 
 ```html
 <div class="arch-mode-card">
@@ -116,14 +118,14 @@ GitHub renders these natively. The syntax should match the `.mmd` files exactly.
 3. Preview it (see above) and inspect the PNG with the Read tool
 4. Iterate until it looks right
 5. Update the matching mermaid code block in `README.md`
-6. If adding a new diagram, add an `<img>` tag in `web/index.html`
+6. If adding a new diagram, add an `<img>` tag in `web/src/pages/index.astro`
 7. Commit the `.mmd` and `.svg` together
 
 ## Adding a new diagram
 
 1. Create `web/arch-newmode.mmd` with the mermaid source
 2. Run `mise run diagrams` to generate the SVG, and commit both files
-3. Add to `web/index.html` inside the `.arch-modes` grid:
+3. Add to `web/src/pages/index.astro` inside the `.arch-modes` grid:
    ```html
    <div class="arch-mode-card">
      <h3>New mode</h3>

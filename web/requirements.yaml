@@ -14,6 +14,12 @@ functional:
       SITE-04: find how to install it for my platform; so that I can go from reading to running in minutes.
       SITE-05: recognise the project from a shared link or search result; so that I know what it is before opening the page.
 
+non_functional:
+  privacy:
+    SITE-06: website and share-image typography is served locally with its redistribution license and without Google Fonts requests; so that visiting a privacy tool does not disclose visitors to Google for fonts.
+  delivery:
+    SITE-07: the public website is generated as static Astro output for GitHub Pages; so that fonts and assets can be shipped with a reproducible website build.
+
 references:
   SITE-02: [SEC-01, RULE-06]
 
@@ -21,3 +27,4 @@ docs:
   /_brand.yml: colours, typography and logos — read before changing how the site looks.
   /README.md: source for the comparison, limitations and diagrams the site repeats — read before changing any claim, and keep both in step.
   /.claude/skills/mermaid-diagram/SKILL.md: how to edit and re-render the diagrams — read before touching an arch-* file.
+  README.md: website build, preview, asset and font provenance — read before changing website delivery.

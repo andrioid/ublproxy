@@ -8,11 +8,11 @@ meta:
 
 logo:
   small:
-    light: web/favicon.svg
-    dark: web/favicon.svg
+    light: web/public/favicon.svg
+    dark: web/public/favicon.svg
   medium:
-    light: web/og-image.png
-    dark: web/og-image.png
+    light: web/public/og-image.png
+    dark: web/public/og-image.png
 
 color:
   palette:
@@ -45,7 +45,16 @@ color:
 typography:
   fonts:
     - family: JetBrains Mono
-      source: google
+      source: file
+      files:
+        - path: web/public/fonts/JetBrainsMono-Regular.woff2
+          weight: 400
+        - path: web/public/fonts/JetBrainsMono-Medium.woff2
+          weight: 500
+        - path: web/public/fonts/JetBrainsMono-SemiBold.woff2
+          weight: 600
+        - path: web/public/fonts/JetBrainsMono-Bold.woff2
+          weight: 700
       weight: [400, 500, 600, 700]
       style: normal
       display: swap
