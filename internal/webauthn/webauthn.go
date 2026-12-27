@@ -1,7 +1,11 @@
 // Package webauthn implements the server-side WebAuthn (passkey) protocol
 // for registration and authentication ceremonies. It supports ES256 (P-256
-// ECDSA) credentials with "none" attestation only, which covers all modern
-// passkey authenticators.
+// ECDSA) credentials with "none" attestation only, which covers most passkey
+// authenticators.
+//
+// RS256 is deliberately unsupported, although Chromium on Windows only offers
+// Windows Hello when it is accepted. It would need COSE RSA key parsing,
+// PKCS#1 v1.5 verification and a second stored key format (issue #3).
 //
 // This is a minimal implementation that avoids full WebAuthn libraries.
 // It depends on fxamacker/cbor for CBOR decoding and Go stdlib for crypto.

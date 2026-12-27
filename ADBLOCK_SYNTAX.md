@@ -45,6 +45,8 @@ Implementation: `internal/blocklist/`
 
 Resource types are detected from, in order: ping headers, `Sec-Fetch-Dest`, `Accept` heuristics (`text/html`, `image/*`, `text/css`, `X-Requested-With`), and the URL file extension. When none of these identify the request (typical for apps, OS services and CLI tools), the type is unknown: rules that **include** types (`$ping`, `$script`, ...) do not match it, while untyped rules and exclude-only rules (`$~script`) still do. Host-level checks at CONNECT/SNI time, where no request exists yet, still treat typed host-wide exceptions (e.g. `@@||cdn.example^$script`) as applying. Blocked `<script>`/`<iframe>`/`<object>`/`<embed>` stripping evaluates rules with the element's own type.
 
+On plain-HTTP pages browsers send no `Sec-Fetch-Dest` and request scripts with `Accept: */*`, so `$script` rules there only match URLs ending in `.js` or `.mjs`. HTTPS pages are unaffected.
+
 ### Party / Scope Options
 
 | Option | Status | Notes |

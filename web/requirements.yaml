@@ -1,0 +1,23 @@
+# requirements-yaml — the public website; adds to ../requirements.yaml.
+# line:   <ID>: capability or constraint; so that value.   ([?] marks an unconfirmed clause)
+# ids:    PREFIX-NN, uppercase, repository-wide, stable, never reused.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/andrioid/requirements-yaml/v0.11.0/requirements.schema.json
+roles:
+  visitor: someone deciding whether to run ublproxy, with no account or installation yet.
+
+functional:
+  website:
+    As a visitor, I can:
+      SITE-01: compare ublproxy with the alternatives, such as DNS blockers and other filtering proxies, including where they do better; so that I can judge whether it suits my network.
+      SITE-02: learn that ublproxy decrypts traffic, and what that costs me, before installing it; so that I make an informed choice about my own security.
+      SITE-03: see the portal and how traffic flows in each mode; so that I know what to expect before setting it up.
+      SITE-04: find how to install it for my platform; so that I can go from reading to running in minutes.
+      SITE-05: recognise the project from a shared link or search result; so that I know what it is before opening the page.
+
+references:
+  SITE-02: [SEC-01, RULE-06]
+
+docs:
+  /_brand.yml: colours, typography and logos — read before changing how the site looks.
+  /README.md: source for the comparison, limitations and diagrams the site repeats — read before changing any claim, and keep both in step.
+  /.claude/skills/mermaid-diagram/SKILL.md: how to edit and re-render the diagrams — read before touching an arch-* file.

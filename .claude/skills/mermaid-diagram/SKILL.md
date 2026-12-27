@@ -29,7 +29,7 @@ mise run diagrams           # write web/arch-*.svg
 mise run diagrams --check   # only verify they are up to date (what CI runs)
 ```
 
-This installs pele from `tools/diagrams/package-lock.json` (pinned, no install scripts) and needs Node, not a browser. To upgrade pele, change the exact version in `tools/diagrams/package.json`, run `npm install --package-lock-only --ignore-scripts` there, re-render, and review the SVG diff.
+This installs pele from `tools/diagrams/package-lock.json` (pinned, no install scripts) and needs Node, not a browser. It replaced `@mermaid-js/mermaid-cli` because mise blocked that install over weakened package trust evidence, and because its output depended on installed fonts, so CI couldn't compare SVGs. To upgrade pele, change the exact version in `tools/diagrams/package.json`, run `npm install --package-lock-only --ignore-scripts` there, re-render, and review the SVG diff.
 
 ## Previewing
 

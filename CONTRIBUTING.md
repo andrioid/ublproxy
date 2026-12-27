@@ -7,6 +7,8 @@
 
 Dependencies are minimal — see `go.mod`.
 
+Stay on one of Go's two latest major releases, since older ones get no security fixes. Bump the version in `mise.toml`, `go.mod`, `Dockerfile`, `ci.yml` and `release.yml` together.
+
 ## Getting started with Mise
 
 Mise handles tool installation and provides project tasks. After [installing Mise](https://mise.jdx.dev/getting-started.html), run:
@@ -103,6 +105,8 @@ curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://some-site.com
   | grep 'display: none'
 ```
 
+Modified HTML responses also carry an `X-Ublproxy-Stats: hidden=N; stripped=N` header with the number of hiding selectors injected and elements stripped. It is absent when the proxy changed nothing.
+
 ### Comparing proxy vs direct
 
 ```sh
@@ -180,7 +184,7 @@ Tests are fully self-contained — they spin up in-memory CA certificates, local
 
 ## Project structure
 
-Proxy code lives in `package main` in the project root. The `internal/` directory contains packages that are internal to the application.
+Proxy code lives in `package main` in the project root. The `internal/` directory contains packages that are internal to the application. The API handlers (`api*.go`) stay in `package main` on purpose: they share sessions, the activity log and rule reloads with the proxy, so a separate package would only add plumbing.
 
 ```mermaid
 graph TB

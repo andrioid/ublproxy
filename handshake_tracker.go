@@ -52,6 +52,10 @@ func (r *failureRecord) stale(now time.Time) bool {
 // When a client rejects the proxy's MITM certificate for a host (e.g. due to
 // certificate pinning), that client is switched to passthrough for that host.
 // State is kept per client so one device can't turn off filtering for others.
+//
+// State is deliberately not persisted: it would tie trips to IPs that DHCP may
+// reassign and store more browsing metadata. The cost is that after a restart a
+// pinned app may fail once more.
 type handshakeTracker struct {
 	mu        sync.Mutex
 	failures  map[handshakeKey]*failureRecord

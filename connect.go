@@ -25,6 +25,7 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if p.shouldBlockHost(clientIP, host) {
 		p.logActivity(ActivityBlocked, host, "", "||"+host+"^", clientIP, credID)
 		logBlocked(host, "", "||"+host+"^", clientIP, credID)
+		// 403 rather than 204: browsers treat any 2xx as an open tunnel and hang.
 		http.Error(w, "blocked", http.StatusForbidden)
 		return
 	}
