@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/urfave/cli/v3"
@@ -110,7 +113,7 @@ func main() {
 	}
 }
 
-func run(_ context.Context, cmd *cli.Command) error {
+func run(ctx context.Context, cmd *cli.Command) error {
 	setupLogging(cmd.String("log-level"))
 
 	addr := cmd.String("addr")
@@ -190,7 +193,7 @@ func run(_ context.Context, cmd *cli.Command) error {
 	}
 
 	if transparent {
-		return runTransparent(handler, certs, hostname, extraIPs, httpsAddr, httpAddr)
+		return runTransparent(ctx, handler, certs, hostname, extraIPs, httpsAddr, httpAddr)
 	}
 	return runExplicitProxy(handler, api, certs, caCert, caCertPEM, hostname, extraIPs, portalOrigin, httpOrigin, httpsAddr, httpAddr)
 }
@@ -216,18 +219,59 @@ func runExplicitProxy(handler *proxyHandler, api *apiHandler, certs *ca.Cache, c
 	return nil
 }
 
-func runTransparent(handler *proxyHandler, certs *ca.Cache, hostname string, extraIPs []net.IP, httpsAddr, httpAddr string) error {
+func runTransparent(ctx context.Context, handler *proxyHandler, certs *ca.Cache, hostname string, extraIPs []net.IP, httpsAddr, httpAddr string) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	handler.transparent = true
 	trustTracker, err := loadCATrustTracker(handler.store, time.Now)
 	if err != nil {
 		return fmt.Errorf("load setup memory: %w", err)
 	}
+	httpsListener, err := net.Listen("tcp", httpsAddr)
+	if err != nil {
+		return err
+	}
+	defer httpsListener.Close()
+	httpListener, err := net.Listen("tcp", httpAddr)
+	if err != nil {
+		return err
+	}
+	defer httpListener.Close()
 
-	slog.Info("ublproxy running in transparent proxy mode")
+	persistenceCtx, cancelPersistence := context.WithCancel(context.Background())
+	persistenceDone := make(chan error, 1)
+	go func() { persistenceDone <- trustTracker.runPersistence(persistenceCtx) }()
+	tlsCtx, cancelTLS := context.WithCancel(context.Background())
+	tlsDone := make(chan struct{})
+	go func() {
+		defer close(tlsDone)
+		serveTransparentTLSContext(tlsCtx, httpsListener, handler, certs, hostname, extraIPs, trustTracker)
+	}()
+	server := &http.Server{Handler: &transparentHTTPHandler{proxy: handler, trustTracker: trustTracker, portalHost: hostname, portalIPs: extraIPs}}
+	httpDone := make(chan error, 1)
+	go func() { httpDone <- server.Serve(httpListener) }()
+	slog.Info("ublproxy running in transparent proxy mode", "http", httpAddr, "https", httpsAddr)
 
-	go startTransparentHTTPS(httpsAddr, handler, certs, hostname, extraIPs, trustTracker)
-	startTransparentHTTP(httpAddr, handler, trustTracker, hostname, extraIPs)
-	return nil
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case serveErr = <-httpDone:
+		if errors.Is(serveErr, http.ErrServerClosed) {
+			serveErr = nil
+		}
+	}
+	// Stop new traffic and active TLS connections before freezing setup hints.
+	// Join the persistence worker before run's deferred database close.
+	server.Close()
+	cancelTLS()
+	httpsListener.Close()
+	<-tlsDone
+	cancelPersistence()
+	flushErr := <-persistenceDone
+	if flushErr != nil {
+		flushErr = fmt.Errorf("flush setup memory on shutdown: %w", flushErr)
+	}
+	return errors.Join(serveErr, flushErr)
 }
 
 // detectLANIP returns the first non-loopback IPv4 address found on a network

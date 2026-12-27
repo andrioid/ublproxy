@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,6 +51,7 @@ func TestSetupMemoryRestartExpiryIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracker.markTrusted("192.0.2.1")
+	flushSetupMemory(t, tracker)
 	db.Close()
 	now = now.Add(23 * time.Hour)
 	db = open()
@@ -132,6 +134,7 @@ func TestSetupMemoryTLSOnly(t *testing.T) {
 	if err := env.connectAs(t, ip, "success.test", env.caPool); err != nil {
 		t.Fatal(err)
 	}
+	flushSetupMemory(t, env.trustTracker)
 	restored, err := loadCATrustTracker(db, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
@@ -156,5 +159,14 @@ func TestSetupMemoryTLSOnly(t *testing.T) {
 	}
 	if expired.isTrusted(ip) {
 		t.Error("restart retained expired setup memory")
+	}
+}
+
+func flushSetupMemory(t *testing.T, tracker *caTrustTracker) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tracker.flush(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

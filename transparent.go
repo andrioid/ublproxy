@@ -2,15 +2,14 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -248,7 +247,7 @@ func (h *transparentHTTPHandler) servePortal(w http.ResponseWriter, r *http.Requ
 	case "/qr.png":
 		h.proxy.handleQR(w, r)
 	case "/", "/setup":
-		servePage(w, setupTmpl, setupData{PortalURL: h.proxy.portalOrigin, HttpOrigin: h.proxy.httpOrigin, Transparent: true})
+		servePage(w, setupTmpl, setupPageData(r, h.proxy.portalOrigin, h.proxy.httpOrigin, true))
 	default:
 		if !serveStaticFile(w, r.URL.Path) {
 			http.NotFound(w, r)
@@ -421,6 +420,14 @@ func (h *transparentHTTPHandler) forwardHTTPUpgrade(w http.ResponseWriter, r *ht
 //   - closes the connection (if host is blocked)
 //   - performs MITM and proxies the decrypted HTTP requests
 func serveTransparentTLS(ln net.Listener, proxy *proxyHandler, certs *ca.Cache, portalHost string, portalIPs []net.IP, trustTracker *caTrustTracker) {
+	serveTransparentTLSContext(context.Background(), ln, proxy, certs, portalHost, portalIPs, trustTracker)
+}
+
+// Cancel closes active TLS connections, allowing shutdown to finish before the
+// setup persistence worker flushes and the shared database closes.
+func serveTransparentTLSContext(ctx context.Context, ln net.Listener, proxy *proxyHandler, certs *ca.Cache, portalHost string, portalIPs []net.IP, trustTracker *caTrustTracker) {
+	var connections sync.WaitGroup
+	defer connections.Wait()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -430,11 +437,21 @@ func serveTransparentTLS(ln net.Listener, proxy *proxyHandler, certs *ca.Cache, 
 			logError("transparent-tls/accept", err, "", "")
 			continue
 		}
-		go handleTransparentTLSConn(conn, proxy, certs, portalHost, portalIPs, trustTracker)
+		connections.Add(1)
+		go func() {
+			defer connections.Done()
+			stop := context.AfterFunc(ctx, func() { conn.Close() })
+			defer stop()
+			handleTransparentTLSConnContext(ctx, conn, proxy, certs, portalHost, portalIPs, trustTracker)
+		}()
 	}
 }
 
 func handleTransparentTLSConn(conn net.Conn, proxy *proxyHandler, certs *ca.Cache, portalHost string, portalIPs []net.IP, trustTracker *caTrustTracker) {
+	handleTransparentTLSConnContext(context.Background(), conn, proxy, certs, portalHost, portalIPs, trustTracker)
+}
+
+func handleTransparentTLSConnContext(ctx context.Context, conn net.Conn, proxy *proxyHandler, certs *ca.Cache, portalHost string, portalIPs []net.IP, trustTracker *caTrustTracker) {
 	defer conn.Close()
 
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -474,7 +491,7 @@ func handleTransparentTLSConn(conn net.Conn, proxy *proxyHandler, certs *ca.Cach
 	// Passthrough: relay raw TCP to upstream
 	if proxy.isHostExcepted(clientIP, sni) {
 		proxy.logActivity(ActivityPassthrough, sni, "", "@@||"+sni+"^", clientIP, credID)
-		handleTransparentPassthrough(conn, br, sni, clientIP, credID)
+		handleTransparentPassthrough(ctx, conn, br, sni, clientIP, credID)
 		return
 	}
 
@@ -484,12 +501,12 @@ func handleTransparentTLSConn(conn net.Conn, proxy *proxyHandler, certs *ca.Cach
 	if proxy.handshakeTracker != nil && proxy.handshakeTracker.IsTripped(clientIP, sni) {
 		proxy.logActivity(ActivityAutoPassthrough, sni, "", "auto-passthrough", clientIP, credID)
 		logAutoPassthrough(sni, clientIP, credID)
-		handleTransparentPassthrough(conn, br, sni, clientIP, credID)
+		handleTransparentPassthrough(ctx, conn, br, sni, clientIP, credID)
 		return
 	}
 
 	// MITM: generate cert, complete TLS handshake, proxy requests
-	handleTransparentMITM(conn, br, proxy, certs, sni, clientIP, credID, trustTracker)
+	handleTransparentMITM(ctx, conn, br, proxy, certs, sni, clientIP, credID, trustTracker)
 }
 
 func isPortalIP(sni string, portalIPs []net.IP) bool {
@@ -544,8 +561,8 @@ func handleTransparentPortalTLS(conn net.Conn, br *bufio.Reader, proxy *proxyHan
 // handleTransparentPassthrough relays raw TCP bytes between the client
 // and the upstream server. The peeked ClientHello bytes are forwarded
 // to upstream so the TLS handshake completes end-to-end.
-func handleTransparentPassthrough(conn net.Conn, br *bufio.Reader, sni, clientIP, credID string) {
-	upstream, err := net.DialTimeout("tcp", net.JoinHostPort(sni, "443"), 10*time.Second)
+func handleTransparentPassthrough(ctx context.Context, conn net.Conn, br *bufio.Reader, sni, clientIP, credID string) {
+	upstream, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(sni, "443"))
 	if err != nil {
 		logError("transparent-tls/passthrough-dial", err, clientIP, credID)
 		return
@@ -564,7 +581,7 @@ func handleTransparentPassthrough(conn net.Conn, br *bufio.Reader, sni, clientIP
 // handleTransparentMITM generates a MITM certificate for the SNI hostname,
 // completes a TLS handshake with the client, then proxies HTTP requests
 // inside the tunnel to the upstream server.
-func handleTransparentMITM(conn net.Conn, br *bufio.Reader, proxy *proxyHandler, certs *ca.Cache, sni, clientIP, credID string, trustTracker *caTrustTracker) {
+func handleTransparentMITM(ctx context.Context, conn net.Conn, br *bufio.Reader, proxy *proxyHandler, certs *ca.Cache, sni, clientIP, credID string, trustTracker *caTrustTracker) {
 	tlsCert, err := certs.GetCert(sni)
 	if err != nil {
 		logError("transparent-tls/cert", err, clientIP, credID)
@@ -598,7 +615,7 @@ func handleTransparentMITM(conn net.Conn, br *bufio.Reader, proxy *proxyHandler,
 	conn.SetDeadline(time.Time{})
 
 	// Proxy HTTP requests inside the TLS tunnel
-	proxy.proxyTLSRequests(tlsConn, sni, "443", clientIP, credID, false)
+	proxy.proxyTLSRequests(ctx, tlsConn, sni, "443", clientIP, credID, false)
 }
 
 // replayConn wraps a net.Conn with a bufio.Reader that may have buffered
@@ -650,37 +667,4 @@ func (c *notifyCloseConn) Close() error {
 	err := c.Conn.Close()
 	c.closeOnce.Do(func() { close(c.done) })
 	return err
-}
-
-// startTransparentHTTP starts the HTTP server for transparent proxy mode.
-// It intercepts plain HTTP traffic, serves captive portal for untrusted
-// clients, and forwards requests upstream for trusted clients.
-func startTransparentHTTP(listenAddr string, proxy *proxyHandler, trustTracker *caTrustTracker, portalHost string, portalIPs []net.IP) {
-	handler := &transparentHTTPHandler{
-		proxy:        proxy,
-		trustTracker: trustTracker,
-		portalHost:   portalHost,
-		portalIPs:    portalIPs,
-	}
-
-	slog.Info("ublproxy transparent HTTP", "url", "http://"+listenAddr)
-
-	if err := http.ListenAndServe(listenAddr, handler); err != nil {
-		slog.Error("transparent HTTP error", "err", err)
-		os.Exit(1)
-	}
-}
-
-// startTransparentHTTPS starts the transparent HTTPS proxy. It accepts
-// raw TCP connections and handles TLS interception based on SNI.
-func startTransparentHTTPS(listenAddr string, proxy *proxyHandler, certs *ca.Cache, portalHost string, portalIPs []net.IP, trustTracker *caTrustTracker) {
-	ln, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		slog.Error("transparent HTTPS listen error", "err", err)
-		os.Exit(1)
-	}
-
-	slog.Info("ublproxy transparent HTTPS", "addr", listenAddr)
-
-	serveTransparentTLS(ln, proxy, certs, portalHost, portalIPs, trustTracker)
 }

@@ -259,6 +259,7 @@
       Check that the CA certificate is installed and trusted by your browser.
     </p>
 
+    {{if .PortalURL}}
     <div class="verify-status pending" id="verify-status">
       <span class="verify-spinner"></span>
       <span id="verify-text">Checking certificate trust&hellip;</span>
@@ -266,10 +267,18 @@
 
     <div id="verify-detail" style="margin-top:0.75rem; font-size:0.85rem; color:var(--color-text-muted); display:none"></div>
 
+    {{else}}
+    <p class="verify-status" id="verify-unavailable">Certificate installation has not been verified.
+      Open an HTTPS site after installing the certificate to check that browsing works.</p>
+    <p>For automatic verification and passkey registration, ask the operator to configure
+      <code>--hostname</code> with a domain name that resolves to this proxy on your network,
+      then reopen setup using that name. A remote device cannot use the proxy's localhost;
+      an IP address cannot be used for passkey registration.</p>
+    {{end}}
     <div class="wizard-nav">
       <button class="btn btn-secondary" onclick="wizardPrev()">Back</button>
       <div class="wizard-actions">
-        <button class="btn btn-secondary" onclick="runVerify()">Check Again</button>
+        {{if .PortalURL}}<button class="btn btn-secondary" onclick="runVerify()">Check Again</button>{{end}}
         <button class="btn btn-primary" onclick="wizardNext()">Next</button>
       </div>
     </div>
@@ -277,6 +286,7 @@
 
   <!-- Step 4: Done -->
   <div class="card wizard-card done-card" id="step-done">
+    {{if .PortalURL}}
     <h2>Setup Complete</h2>
     <p style="color:var(--color-text-muted); margin-top:0.25rem">
       Your device is ready to use ublproxy for ad-free browsing.
@@ -285,8 +295,13 @@
       Register a passkey on the management portal to create custom blocking
       rules and manage your blocklist subscriptions.
     </p>
+    {{else}}
+    <h2>Try HTTPS Browsing</h2>
+    <p>Certificate installation has not been verified. If secure sites still show
+      certificate errors, return to the installation instructions.</p>
+    {{end}}
     <div class="done-links">
-      <a class="btn btn-primary" id="portal-link" href="">Open Management Portal</a>
+      {{if .PortalURL}}<a class="btn btn-primary" id="portal-link" href="">Open Management Portal</a>{{end}}
       <button class="btn btn-secondary" onclick="wizardGoTo(0)">Start Over</button>
     </div>
   </div>
@@ -310,7 +325,8 @@
   var mobilePacEl = document.getElementById('mobile-pac-url');
   if (pacEl) pacEl.textContent = pacURL;
   if (mobilePacEl) mobilePacEl.textContent = mobilePacURL;
-  document.getElementById('portal-link').href = portalURL;
+  var portalLink = document.getElementById('portal-link');
+  if (portalLink) portalLink.href = portalURL;
   var chromeFlag = document.getElementById('chrome-flag');
   if (chromeFlag) chromeFlag.textContent = 'chromium --proxy-pac-url=' + pacURL;
 
@@ -437,6 +453,7 @@
 
   // Verification
   window.runVerify = function() {
+    {{if .PortalURL}}
     var status = document.getElementById('verify-status');
     var text = document.getElementById('verify-text');
     var detail = document.getElementById('verify-detail');
@@ -473,6 +490,7 @@
           'This usually means the CA certificate is not yet installed or trusted. ' +
           'Go back to step 1 and follow the instructions for your platform, then try again.';
       });
+    {{end}}
   };
 
   // Restore step from session
