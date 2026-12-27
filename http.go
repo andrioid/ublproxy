@@ -105,10 +105,10 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	// Block based on response headers ($header= rules)
-	if p.shouldBlockByHeader(clientIP, r.URL.String(), ctx, resp.Header) {
+	if rule, blocked := p.headerBlockingRule(clientIP, r.URL.String(), ctx, resp.Header); blocked {
 		resp.Body.Close()
-		p.logActivity(ActivityBlocked, r.URL.Hostname(), r.URL.String(), "$header", clientIP, credID)
-		logBlocked(r.URL.Hostname(), r.URL.String(), "$header", clientIP, credID)
+		p.logActivity(ActivityBlocked, r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
+		logBlocked(r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

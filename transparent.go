@@ -344,10 +344,10 @@ func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Requ
 	defer resp.Body.Close()
 
 	// Block based on response headers ($header= rules)
-	if h.proxy.shouldBlockByHeader(clientIP, targetURL, ctx, resp.Header) {
+	if rule, blocked := h.proxy.headerBlockingRule(clientIP, targetURL, ctx, resp.Header); blocked {
 		resp.Body.Close()
-		h.proxy.logActivity(ActivityBlocked, host, targetURL, "$header", clientIP, credID)
-		logBlocked(host, targetURL, "$header", clientIP, credID)
+		h.proxy.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
+		logBlocked(host, targetURL, rule, clientIP, credID)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -494,9 +494,9 @@ func handleTransparentTLSConn(conn net.Conn, proxy *proxyHandler, certs *ca.Cach
 
 	// Blocked host: close the connection. No HTTP error can be sent before
 	// the TLS handshake, so the client sees a dropped connection.
-	if proxy.shouldBlockHost(clientIP, sni) {
-		proxy.logActivity(ActivityBlocked, sni, "", "||"+sni+"^", clientIP, credID)
-		logBlocked(sni, "", "||"+sni+"^", clientIP, credID)
+	if rule, blocked := proxy.hostBlockingRule(clientIP, sni); blocked {
+		proxy.logActivity(ActivityBlocked, sni, "", rule, clientIP, credID)
+		logBlocked(sni, "", rule, clientIP, credID)
 		return
 	}
 

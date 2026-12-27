@@ -127,7 +127,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 
 	// Collect scriptlet rules for this domain from both rulesets
 	scriptletTag := buildScriptletTag(
-		baseline.ScriptletsForDomain(host),
+		baseline.ScriptletsForDomainWithExceptions(host, userRS),
 		userRS.ScriptletsForDomain(host),
 	)
 
