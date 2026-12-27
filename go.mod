@@ -2,6 +2,10 @@ module ublproxy
 
 go 1.27.0
 
+// Keep verifying upstream servers against the system trust store on Windows and
+// macOS, even when SSL_CERT_FILE or SSL_CERT_DIR is set (Go 1.27 changed this).
+godebug x509sslcertoverrideplatform=0
+
 require (
 	github.com/andybalholm/brotli v1.2.0
 	github.com/fxamacker/cbor/v2 v2.9.0

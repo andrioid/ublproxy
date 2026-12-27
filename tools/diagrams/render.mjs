@@ -1,7 +1,7 @@
 // Renders web/arch-*.mmd to the SVGs used by web/index.html.
 //
 //   node render.mjs           write the SVGs
-//   node render.mjs --check   fail if a committed SVG is missing or out of date
+//   node render.mjs --check   fail if a committed SVG is missing, out of date or has no source
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { render } from 'pele';
@@ -64,6 +64,13 @@ for (const name of sources) {
     console.log(`Generated web/${out}`);
   } else if (read(new URL(out, WEB)) !== svg) {
     console.error(`web/${out} is missing or out of date; run: mise run diagrams`);
+    stale = true;
+  }
+}
+// An SVG whose source is gone would still be deployed.
+for (const name of readdirSync(WEB).filter((name) => /^arch-.*\.svg$/.test(name))) {
+  if (!sources.includes(name.replace(/\.svg$/, '.mmd'))) {
+    console.error(`web/${name} has no .mmd source; delete it and its references`);
     stale = true;
   }
 }
