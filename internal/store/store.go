@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
@@ -13,7 +14,8 @@ import (
 // Store provides access to the SQLite database for credentials, sessions,
 // and user-created rules.
 type Store struct {
-	db *sql.DB
+	db                 *sql.DB
+	blocklistRefreshes sync.Map // URL -> *blocklistRefreshState
 }
 
 // Open opens (or creates) the SQLite database at the given path and runs

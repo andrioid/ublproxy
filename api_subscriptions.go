@@ -142,6 +142,21 @@ func (a *apiHandler) handlePatchSubscription(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+type refreshSubscriptionResult struct {
+	URL            string `json:"url"`
+	Status         string `json:"status"`
+	CachedFallback bool   `json:"cachedFallback"`
+	Error          string `json:"error,omitempty"`
+}
+
+type refreshSubscriptionsResponse struct {
+	Status     string                      `json:"status"`
+	Refreshed  int                         `json:"refreshed"`
+	Failed     int                         `json:"failed"`
+	Superseded int                         `json:"superseded"`
+	Results    []refreshSubscriptionResult `json:"results"`
+}
+
 // handleRefreshSubscriptions refreshes only this user's enabled lists. Keep
 // last good copies on failure, including when another user shares a URL (REL-02).
 func (a *apiHandler) handleRefreshSubscriptions(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -150,22 +165,60 @@ func (a *apiHandler) handleRefreshSubscriptions(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to list subscriptions"})
 		return
 	}
+	response := refreshSubscriptionsResponse{Status: "ok", Results: make([]refreshSubscriptionResult, 0, len(urls))}
 	for _, url := range urls {
-		content, err := downloadBlocklist(url)
-		if err != nil {
-			slog.Warn("refresh: keeping cached list", "url", url, "err", err)
-			continue
-		}
-		if err := a.store.SetCachedBlocklist(url, content); err != nil {
-			// Publish any other successfully refreshed lists even on a DB error.
-			a.triggerReload(sess.CredentialID)
-			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to cache subscription"})
-			return
+		result := a.refreshSubscription(url)
+		response.Results = append(response.Results, result)
+		switch result.Status {
+		case "refreshed":
+			response.Refreshed++
+		case "failed":
+			response.Failed++
+		case "superseded":
+			response.Superseded++
 		}
 	}
 
 	a.triggerReload(sess.CredentialID)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	status := http.StatusOK
+	if response.Failed > 0 {
+		response.Status = "partial"
+		if response.Refreshed == 0 && response.Superseded == 0 {
+			response.Status = "failed"
+			status = http.StatusBadGateway
+		}
+	} else if response.Superseded > 0 {
+		response.Status = "partial"
+		if response.Refreshed == 0 {
+			response.Status = "superseded"
+		}
+	}
+	writeJSON(w, status, response)
+}
+
+func (a *apiHandler) refreshSubscription(url string) refreshSubscriptionResult {
+	generation := a.store.BeginBlocklistRefresh(url)
+	defer a.store.EndBlocklistRefresh(url, generation)
+	result := refreshSubscriptionResult{URL: url, Status: "refreshed"}
+	content, err := downloadBlocklist(url)
+	if err == nil {
+		var saved bool
+		saved, err = a.store.CacheBlocklistRefresh(url, content, generation)
+		if err == nil {
+			if !saved {
+				result.Status = "superseded"
+			}
+			return result
+		}
+	}
+	result.Status = "failed"
+	result.Error = err.Error()
+	// Existence alone does not imply a usable fallback: old versions may
+	// already have cached unreadable lists. Do not promise filtering from them.
+	cached, cacheErr := a.store.GetCachedBlocklist(url)
+	result.CachedFallback = cacheErr == nil && cached != nil && validateBlocklist(cached.Content) == nil
+	slog.Warn("refresh: list failed", "url", url, "cached_fallback", result.CachedFallback, "err", err)
+	return result
 }
 
 func parseSubscriptionID(path string) (int64, error) {

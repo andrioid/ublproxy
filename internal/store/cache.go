@@ -54,6 +54,12 @@ func (s *Store) SetCachedBlocklist(url string, content []byte) error {
 // in-flight downloads, even when both finish within the same timestamp second.
 // Returns false if another writer changed the cache in the meantime.
 func (s *Store) CacheBlocklistDownload(url string, content []byte, previous *CachedBlocklist) (bool, error) {
+	state := s.blocklistRefresh(url)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.active {
+		return false, nil
+	}
 	var result sql.Result
 	var err error
 	if previous == nil {

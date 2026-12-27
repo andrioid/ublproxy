@@ -80,3 +80,45 @@ func TestCacheRevisionMigrationPreservesLastGoodCopy(t *testing.T) {
 		t.Fatalf("migration did not enable revision guard: saved=%v, err=%v", saved, err)
 	}
 }
+
+// RULE-05: explicit reservations also outrank lazy loads that start while
+// the refresh is pending. Releasing an older reservation cannot change that.
+func TestExplicitRefreshReservationKeepsPriorityOverLazyLoads(t *testing.T) {
+	s := testStore(t)
+	const url = "https://example.test/priority"
+	if err := s.SetCachedBlocklist(url, []byte("good")); err != nil {
+		t.Fatal(err)
+	}
+	older := s.BeginBlocklistRefresh(url)
+	newer := s.BeginBlocklistRefresh(url)
+	s.EndBlocklistRefresh(url, older)
+	previous, err := s.GetCachedBlocklist(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.CacheBlocklistDownload(url, []byte("lazy"), previous)
+	if err != nil || saved {
+		t.Fatalf("lazy load published during explicit refresh: %v, %v", saved, err)
+	}
+	saved, err = s.CacheBlocklistRefresh(url, []byte("older"), older)
+	if err != nil || saved {
+		t.Fatalf("older refresh published: %v, %v", saved, err)
+	}
+	saved, err = s.CacheBlocklistRefresh(url, []byte("newer"), newer)
+	if err != nil || !saved {
+		t.Fatalf("newest refresh failed to publish: %v, %v", saved, err)
+	}
+	s.EndBlocklistRefresh(url, newer)
+	saved, err = s.CacheBlocklistDownload(url, []byte("lazy"), previous)
+	if err != nil || saved {
+		t.Fatalf("older lazy snapshot replaced explicit refresh: %v, %v", saved, err)
+	}
+	current, err := s.GetCachedBlocklist(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err = s.CacheBlocklistDownload(url, []byte("later lazy"), current)
+	if err != nil || !saved {
+		t.Fatalf("reservation was not released: %v, %v", saved, err)
+	}
+}

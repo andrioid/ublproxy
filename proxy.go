@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -387,7 +389,11 @@ func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error
 		var err error
 		cached, err = p.store.GetCachedBlocklist(url)
 		if err == nil && cached != nil && time.Since(cached.FetchedAt) < blocklistCacheTTL {
-			return rs.LoadReader(strings.NewReader(string(cached.Content)))
+			if err := loadBlocklistContent(rs, cached.Content); err == nil {
+				return nil
+			}
+			// An older version may have cached an unreadable list. Try repairing
+			// it without applying any of its partial rules.
 		}
 	}
 
@@ -399,7 +405,7 @@ func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error
 			cached, cacheErr := p.store.GetCachedBlocklist(url)
 			if cacheErr == nil && cached != nil {
 				slog.Warn("reload: using stale cache", "url", url, "err", err)
-				return rs.LoadReader(strings.NewReader(string(cached.Content)))
+				return loadBlocklistContent(rs, cached.Content)
 			}
 		}
 		return err
@@ -418,7 +424,24 @@ func (p *proxyHandler) loadBlocklistURL(rs *blocklist.RuleSet, url string) error
 		}
 	}
 
-	return rs.LoadReader(strings.NewReader(string(content)))
+	return loadBlocklistContent(rs, content)
+}
+
+// validateBlocklist checks the full input against LoadReader's Scanner limits.
+// LoadReader deliberately tolerates unsupported rules, but a read/scan failure
+// must reject the entire list before cache replacement or rule application.
+func validateBlocklist(content []byte) error {
+	scanner := bufio.NewScanner(bytes.NewReader(content))
+	for scanner.Scan() {
+	}
+	return scanner.Err()
+}
+
+func loadBlocklistContent(rs *blocklist.RuleSet, content []byte) error {
+	if err := validateBlocklist(content); err != nil {
+		return err
+	}
+	return rs.LoadReader(bytes.NewReader(content))
 }
 
 // downloadBlocklist fetches a blocklist URL and returns its raw content.
@@ -438,7 +461,11 @@ func downloadBlocklist(url string) ([]byte, error) {
 	if _, err := io.Copy(&buf, body); err != nil {
 		return nil, fmt.Errorf("read %s: %w", url, err)
 	}
-	return []byte(buf.String()), nil
+	content := []byte(buf.String())
+	if err := validateBlocklist(content); err != nil {
+		return nil, fmt.Errorf("validate %s: %w", url, err)
+	}
+	return content, nil
 }
 
 // logActivity records a proxy event to the activity log if available.
