@@ -255,17 +255,19 @@ func (p *proxyHandler) applyRemoveParams(clientIP, rawURL string, ctx blocklist.
 // shouldBlockByHeader checks whether a response should be blocked based on
 // $header= rules matching the response headers.
 func (p *proxyHandler) shouldBlockByHeader(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) bool {
-	baseline := p.getBaselineRules()
-	credID := p.credentialForIP(clientIP)
-	userRS := p.getUserRules(credID)
+	_, blocked := p.headerBlockingRule(clientIP, rawURL, ctx, respHeaders)
+	return blocked
+}
 
-	if userRS != nil && userRS.ShouldBlockByHeader(rawURL, ctx, respHeaders) {
-		return true
+// headerBlockingRule applies personal exceptions to matching filters in either layer.
+// Neither RuleSet is modified: other users and guests retain baseline filtering.
+func (p *proxyHandler) headerBlockingRule(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) (string, bool) {
+	baseline := p.getBaselineRules()
+	userRS := p.getUserRules(p.credentialForIP(clientIP))
+	if rule, ok := userRS.MatchHeaderBlockingRule(rawURL, ctx, respHeaders); ok {
+		return rule, true
 	}
-	if baseline != nil && baseline.ShouldBlockByHeader(rawURL, ctx, respHeaders) {
-		return true
-	}
-	return false
+	return baseline.MatchHeaderBlockingRuleWithExceptions(rawURL, ctx, respHeaders, userRS)
 }
 
 // applyModifierHeaders collects $csp and $permissions header values from
@@ -320,26 +322,22 @@ func (p *proxyHandler) isHostExcepted(clientIP, host string) bool {
 // shouldBlockHost checks whether a host should be blocked at the CONNECT
 // level, applying layered evaluation like shouldBlock.
 func (p *proxyHandler) shouldBlockHost(clientIP, host string) bool {
+	_, blocked := p.hostBlockingRule(clientIP, host)
+	return blocked
+}
+
+// hostBlockingRule preserves host-level precedence and returns the matching
+// entry (which may be a parent domain), rather than fabricating a filter.
+func (p *proxyHandler) hostBlockingRule(clientIP, host string) (string, bool) {
 	baseline := p.getBaselineRules()
-	credID := p.credentialForIP(clientIP)
-	userRS := p.getUserRules(credID)
-
-	// User exception overrides baseline block
-	if userRS != nil && userRS.MatchesExceptionHost(host) {
-		return false
+	userRS := p.getUserRules(p.credentialForIP(clientIP))
+	if userRS.MatchesExceptionHost(host) {
+		return "", false
 	}
-
-	// User-specific block
-	if userRS != nil && userRS.IsHostBlocked(host) {
-		return true
+	if rule, ok := userRS.MatchHostBlockingRule(host); ok {
+		return rule, true
 	}
-
-	// Baseline block
-	if baseline != nil && baseline.IsHostBlocked(host) {
-		return true
-	}
-
-	return false
+	return baseline.MatchHostBlockingRule(host)
 }
 
 // blocklistCacheTTL is how long a cached blocklist download is considered

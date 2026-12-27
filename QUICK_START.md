@@ -134,13 +134,13 @@ The portal reports how many lists refreshed or failed. Each failed URL shows whe
 
 ### Finding which rule blocked a request
 
-URL-level blocks are logged with the filter that caused them, both in the proxy log and on the portal's Activity page:
+URL, connection-time (CONNECT/SNI), response-header and DNS blocks record the matching filter on the portal's Activity page and in the log (DNS blocks are logged at debug level):
 
 ```text
 msg=blocked host=tracker.net ip=192.168.1.20 user=anon url=http://tracker.net/collect rule="*$ping,third-party"
 ```
 
-Hostname-list entries show as `||host^` (the matching entry, which may be a parent domain). Blocks made at connection time (CONNECT/SNI) show the requested hostname as `||host^`, and response-header blocks show `$header`. To disable a rule from a `--blocklist` list without editing the list, put the rule with `$badfilter` appended (e.g. `*$ping,third-party,badfilter`) in a local file and pass it as another `--blocklist` source. `$badfilter` only affects rules in the same layer: baseline `--blocklist` sources, or one user's own rules and subscriptions.
+Hostname-list entries show as `||host^` (the matching entry, which may be a parent domain). Connection-time and DNS blocks also show the matching hostname-list entry, including a parent domain when it caused the block. Response-header blocks show the original `$header=...` rule text. To disable a rule from a `--blocklist` list without editing the list, put the rule with `$badfilter` appended (e.g. `*$ping,third-party,badfilter`) in a local file and pass it as another `--blocklist` source. `$badfilter` only affects rules in the same layer: baseline `--blocklist` sources, or one user's own rules and subscriptions.
 
 ## Install the CA certificate
 
@@ -170,7 +170,9 @@ The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad
 
 ## Custom rules
 
-Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags.
+Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
+
+Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.
 
 After ublproxy restarts, a user's own rules apply again once they open the portal on that device. They don't need to sign in again.
 

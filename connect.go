@@ -22,9 +22,9 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	clientIP := clientIPFromRequest(r)
 	credID := p.credentialForIP(clientIP)
-	if p.shouldBlockHost(clientIP, host) {
-		p.logActivity(ActivityBlocked, host, "", "||"+host+"^", clientIP, credID)
-		logBlocked(host, "", "||"+host+"^", clientIP, credID)
+	if rule, blocked := p.hostBlockingRule(clientIP, host); blocked {
+		p.logActivity(ActivityBlocked, host, "", rule, clientIP, credID)
+		logBlocked(host, "", rule, clientIP, credID)
 		// 403 rather than 204: browsers treat any 2xx as an open tunnel and hang.
 		http.Error(w, "blocked", http.StatusForbidden)
 		return
@@ -244,10 +244,10 @@ func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientI
 		}
 
 		// Block based on response headers ($header= rules)
-		if p.shouldBlockByHeader(clientIP, targetURL, ctx, resp.Header) {
+		if rule, blocked := p.headerBlockingRule(clientIP, targetURL, ctx, resp.Header); blocked {
 			resp.Body.Close()
-			p.logActivity(ActivityBlocked, host, targetURL, "$header", clientIP, credID)
-			logBlocked(host, targetURL, "$header", clientIP, credID)
+			p.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
+			logBlocked(host, targetURL, rule, clientIP, credID)
 			blocked := &http.Response{
 				StatusCode: http.StatusNoContent,
 				ProtoMajor: 1,

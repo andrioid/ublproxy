@@ -71,9 +71,11 @@ First/third party is decided by `Sec-Fetch-Site` when present (`same-origin`, `s
 | `$important` | Supported | Bypasses exception filters |
 | `$badfilter` | Supported | Disables matching rules via normalized target, lazy evaluation |
 | `$method=` | Supported | Bitmask-based, include/exclude/negation |
-| `$header=` | Supported | Block by response header presence/value/regex, negation with `~` |
+| `$header=` | Supported | Block by response header presence/value/regex, negation with `~`; blanket or filter-specific exceptions |
 | `$cname` | Not implemented | Firefox MV2-only |
 | `$ipaddress=` | Not implemented | Firefox MV2-only |
+
+Header exceptions must match their URL, type and domain constraints. Bare `@@…$header` disables all header blocking in scope. Named `@@…$header=name[:value]` cancels only filters with the same parsed header name and value condition, including regex and negation. For example, `@@||example.com^$header=x-other` does not exempt `*$header=x-ad`. Evaluation continues after an excepted filter, and the first surviving block supplies the rule text for Activity and logs.
 
 ### Modifier / Redirect Options
 
