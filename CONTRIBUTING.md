@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - [Mise](https://mise.jdx.dev) (recommended) — manages Go version and project tasks
-- Go 1.25 or later (installed automatically by Mise, or manually)
+- Go 1.27 or later (installed automatically by Mise, or manually)
 
 Dependencies are minimal — see `go.mod`.
 
@@ -12,7 +12,7 @@ Dependencies are minimal — see `go.mod`.
 Mise handles tool installation and provides project tasks. After [installing Mise](https://mise.jdx.dev/getting-started.html), run:
 
 ```sh
-mise install    # installs Go 1.25
+mise install    # installs Go 1.27
 mise run build  # build the binary
 mise run test   # run all tests
 mise run dev    # build and start the proxy
