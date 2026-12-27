@@ -5,3 +5,7 @@ mise.local.toml
 tmp/
 node_modules/
 .DS_Store
+
+# Astro build output and generated type metadata
+web/dist/
+web/.astro/

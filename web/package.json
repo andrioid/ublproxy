@@ -1,0 +1,14 @@
+{
+  "name": "ublproxy-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "npm run build && node test/site.test.mjs"
+  },
+  "dependencies": {
+    "astro": "7.5.3"
+  }
+}

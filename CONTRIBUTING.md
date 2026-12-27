@@ -18,7 +18,7 @@ mise install    # installs Go 1.27
 mise run build  # build the binary
 mise run test   # run all tests
 mise run dev    # build and start the proxy
-mise run diagrams  # re-render web/arch-*.svg after editing a .mmd file (needs Node)
+mise run diagrams  # re-render web/public/arch-*.svg after editing a .mmd file (needs Node)
 ```
 
 Pass flags through to the underlying command with `--`:
@@ -170,10 +170,23 @@ go test -v ./...
 
 Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
 
+## Website development
+
+The public website is a static Astro project in `web/`, separate from the Go portal. Use Node 24 and run:
+
+```sh
+npm ci --prefix web
+npm test --prefix web          # builds and checks the deployable artifact
+npm run dev --prefix web      # http://localhost:4321/ublproxy/
+npm run preview --prefix web  # previews the last production build
+```
+
+See [web/README.md](web/README.md) for asset locations, local font provenance and the Pages workflow. The dependency lockfile is committed; build output is ignored. Pages builds and tests PRs and deploys only from `main` or a manual dispatch.
+
 ## Website images
 
-- `web/og-image.png` is a 1200x630 screenshot of `web/og-image.html`. Edit the HTML and take a new one with `playwright-cli`.
-- `web/portal-*.png` are screenshots of the portal with mocked API responses, so they contain no real browsing data.
+- `web/public/og-image.png` is a 1200x630 screenshot of `web/public/og-image.html`. Edit the HTML and take a new one with `playwright-cli`.
+- `web/public/portal-*.png` are screenshots of the portal with mocked API responses, so they contain no real browsing data.
 
 ## Project structure
 
