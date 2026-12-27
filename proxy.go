@@ -26,6 +26,8 @@ type proxyHandler struct {
 	api       *apiHandler
 	sessions  *sessionMap
 
+	transparent bool // Setup presentation only; never alters filtering.
+
 	portalOrigin string
 	httpOrigin   string
 

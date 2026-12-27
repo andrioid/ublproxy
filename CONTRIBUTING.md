@@ -168,7 +168,7 @@ mise run test -- -v
 go test -v ./...
 ```
 
-Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
+Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required. Setup-memory tests create the gitignored `tmp/` directory themselves on a clean checkout, then remove their temporary database directories during test cleanup. They also hold a real SQLite write lock to check that handshake tracking and expiry reads remain responsive, and verify background persistence, coalescing, retries, shutdown flushing and the rendered setup wizard.
 
 The subscription cache regression tests in `subscription_cache_test.go` and `subscription_refresh_test.go` use channels to pause downloads while subscriptions change or refreshes overlap. Per-user cache versions guard rule publication; invalidation finishes before mutation responses, and rule loading runs without holding the publication lock. Each persisted URL cache entry also has a revision: lazy downloads replace an entry only if its revision still matches the snapshot from before the download, so an older response cannot overwrite a completed refresh, even if its content and timestamp are identical. Existing databases gain this column automatically.
 
