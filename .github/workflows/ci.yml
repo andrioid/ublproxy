@@ -18,7 +18,7 @@ jobs:
       - run: go test ./...
 
   diagrams:
-    # Fails if a committed web/arch-*.svg doesn't match its .mmd source.
+    # Fails if a committed web/public/arch-*.svg doesn't match its .mmd source.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

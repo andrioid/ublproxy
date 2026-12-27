@@ -1,9 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFileSync(new URL(path, root), 'utf8');
+
+// SITE-03: the byte-for-byte diagram check must also work on Windows checkouts.
+test('diagram SVG bytes survive checkout with core.autocrlf=true', (t) => {
+  const tmp = new URL('../tmp/', root);
+  mkdirSync(tmp, { recursive: true });
+  const fixture = mkdtempSync(fileURLToPath(new URL('diagram-checkout-', tmp)));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: fixture, stdio: 'pipe' });
+  const diagrams = readdirSync(new URL('public/', root)).filter(name => /^arch-.*\.svg$/.test(name));
+  assert.ok(diagrams.length > 0);
+  mkdirSync(join(fixture, 'web/public'), { recursive: true });
+  writeFileSync(join(fixture, '.gitattributes'), readFileSync(new URL('../.gitattributes', root)));
+  // An unprotected text file proves checkout conversion is actually enabled.
+  writeFileSync(join(fixture, 'probe.txt'), 'conversion control\n');
+  for (const name of diagrams) {
+    writeFileSync(join(fixture, 'web/public', name), readFileSync(new URL(`public/${name}`, root)));
+  }
+  git('init', '--quiet');
+  git('-c', 'core.autocrlf=false', 'add', '--', '.gitattributes', 'probe.txt', 'web/public');
+  const checkout = join(fixture, 'checkout').replaceAll('\\', '/') + '/';
+  git('-c', 'core.autocrlf=true', 'checkout-index', '--all', `--prefix=${checkout}`);
+  assert.equal(readFileSync(join(checkout, 'probe.txt'), 'utf8'), 'conversion control\r\n');
+  const changed = diagrams.filter(name => !readFileSync(join(checkout, 'web/public', name))
+    .equals(readFileSync(new URL(`public/${name}`, root))));
+  assert.deepEqual(changed, [], 'diagram bytes changed during autocrlf checkout');
+});
 
 // SITE-03, SITE-05: test the deployed artifact, not just Astro source markup.
 test('Pages output preserves metadata, analytics, screenshots and diagrams', () => {

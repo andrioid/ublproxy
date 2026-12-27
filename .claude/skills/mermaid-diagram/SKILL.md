@@ -20,6 +20,8 @@ Architecture diagrams are authored as Mermaid `.mmd` files and rendered to SVGs 
 
 The `.mmd` files are the **source of truth**. The `.svg` files are generated from them and committed; never edit them by hand. CI fails if they are out of date. The README contains the same mermaid syntax inline as fenced code blocks.
 
+`.gitattributes` keeps `web/public/arch-*.svg` at LF even with `core.autocrlf=true`, so Windows checkouts still match the renderer byte for byte. Keep this rule aligned with the output directory if diagrams move. `npm test --prefix web` checks an isolated Git checkout with conversion enabled; its temporary repository stays under `tmp/`.
+
 When updating a diagram, update **both** the `.mmd` file and the corresponding mermaid code block in `README.md`.
 
 ## Generating SVGs

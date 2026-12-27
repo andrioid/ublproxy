@@ -12,7 +12,7 @@ npm run preview --prefix web
 node .agents/skills/requirements-yaml/scripts/check.mts check --strict
 ```
 
-Both servers expose `/ublproxy/`, matching the Pages project path. Preview requires a build first. `npm test` builds and checks the actual deployable HTML, metadata, local asset URLs, font files, comparison coverage and deployment configuration. `.github/workflows/pages.yml` runs this on website PRs and main pushes. Only main pushes or manual dispatch deploy `web/dist/`; PRs cannot deploy. GitHub Pages must use GitHub Actions as its source.
+Both servers expose `/ublproxy/`, matching the Pages project path. Preview requires a build first. `npm test` builds and checks the actual deployable HTML, metadata, local asset URLs, font files, comparison coverage, deployment configuration and diagram checkout bytes. `.github/workflows/pages.yml` runs this on website or `.gitattributes` PRs and main pushes. Only main pushes or manual dispatch deploy `web/dist/`; PRs cannot deploy. GitHub Pages must use GitHub Actions as its source.
 
 ## Source and assets
 
@@ -21,6 +21,7 @@ Both servers expose `/ublproxy/`, matching the Pages project path. Preview requi
 - `src/components/ProxyComparison.astro` and the root README carry the comparison; keep their claims aligned.
 - `public/` is copied unchanged to the build. It contains the favicon, portal screenshots, generated diagrams, share image and its editable `og-image.html` source. The screenshots use mock portal data, not browsing history. Keep screenshot and social metadata URLs under `/ublproxy/`.
 - `arch-*.mmd` remain the diagram sources. `tools/diagrams/render.mjs` now writes `public/arch-*.svg`; run `./scripts/diagrams --check` to verify or `./scripts/diagrams` to regenerate. The SVGs were moved without visual changes.
+- `.gitattributes` forces LF for `web/public/arch-*.svg` so `core.autocrlf=true` checkouts retain the renderer's exact bytes. The regression test uses an isolated Git repository under `tmp/`, checks all diagram bytes after checkout, and verifies that an unprotected text file converts to CRLF as a control. Git must be available when running website tests.
 - To regenerate `public/og-image.png`, serve the site, open `/ublproxy/og-image.html`, wait for `document.fonts.ready`, and capture a 1200×630 screenshot. Store intermediate screenshots in the repository's `tmp/` directory, then replace the published image after review. The existing image is preserved.
 
 ## Font provenance
