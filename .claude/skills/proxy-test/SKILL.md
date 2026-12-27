@@ -13,8 +13,8 @@ Follow the steps in `CONTRIBUTING.md`, from "Manual testing with curl" to "Compa
 First check which rules the blocklist has for the target, so you know what to expect:
 
 ```bash
-grep "example.is##" examples/is.rules   # element hiding for the domain
-grep "||.*example" examples/is.rules    # URL blocking
+grep "1819.is##" examples/is.rules      # element hiding for the domain
+grep "||ads.example" examples/dev.rules # URL blocking
 grep "^##" examples/is.rules            # element hiding on all sites
 ```
 

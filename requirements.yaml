@@ -23,23 +23,23 @@ functional:
       FLT-01: browse without ad and tracker requests leaving the network, down to single URL paths, or whole hosts on a DNS-only device; so that ads are stopped even on domains that also serve content I want.
       FLT-02: view pages without the elements that filter lists mark as ads, except on a DNS-only device; so that blocked ads leave no empty placeholders.
       FLT-03: use sites that try to detect ad blocking, except on a DNS-only device; so that blocking ads doesn't cost me access.
-      FLT-04: stay filtered when another device rejects ublproxy's certificate; so that one device can't turn off filtering for others.
-      FLT-05: be filtered soon after installing the certificate, whatever failed before; so that connections attempted during setup don't leave hosts unfiltered.
+      FLT-04: stay filtered when a device with another IP address rejects ublproxy's certificate; so that one device can't turn off filtering for others.
+      FLT-05: be filtered from the first secure connection that succeeds after installing the certificate; so that connections attempted during setup don't leave hosts unfiltered.
   browsing:
     As a guest, I can:
       BRW-01: use apps and system services without requests being blocked on a guess about their type; so that filtering doesn't break legitimate traffic.
       BRW-02: load filtered pages with their own content and scripts intact; so that broad filter rules don't leave me with blank or broken pages.
       BRW-03: use sites that keep a live two-way connection open; so that chat, streaming and similar features keep working.
-      BRW-04: use an app that rejects ublproxy's certificate from its next attempt, without changing any settings; so that certificate-pinned apps recover by themselves.
-      BRW-05: reach devices on the local network directly when using ublproxy's proxy settings; so that local traffic and the portal itself never loop through the proxy.
+      BRW-04: use an app that openly rejects ublproxy's certificate while connecting, from its next attempt and without changing any settings; so that certificate-pinned apps recover by themselves.
+      BRW-05: reach devices on the local network directly when using ublproxy's automatic proxy configuration; so that local traffic and the portal itself never loop through the proxy.
       BRW-06: join wifi without a false "no internet" warning once my device is set up; so that my device's own connectivity check isn't mistaken for a blocked network.
   rules:
     As a user, I can:
       RULE-01: add, pause and remove filter rules of my own, of which a DNS-only device follows only those for whole hosts; so that filtering matches my taste without affecting anyone else.
       RULE-02: subscribe to published filter lists of my choice; so that I decide which lists apply to me beyond the network-wide ones.
-      RULE-03: point at an element on a page and keep it hidden from then on, unless my connection to ublproxy is unencrypted; so that I can block things without learning filter syntax.
+      RULE-03: point at an element on a page and keep it hidden from then on, unless my device is DNS-only or its connection to ublproxy is unencrypted; so that I can block things without learning filter syntax.
       RULE-04: override network-wide blocks for my own traffic; so that I can fix a site I need without changing filtering for others.
-      RULE-05: see a rule change take effect on the next page load, or once cached answers expire on a DNS-only device; so that I can quickly tell whether it worked.
+      RULE-05: see a rule change take effect on the next page load, or on the next new connection when it exempts a site from decryption, or once cached answers expire on a DNS-only device; so that I can quickly tell whether it worked.
       RULE-06: exempt chosen sites from decryption; so that banking and other sensitive traffic stays private between me and the site.
     As an operator, I can:
       RULE-07: apply filter lists to every device, including those without an account; so that the whole network is covered from the start.
@@ -69,19 +69,19 @@ functional:
 
 non_functional:
   security:
-    SEC-01: upstream servers' certificates are always verified; so that devices trusting ublproxy never unknowingly reach an impostor.
+    SEC-01: upstream servers' certificates are verified on every connection ublproxy decrypts; so that devices trusting ublproxy never unknowingly reach an impostor.
     SEC-02: session tokens are never sent over an unencrypted connection; so that others on the network can't take over an account.
     SEC-03: session tokens are out of reach of scripts on visited pages; so that a website can't act as the user.
-    SEC-04: account data is only available with a session token that browsers never send by themselves; so that pages on other origins can't use the API on a user's behalf.
+    SEC-04: rules, subscriptions, activity and user management are only available with a session token that browsers never send by themselves; so that pages on other origins can't use the API on a user's behalf.
     SEC-05: filter rule text can't break out of the style or script it is injected into; so that a rule can't run arbitrary code on a page.
   interoperability:
     INT-01: HTML compressed with gzip, brotli or zstd is filtered; so that pages from modern CDNs don't bypass filtering.
     INT-02: clients' encoding preferences are forwarded unchanged and responses that can't be filtered pass through as they are; so that ublproxy never makes a response unreadable.
   performance:
     PERF-01: matching a request against full public filter lists adds no noticeable delay; so that people never have to choose between good lists and fast browsing.
-    PERF-02: rule changes never hold up traffic; so that one person's edits don't slow down the network.
+    PERF-02: one person's rule changes never hold up other people's traffic; so that personal rules stay personal.
   reliability:
-    REL-01: network-wide rules are loaded before any traffic is accepted; so that nothing goes unfiltered during startup.
+    REL-01: loading every network-wide list is attempted before any traffic is accepted; so that nothing goes unfiltered during startup, yet an unreachable list doesn't take the network down.
     REL-02: a filter list that can't be downloaded falls back to its last good copy; so that an outage at the list's host doesn't turn off filtering.
   maintainability:
     MNT-01: third-party dependencies are pure Go and added only when the standard library falls short; so that a proxy that sees decrypted traffic depends on as little outside code as possible.

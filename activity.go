@@ -26,7 +26,8 @@ type ActivityEntry struct {
 	User      string    `json:"user"`
 }
 
-// ActivityLog is a thread-safe ring buffer of recent proxy events.
+// ActivityLog is a thread-safe ring buffer of recent proxy events. It is
+// deliberately kept in memory only, so logging costs no disk I/O.
 type ActivityLog struct {
 	mu      sync.Mutex
 	entries []ActivityEntry

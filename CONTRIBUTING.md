@@ -5,7 +5,7 @@
 - [Mise](https://mise.jdx.dev) (recommended) — manages Go version and project tasks
 - Go 1.27 or later (installed automatically by Mise, or manually)
 
-Dependencies are minimal — see `go.mod`.
+Dependencies are minimal — see `go.mod`. `modernc.org/sqlite` was chosen because it is pure Go, so builds need no C compiler. `urfave/cli` gives every flag an environment variable. The compression, CBOR, DNS and QR code libraries cover what the standard library lacks.
 
 Stay on one of Go's two latest major releases, since older ones get no security fixes. Bump the version in `mise.toml`, `go.mod`, `Dockerfile`, `ci.yml` and `release.yml` together.
 
@@ -58,7 +58,7 @@ Start the proxy with a blocklist, then use curl to verify behaviour:
 
 ```sh
 # Terminal 1: start the proxy
-mise run dev -- --blocklist examples/is.rules
+mise run dev -- --blocklist examples/dev.rules --blocklist examples/is.rules
 ```
 
 ```sh
@@ -89,11 +89,11 @@ curl -v --proxy https://127.0.0.1:8443 --proxy-insecure -k https://ads.example.c
 Element hiding uses CSS injection (`display: none !important`). Check for the injected style tag:
 
 ```sh
-curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://some-site.com \
+curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://1819.is \
   | grep 'display: none'
 ```
 
-Modified HTML responses also carry an `X-Ublproxy-Stats: hidden=N; stripped=N` header with the number of hiding selectors injected and elements stripped. It is absent when the proxy changed nothing.
+Modified HTML responses also carry an `X-Ublproxy-Stats: hidden=N; stripped=N` header with the number of hiding selectors injected and elements stripped. It shows that the page went through filtering. Both counts can be 0, and hidden counts selectors, not visible elements.
 
 ### Comparing proxy vs direct
 
@@ -115,7 +115,7 @@ mise run dev -- --blocklist examples/is.rules --blocklist examples/dk.rules
 
 ### Using remote blocklists
 
-The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the cached copy is used.
+The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the cached copy is used, unless "Refresh all" in the portal has cleared it (issue #18).
 
 ```sh
 mise run dev -- --blocklist https://easylist.to/easylist/easylist.txt --blocklist examples/dk.rules
@@ -169,6 +169,11 @@ go test -v ./...
 ```
 
 Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
+
+## Website images
+
+- `web/og-image.png` is a 1200x630 screenshot of `web/og-image.html`. Edit the HTML and take a new one with `playwright-cli`.
+- `web/portal-*.png` are screenshots of the portal with mocked API responses, so they contain no real browsing data.
 
 ## Project structure
 
