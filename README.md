@@ -102,7 +102,7 @@ ublproxy implements the [Adblock Plus filter syntax](https://adblockplus.org/fil
 | Category | What's supported |
 |----------|-----------------|
 | **Network patterns** | Literal, wildcard `*`, separator `^`, anchors `\|`/`\|\|`, regex `/pattern/`, HOSTS format |
-| **Filter options** | `$script`, `$image`, `$css`, `$xhr`, `$frame`, `$media`, `$font`, `$doc`, `$ping`, `$all`, `$third-party`/`$3p`, `$domain=`, `$to=`, `$denyallow=`, `$method=`, `$match-case` |
+| **Filter options** | `$script`, `$image`, `$css`, `$xhr`, `$frame`, `$media`, `$font`, `$doc`, `$ping`/`$beacon`, `$other`, `$all`, `$third-party`/`$3p`, `$domain=`, `$to=`, `$denyallow=`, `$method=`, `$match-case` |
 | **Priority** | `$important`, `$badfilter`, exception filters `@@` |
 | **Modifiers** | `$redirect` (19 neutered resources), `$removeparam`, `$csp`, `$permissions`, `$header` |
 | **Cosmetic** | Element hiding `##`, exceptions `#@#`, `$elemhide`, `$generichide`, `$specifichide` |

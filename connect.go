@@ -159,9 +159,9 @@ func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientI
 			}
 		}
 
-		if p.shouldBlock(clientIP, targetURL, ctx) {
-			p.logActivity(ActivityBlocked, host, targetURL, "", clientIP, credID)
-			logBlocked(host, targetURL, "", clientIP, credID)
+		if rule, blocked := p.blockingRule(clientIP, targetURL, ctx); blocked {
+			p.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
+			logBlocked(host, targetURL, rule, clientIP, credID)
 			req.Body.Close()
 
 			// Serve neutered resource if a $redirect directive matches

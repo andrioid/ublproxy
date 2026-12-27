@@ -35,13 +35,15 @@ Implementation: `internal/blocklist/`
 | `$object-subrequest` | Supported | Legacy alias for `$object` |
 | `$websocket` | Supported | |
 | `$document` / `$doc` | Supported | `$doc` is alias for `$document` |
-| `$ping` | Supported | Maps to `ResourcePing` |
-| `$other` | Supported | |
+| `$ping` / `$beacon` | Supported | Maps to `ResourcePing`. Only `<a ping>` hyperlink auditing is detected (`Ping-To`/`Ping-From` headers or `Content-Type: text/ping`); `navigator.sendBeacon()` is indistinguishable from `fetch()` on the wire and is not classified as a ping |
+| `$other` | Supported | Distinct from `$ping` |
 | `$popup` | Parsed, not enforced | Not enforceable at proxy level |
 | `$popunder` | Not implemented | Not enforceable at proxy level |
 | `$all` | Supported | Equivalent to all network-based types + `$popup` + `$document` + `$inline-font` + `$inline-script` |
 | Negated types (`$~script`) | Supported | `ExcludeTypes` bitmask |
 | Multiple types (`$script,image`) | Supported | |
+
+Resource types are detected from, in order: ping headers, `Sec-Fetch-Dest`, `Accept` heuristics (`text/html`, `image/*`, `text/css`, `X-Requested-With`), and the URL file extension. When none of these identify the request (typical for apps, OS services and CLI tools), the type is unknown: rules that **include** types (`$ping`, `$script`, ...) do not match it, while untyped rules and exclude-only rules (`$~script`) still do. Host-level checks at CONNECT/SNI time, where no request exists yet, still treat typed host-wide exceptions (e.g. `@@||cdn.example^$script`) as applying. Blocked `<script>`/`<iframe>`/`<object>`/`<embed>` stripping evaluates rules with the element's own type.
 
 ### Party / Scope Options
 
@@ -56,6 +58,8 @@ Implementation: `internal/blocklist/`
 | Regex values in `$domain=` | Not implemented | e.g. `$domain=/regex/` |
 | `$to=` | Supported | Include/exclude with `~` negation, entity matching |
 | `$denyallow=` | Supported | Exempt request destinations from blocking |
+
+First/third party is decided by `Sec-Fetch-Site` when present (`same-origin`, `same-site` and `none` are first-party; `cross-site` is third-party). Otherwise the request host is compared with the page domain, taken from `Referer` or, failing that, `Origin`. A request with none of these signals is treated as third-party.
 
 ### Behavioral / Priority Options
 

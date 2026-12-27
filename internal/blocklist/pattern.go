@@ -23,7 +23,9 @@ const (
 
 // ResourceType is a bitmask representing the type of a network request.
 // Rules can restrict which types they apply to using options like $script,
-// $image, etc. A zero value means "unknown" and matches any type constraint.
+// $image, etc. A zero value means "unknown": rules that include specific
+// types do not match it (positive evidence is required), while untyped rules
+// and rules that only exclude types still do.
 type ResourceType int
 
 const (
@@ -39,14 +41,31 @@ const (
 	ResourceObject                                  // plugins (object, embed)
 	ResourcePopup                                   // popup windows (not enforceable at proxy level)
 	ResourceOther                                   // anything not covered above
+	ResourcePing                                    // hyperlink auditing (<a ping>) and beacons
+)
+
+// Party describes the relationship between a request and the page that
+// initiated it, when the client tells us explicitly (Sec-Fetch-Site).
+type Party uint8
+
+const (
+	PartyUnknown Party = iota // no explicit signal; infer from PageDomain
+	PartyFirst                // same-origin, same-site, or user-initiated
+	PartyThird                // cross-site
 )
 
 // MatchContext provides additional information about a request for evaluating
 // context-dependent filter options like $third-party, $domain, and $script.
 type MatchContext struct {
 	PageDomain   string       // domain of the page that initiated the request (from Referer)
-	ResourceType ResourceType // type of the network request (0 = unknown, matches any)
+	ResourceType ResourceType // type of the network request (0 = unknown, only untyped/exclude-only rules match)
 	Method       string       // HTTP method (GET, POST, etc.) for $method option (empty = match any)
+	Party        Party        // explicit party signal; PartyUnknown falls back to PageDomain comparison
+
+	// anyType skips resource-type checks entirely. Only used for host-level
+	// checks (CONNECT/SNI) where no request exists yet, preserving the
+	// legacy "unknown matches any type" behaviour there.
+	anyType bool
 }
 
 // Options holds parsed filter options from the $... suffix of a rule.
@@ -204,7 +223,8 @@ var resourceTypeOption = map[string]ResourceType{
 	"media":             ResourceMedia,
 	"websocket":         ResourceWebSocket,
 	"object":            ResourceObject,
-	"ping":              ResourceOther, // navigator.sendBeacon / <a ping>
+	"ping":              ResourcePing, // <a ping> hyperlink auditing
+	"beacon":            ResourcePing, // uBO alias
 	"popup":             ResourcePopup,
 	"other":             ResourceOther,
 	"object-subrequest": ResourceObject, // legacy alias
@@ -253,7 +273,8 @@ func parseOptions(optStr string) Options {
 		case opt == "all":
 			opts.IncludeTypes = ResourceDocument | ResourceScript | ResourceStylesheet |
 				ResourceImage | ResourceFont | ResourceXMLHTTPRequest | ResourceSubdocument |
-				ResourceMedia | ResourceWebSocket | ResourceObject | ResourcePopup | ResourceOther
+				ResourceMedia | ResourceWebSocket | ResourceObject | ResourcePopup | ResourceOther |
+				ResourcePing
 		case strings.HasPrefix(opt, "domain=") || strings.HasPrefix(opt, "from="):
 			// $from= is an alias for $domain=
 			val := opt[strings.IndexByte(opt, '=')+1:]
@@ -557,21 +578,38 @@ func (r *Rule) HasContextOptions() bool {
 
 func (r *Rule) checkOptions(rawURL string, ctx MatchContext) bool {
 	lowerURL := strings.ToLower(rawURL)
-	lowerCtx := MatchContext{
-		PageDomain:   strings.ToLower(ctx.PageDomain),
-		ResourceType: ctx.ResourceType,
-		Method:       strings.ToUpper(ctx.Method),
+	return r.checkOptionsLower(lowerURL, ctx.normalized())
+}
+
+// normalized returns a copy of the context with PageDomain lowercased and
+// Method uppercased, as expected by the *Lower matching functions.
+func (ctx MatchContext) normalized() MatchContext {
+	ctx.PageDomain = strings.ToLower(ctx.PageDomain)
+	ctx.Method = strings.ToUpper(ctx.Method)
+	return ctx
+}
+
+// isThirdParty reports whether the request counts as third-party. An explicit
+// Sec-Fetch-Site signal wins; otherwise compare the request host with the
+// page domain. A missing page domain is treated as third-party.
+func (ctx MatchContext) isThirdParty(requestDomain string) bool {
+	switch ctx.Party {
+	case PartyFirst:
+		return false
+	case PartyThird:
+		return true
 	}
-	return r.checkOptionsLower(lowerURL, lowerCtx)
+	return !domainMatchesOrIsSubdomain(requestDomain, ctx.PageDomain)
 }
 
 // checkOptionsLower evaluates context-dependent options using pre-lowercased
 // URL and context to avoid redundant ToLower calls in hot paths.
 func (r *Rule) checkOptionsLower(lowerURL string, ctx MatchContext) bool {
-	// Resource type filtering: when the rule specifies types and we know
-	// the request type, check the bitmask. Unknown type (0) matches any
-	// constraint for backward compatibility.
-	if ctx.ResourceType != 0 {
+	// Resource type filtering. A rule that includes specific types needs
+	// positive evidence: an unknown type (0) never satisfies it. Exclusions
+	// can only rule out a known type, so exclude-only rules still apply to
+	// unknown requests.
+	if !ctx.anyType {
 		if r.options.IncludeTypes != 0 && ctx.ResourceType&r.options.IncludeTypes == 0 {
 			return false
 		}
@@ -581,8 +619,7 @@ func (r *Rule) checkOptionsLower(lowerURL string, ctx MatchContext) bool {
 	}
 
 	if r.options.ThirdParty != nil {
-		requestDomain := extractHostFromURL(lowerURL)
-		isThirdParty := !domainMatchesOrIsSubdomain(requestDomain, ctx.PageDomain)
+		isThirdParty := ctx.isThirdParty(extractHostFromURL(lowerURL))
 
 		if *r.options.ThirdParty && !isThirdParty {
 			return false

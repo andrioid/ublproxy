@@ -55,6 +55,16 @@ var srcBlockableTags = map[string]string{
 	"embed":  "src",
 }
 
+// srcTagResourceType is the resource type the browser would use when loading
+// each srcBlockableTags element, so type-restricted rules ($script,
+// $subdocument, $object) are evaluated against the right type.
+var srcTagResourceType = map[string]blocklist.ResourceType{
+	"script": blocklist.ResourceScript,
+	"iframe": blocklist.ResourceSubdocument,
+	"object": blocklist.ResourceObject,
+	"embed":  blocklist.ResourceObject,
+}
+
 // srcBlockContext carries the page context needed to resolve relative src
 // attributes and check them against URL blocking rules. Uses the proxy's
 // layered shouldBlock for per-user rule evaluation.
@@ -383,7 +393,10 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 			}
 
 			resolved := sc.resolveSrc(urlVal)
-			ctx := blocklist.MatchContext{PageDomain: sc.host}
+			ctx := blocklist.MatchContext{
+				PageDomain:   sc.host,
+				ResourceType: srcTagResourceType[tagNameLower],
+			}
 			if !sc.proxy.shouldBlock(sc.clientIP, resolved, ctx) {
 				buf.Write(rawBytes)
 				continue

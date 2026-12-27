@@ -128,6 +128,16 @@ environment:
 
 Authenticated users can add their own subscriptions (EasyList, EasyPrivacy, etc.) via the portal's Subscriptions page, which includes a "Popular Lists" section with one-click buttons.
 
+### Finding which rule blocked a request
+
+URL-level blocks are logged with the filter that caused them, both in the proxy log and on the portal's Activity page:
+
+```text
+msg=blocked host=tracker.net ip=192.168.1.20 user=anon url=http://tracker.net/collect rule="*$ping,third-party"
+```
+
+Hostname-list entries show as `||host^` (the matching entry, which may be a parent domain). Blocks made at connection time (CONNECT/SNI) show the requested hostname as `||host^`, and response-header blocks show `$header`. To disable a rule from a `--blocklist` list without editing the list, put the rule with `$badfilter` appended (e.g. `*$ping,third-party,badfilter`) in a local file and pass it as another `--blocklist` source. `$badfilter` only affects rules in the same layer: baseline `--blocklist` sources, or one user's own rules and subscriptions.
+
 ## Install the CA certificate
 
 The proxy generates a CA certificate on first run. Your browser must trust this certificate for HTTPS filtering to work.
