@@ -45,6 +45,8 @@ Implementation: `internal/blocklist/`
 
 Resource types are detected from, in order: ping headers, `Sec-Fetch-Dest`, `Accept` heuristics (`text/html`, `image/*`, `text/css`, `X-Requested-With`), and the URL file extension. When none of these identify the request (typical for apps, OS services and CLI tools), the type is unknown: rules that **include** types (`$ping`, `$script`, ...) do not match it, while untyped rules and exclude-only rules (`$~script`) still do. Host-level checks at CONNECT/SNI time, where no request exists yet, still treat typed host-wide exceptions (e.g. `@@||cdn.example^$script`) as applying. Blocked `<script>`/`<iframe>`/`<object>`/`<embed>` stripping evaluates rules with the element's own type.
 
+On plain-HTTP pages browsers send no `Sec-Fetch-Dest` and request scripts with `Accept: */*`, so `$script` rules there only block requests for URLs ending in `.js` or `.mjs`. Stripping `<script>` elements from the page is unaffected, and so are HTTPS pages.
+
 ### Party / Scope Options
 
 | Option | Status | Notes |
@@ -59,7 +61,7 @@ Resource types are detected from, in order: ping headers, `Sec-Fetch-Dest`, `Acc
 | `$to=` | Supported | Include/exclude with `~` negation, entity matching |
 | `$denyallow=` | Supported | Exempt request destinations from blocking |
 
-First/third party is decided by `Sec-Fetch-Site` when present (`same-origin`, `same-site` and `none` are first-party; `cross-site` is third-party). Otherwise the request host is compared with the page domain, taken from `Referer` or, failing that, `Origin`. A request with none of these signals is treated as third-party.
+First/third party is decided by `Sec-Fetch-Site` when present (`same-origin`, `same-site` and `none` are first-party; `cross-site` is third-party). Otherwise the request host is compared with the page domain, taken from `Referer` or, failing that, `Origin`. A request with none of these signals is treated as third-party, so `$third-party` rules keep blocking trackers in apps and SDKs, which send none.
 
 ### Behavioral / Priority Options
 
@@ -157,21 +159,3 @@ Note: ublproxy has its own resource stripping that removes `<script>`, `<iframe>
 | `!#include [file]` | Not implemented | Dropped from scope — published filter lists are pre-compiled |
 
 Environment tokens: `ext_ublock`=true, `cap_html_filtering`=true, `false`=false. Browser tokens (`env_firefox`, `env_chromium`, etc.) evaluate to false. AdGuard compatibility tokens supported.
-
-## What ublproxy Handles Well
-
-- **Fast hostname matching**: O(1) map lookup for `\|\|hostname^` rules (covers the majority of filter entries)
-- **Domain-indexed rules**: `\|\|domain...` patterns indexed by domain suffix for fast lookup
-- **Literal-skip optimization**: `strings.Index` jumps to candidate positions, avoiding byte-by-byte scanning
-- **Element hiding token pre-filtering**: Extracts class/ID tokens from HTML, reduces ~64K EasyList selectors to ~200 per page
-- **CSS chunking**: Breaks selectors into groups of 4096 for Chrome compatibility
-- **DOM resource stripping**: Strips blocked `<script>`/`<iframe>`/`<object>`/`<embed>` elements at HTML rewrite time
-- **Transparent decompression**: Handles gzip, brotli, and zstd HTML for injection
-- **Layered evaluation**: Baseline rules + per-user rules with user `@@` exceptions overriding baseline blocks
-- **$important priority**: Important rules bypass exception filters
-- **$badfilter lazy evaluation**: Disabled rules checked at match time via normalized target set
-- **Response header modification**: `$csp`, `$permissions`, `$removeparam` applied across all proxy paths (HTTP, CONNECT, transparent)
-- **Response header blocking**: `$header=` checks response headers post-fetch to block matching requests
-- **Redirect resources**: 19 neutered resources for `$redirect` / `$redirect-rule` with alias support
-- **Scriptlet injection**: 11 most-used scriptlets injected via `<script>` tags before `</head>`, with `</script>` sanitization
-- **Parse error visibility**: `OnWarning` callback and `ParseErrors()` counter for malformed rules

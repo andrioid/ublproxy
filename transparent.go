@@ -492,7 +492,8 @@ func handleTransparentTLSConn(conn net.Conn, proxy *proxyHandler, certs *ca.Cach
 		return
 	}
 
-	// Blocked host: close connection
+	// Blocked host: close the connection. No HTTP error can be sent before
+	// the TLS handshake, so the client sees a dropped connection.
 	if proxy.shouldBlockHost(clientIP, sni) {
 		proxy.logActivity(ActivityBlocked, sni, "", "||"+sni+"^", clientIP, credID)
 		logBlocked(sni, "", "||"+sni+"^", clientIP, credID)

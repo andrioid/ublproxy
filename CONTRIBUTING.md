@@ -5,7 +5,9 @@
 - [Mise](https://mise.jdx.dev) (recommended) — manages Go version and project tasks
 - Go 1.27 or later (installed automatically by Mise, or manually)
 
-Dependencies are minimal — see `go.mod`.
+Dependencies are minimal — see `go.mod`. `modernc.org/sqlite` was chosen because it is pure Go, so builds need no C compiler. `urfave/cli` gives every flag an environment variable. The compression, CBOR, DNS and QR code libraries cover what the standard library lacks.
+
+Stay on one of Go's two latest major releases, since older ones get no security fixes. Bump the version in `mise.toml`, `go.mod`, `Dockerfile`, `ci.yml` and `release.yml` together.
 
 ## Getting started with Mise
 
@@ -46,19 +48,7 @@ mise run dev
 ./ublproxy [flags]
 ```
 
-| Flag | Env var | Default | Description |
-|---|---|---|---|
-| `--addr` | `UBLPROXY_ADDR` | `0.0.0.0` | Address to listen on |
-| `--http-port` | `UBLPROXY_HTTP_PORT` | `8080` | HTTP port for setup page, CA certificate download, and mobile proxy |
-| `--https-port` | `UBLPROXY_HTTPS_PORT` | `8443` | HTTPS port for proxy, portal, and API |
-| `--hostname` | `UBLPROXY_HOSTNAME` | `localhost` | Portal hostname for WebAuthn and TLS cert (must be a domain, not an IP) |
-| `--ca-dir` | `UBLPROXY_CA_DIR` | `~/.ublproxy/` | Directory for CA certificate and key |
-| `--db` | `UBLPROXY_DB` | `~/.ublproxy/ublproxy.db` | Path to SQLite database |
-| `--blocklist` | `UBLPROXY_BLOCKLIST` | *(none)* | Path or URL to a blocklist file (repeatable, comma-separated in env var) |
-| `--transparent` | `UBLPROXY_TRANSPARENT` | `false` | Run in transparent proxy mode (intercept redirected traffic) |
-| `--dns-port` | `UBLPROXY_DNS_PORT` | `0` (disabled) | DNS resolver port for host-level blocking (disabled when 0) |
-| `--dns-upstream` | `UBLPROXY_DNS_UPSTREAM` | `1.1.1.1:53` | Upstream DNS resolver address |
-| `--log-level` | `UBLPROXY_LOG_LEVEL` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`. Use `debug` to log all proxied requests. |
+See [CLI flags and environment variables](QUICK_START.md#cli-flags-and-environment-variables) for all options.
 
 On first run, a CA certificate and key are generated in the `--ca-dir` directory. You need to trust the CA certificate (`ca.crt`) in your OS or browser for HTTPS interception to work without warnings. Restart your browser after trusting the certificate.
 
@@ -68,7 +58,7 @@ Start the proxy with a blocklist, then use curl to verify behaviour:
 
 ```sh
 # Terminal 1: start the proxy
-mise run dev -- --blocklist examples/is.rules
+mise run dev -- --blocklist examples/dev.rules --blocklist examples/is.rules
 ```
 
 ```sh
@@ -99,9 +89,11 @@ curl -v --proxy https://127.0.0.1:8443 --proxy-insecure -k https://ads.example.c
 Element hiding uses CSS injection (`display: none !important`). Check for the injected style tag:
 
 ```sh
-curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://some-site.com \
+curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://1819.is \
   | grep 'display: none'
 ```
+
+Modified HTML responses also carry an `X-Ublproxy-Stats: hidden=N; stripped=N` header with the number of hiding selectors injected and elements stripped. It shows that the page went through filtering. Both counts can be 0, and hidden counts selectors, not visible elements.
 
 ### Comparing proxy vs direct
 
@@ -123,7 +115,7 @@ mise run dev -- --blocklist examples/is.rules --blocklist examples/dk.rules
 
 ### Using remote blocklists
 
-The `--blocklist` flag accepts URLs. Lists are downloaded once at startup (5-second timeout).
+The `--blocklist` flag accepts URLs. Lists are downloaded at startup (5-second timeout) and cached in the database for 24 hours. If a later download fails, the cached copy is used, unless "Refresh all" in the portal has cleared it (issue #18).
 
 ```sh
 mise run dev -- --blocklist https://easylist.to/easylist/easylist.txt --blocklist examples/dk.rules
@@ -178,9 +170,14 @@ go test -v ./...
 
 Tests are fully self-contained — they spin up in-memory CA certificates, local upstream HTTP/HTTPS servers, and a proxy instance per test. No network access or external services required.
 
+## Website images
+
+- `web/og-image.png` is a 1200x630 screenshot of `web/og-image.html`. Edit the HTML and take a new one with `playwright-cli`.
+- `web/portal-*.png` are screenshots of the portal with mocked API responses, so they contain no real browsing data.
+
 ## Project structure
 
-Proxy code lives in `package main` in the project root. The `internal/` directory contains packages that are internal to the application.
+Proxy code lives in `package main` in the project root. The `internal/` directory contains packages that are internal to the application. The API handlers (`api*.go`) stay in `package main` on purpose: they share sessions, the activity log and rule reloads with the proxy, so a separate package would only add plumbing.
 
 ```mermaid
 graph TB
@@ -205,7 +202,7 @@ graph TB
     end
 
     subgraph Static["static/ (go:embed)"]
-        UI["portal.html, rules.html,<br/>subscriptions.html, activity.html,<br/>users.html, setup.html"]
+        UI["portal.gohtml, rules.gohtml,<br/>subscriptions.gohtml, activity.gohtml,<br/>users.gohtml, setup.gohtml, nav.gohtml"]
         JS["bootstrap.js, picker.js,<br/>shared.js"]
         CSS["shared.css"]
     end

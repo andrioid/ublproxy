@@ -99,18 +99,7 @@ Built-in DNS resolver for devices that can't install a CA certificate — smart 
 
 ublproxy implements the [Adblock Plus filter syntax](https://adblockplus.org/filter-cheatsheet) and the most-used [uBlock Origin extensions](https://github.com/gorhill/uBlock/wiki/Static-filter-syntax). Tested against EasyList (87K lines), uBlock Filters (11K lines, 2,500+ scriptlets), and EasyPrivacy with zero crashes and minimal parse errors.
 
-| Category | What's supported |
-|----------|-----------------|
-| **Network patterns** | Literal, wildcard `*`, separator `^`, anchors `\|`/`\|\|`, regex `/pattern/`, HOSTS format |
-| **Filter options** | `$script`, `$image`, `$css`, `$xhr`, `$frame`, `$media`, `$font`, `$doc`, `$ping`/`$beacon`, `$other`, `$all`, `$third-party`/`$3p`, `$domain=`, `$to=`, `$denyallow=`, `$method=`, `$match-case` |
-| **Priority** | `$important`, `$badfilter`, exception filters `@@` |
-| **Modifiers** | `$redirect` (19 neutered resources), `$removeparam`, `$csp`, `$permissions`, `$header` |
-| **Cosmetic** | Element hiding `##`, exceptions `#@#`, `$elemhide`, `$generichide`, `$specifichide` |
-| **Scriptlets** | `##+js()` with 11 scriptlets, `#@#+js()` exceptions |
-| **Directives** | `!#if`/`!#else`/`!#endif` with boolean expressions |
-| **Entity matching** | `google.*` in `$domain=`, `$to=`, `$denyallow=`, cosmetic filters |
-
-See [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md) for the complete support matrix.
+That covers network patterns, filter options, modifiers such as `$redirect` and `$csp`, cosmetic filters, scriptlets and `!#if` directives. See [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md) for the complete support matrix.
 
 ## Security
 

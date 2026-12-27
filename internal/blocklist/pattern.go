@@ -591,7 +591,8 @@ func (ctx MatchContext) normalized() MatchContext {
 
 // isThirdParty reports whether the request counts as third-party. An explicit
 // Sec-Fetch-Site signal wins; otherwise compare the request host with the
-// page domain. A missing page domain is treated as third-party.
+// page domain. A missing page domain is treated as third-party, so that
+// $third-party rules keep blocking trackers in apps and SDKs.
 func (ctx MatchContext) isThirdParty(requestDomain string) bool {
 	switch ctx.Party {
 	case PartyFirst:
