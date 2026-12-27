@@ -1,9 +1,6 @@
 (function() {
-  // __UBLPROXY_PORTAL__ and __UBLPROXY_TOKEN__ are replaced server-side.
-  // __UBLPROXY_HOST__ is the actual hostname of the page being proxied.
-  var P = "__UBLPROXY_PORTAL__";
-  var T = "__UBLPROXY_TOKEN__";
-  var H = "__UBLPROXY_HOST__";
+  var P = __UBLPROXY_PORTAL__;
+  var H = __UBLPROXY_HOST__;
   var loaded = false;
 
   document.addEventListener("keydown", function(e) {
@@ -30,16 +27,16 @@
 
     // Fetch the picker script from the portal and inject it
     fetch(P + "/api/picker.js", {
-      headers: { "Authorization": "Bearer " + T }
+      credentials: "omit"
     })
     .then(function(r) {
       if (!r.ok) throw new Error("Failed to load picker: " + r.status);
       return r.text();
     })
     .then(function(code) {
-      // Execute the picker code with portal URL, token, and host in scope
-      var fn = new Function("UBLPROXY_PORTAL", "UBLPROXY_TOKEN", "UBLPROXY_HOST", code);
-      fn(P, T, H);
+      // Execute the picker code with portal URL and host in scope
+      var fn = new Function("UBLPROXY_PORTAL", "UBLPROXY_HOST", code);
+      fn(P, H);
     })
     .catch(function(err) {
       console.error("[ublproxy]", err);

@@ -314,6 +314,8 @@ func (p *proxyHandler) handlePortalIndex(w http.ResponseWriter, r *http.Request)
 }
 
 func (p *proxyHandler) handlePortalRules(w http.ResponseWriter, r *http.Request) {
+	// A visited page must not be able to overlay the confirmation button.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	servePage(w, rulesTmpl, nil)
 }
 

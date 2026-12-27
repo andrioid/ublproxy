@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
 
 	"ublproxy/internal/blocklist"
@@ -30,8 +31,8 @@ func TestBootstrapScriptTagWithSession(t *testing.T) {
 	if !strings.Contains(tag, "https://192.168.1.1:8443") {
 		t.Error("should contain portal origin")
 	}
-	if !strings.Contains(tag, "test-token-abc") {
-		t.Error("should contain session token")
+	if strings.Contains(tag, "test-token-abc") || !strings.Contains(tag, "KeyB") {
+		t.Error("expected picker without session token")
 	}
 	if strings.Contains(tag, "__UBLPROXY_PORTAL__") {
 		t.Error("should not contain template placeholder for portal")
@@ -44,6 +45,16 @@ func TestBootstrapScriptTagWithSession(t *testing.T) {
 	}
 	if !strings.Contains(tag, "example.com") {
 		t.Error("should contain the page host")
+	}
+}
+
+func TestBootstrapEscapesPageHost(t *testing.T) {
+	sm := newSessionMap()
+	sm.Set("127.0.0.1", sessionEntry{CredentialID: "user"})
+	p := &proxyHandler{sessions: sm, portalOrigin: "https://localhost:8443"}
+	tag := p.bootstrapScriptTag("127.0.0.1", "\"</SCRIPT>")
+	if strings.Count(strings.ToLower(tag), "</script") != 1 || !strings.Contains(tag, "\\\"\\u003c/SCRIPT\\u003e") {
+		t.Error("page host must stay inside the JavaScript string")
 	}
 }
 
@@ -86,8 +97,8 @@ func TestScriptInjectionInHTML(t *testing.T) {
 	if !strings.Contains(body, "<script>") {
 		t.Error("should contain injected script tag")
 	}
-	if !strings.Contains(body, "my-token") {
-		t.Error("should contain the session token")
+	if strings.Contains(body, "my-token") || !strings.Contains(body, "KeyB") {
+		t.Error("expected picker without session token")
 	}
 	if !strings.Contains(body, "https://127.0.0.1:8443") {
 		t.Error("should contain the portal origin")
@@ -122,38 +133,47 @@ func TestNoScriptInjectionWithoutSession(t *testing.T) {
 	}
 }
 
-func TestScriptInjectionWithGzip(t *testing.T) {
+func TestScriptInjectionCompressed(t *testing.T) {
 	sm := newSessionMap()
-	sm.Set("127.0.0.1", sessionEntry{Token: "gzip-token", CredentialID: "cred-1"})
+	sm.Set("127.0.0.1", sessionEntry{Token: "compressed-token", CredentialID: "cred-1"})
+	p := &proxyHandler{sessions: sm, portalOrigin: "https://127.0.0.1:8443"}
 
-	p := &proxyHandler{
-		sessions:     sm,
-		portalOrigin: "https://127.0.0.1:8443",
-	}
-
-	htmlBody := `<html><body><p>Compressed</p></body></html>`
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	gz.Write([]byte(htmlBody))
-	gz.Close()
-
-	resp := &http.Response{
-		StatusCode: 200,
-		Header: http.Header{
-			"Content-Type":     []string{"text/html"},
-			"Content-Encoding": []string{"gzip"},
-		},
-		Body: io.NopCloser(&buf),
-	}
-
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
-	if !stats.Modified {
-		t.Fatal("expected modification for gzipped HTML")
-	}
-
-	body := string(modified)
-	if !strings.Contains(body, "gzip-token") {
-		t.Error("should contain the session token in decompressed output")
+	for _, encoding := range []string{"gzip", "br", "zstd"} {
+		t.Run(encoding, func(t *testing.T) {
+			var buf bytes.Buffer
+			var w io.WriteCloser
+			switch encoding {
+			case "gzip":
+				w = gzip.NewWriter(&buf)
+			case "br":
+				w = brotli.NewWriter(&buf)
+			case "zstd":
+				enc, err := zstd.NewWriter(&buf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w = enc
+			}
+			if _, err := io.WriteString(w, "<html><body>Compressed</body></html>"); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			resp := &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": {"text/html"}, "Content-Encoding": {encoding}},
+				Body:       io.NopCloser(&buf),
+			}
+			modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+			body := string(modified)
+			if !stats.Modified || !strings.Contains(body, "Compressed") {
+				t.Fatal("expected modified HTML with original content")
+			}
+			if strings.Contains(body, "compressed-token") || !strings.Contains(body, "KeyB") {
+				t.Error("expected picker without session token in decompressed output")
+			}
+		})
 	}
 }
 
@@ -194,8 +214,8 @@ func TestScriptInjectionWithRules(t *testing.T) {
 	if !strings.Contains(body, "display: none !important") {
 		t.Error("CSS should use display:none")
 	}
-	if !strings.Contains(body, "rules-token") {
-		t.Error("should contain the session token")
+	if strings.Contains(body, "rules-token") || !strings.Contains(body, "KeyB") {
+		t.Error("expected picker without session token")
 	}
 	// Content element should NOT be stripped from DOM (CSS-only hiding)
 	if !strings.Contains(body, `class="ad-banner"`) {
@@ -232,46 +252,6 @@ func TestSessionMap(t *testing.T) {
 	sm.Delete("1.2.3.4")
 	if got := sm.Get("1.2.3.4"); got != nil {
 		t.Errorf("Get after delete = %v, want nil", got)
-	}
-}
-
-func TestScriptInjectionWithZstd(t *testing.T) {
-	sm := newSessionMap()
-	sm.Set("127.0.0.1", sessionEntry{Token: "zstd-token", CredentialID: "cred-1"})
-
-	p := &proxyHandler{
-		sessions:     sm,
-		portalOrigin: "https://127.0.0.1:8443",
-	}
-
-	htmlBody := `<html><body><p>Zstd Compressed</p></body></html>`
-	enc, err := zstd.NewWriter(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	compressed := enc.EncodeAll([]byte(htmlBody), nil)
-	enc.Close()
-
-	resp := &http.Response{
-		StatusCode: 200,
-		Header: http.Header{
-			"Content-Type":     []string{"text/html"},
-			"Content-Encoding": []string{"zstd"},
-		},
-		Body: io.NopCloser(bytes.NewReader(compressed)),
-	}
-
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
-	if !stats.Modified {
-		t.Fatal("expected modification for zstd-compressed HTML")
-	}
-
-	body := string(modified)
-	if !strings.Contains(body, "zstd-token") {
-		t.Error("should contain the session token in decompressed output")
-	}
-	if !strings.Contains(body, "Zstd Compressed") {
-		t.Error("should contain the original HTML content")
 	}
 }
 
@@ -511,31 +491,21 @@ func TestScriptletInjectionNoMatchingDomain(t *testing.T) {
 
 func TestScriptletInjectionSanitizesScriptClose(t *testing.T) {
 	rs := blocklist.NewRuleSet()
-	// Argument contains </script> which must be escaped
-	rs.AddLine(`example.com##+js(set-constant, x</script>, true)`)
-
-	p := &proxyHandler{sessions: newSessionMap()}
+	rs.AddLine("example.com##+js(set-constant, x, </ScRiPt>)")
+	user := blocklist.NewRuleSet()
+	user.AddLine("example.com##+js(set-constant, y, <!--)")
+	sm := newSessionMap()
+	sm.Set("127.0.0.1", sessionEntry{CredentialID: "cred-1"})
+	p := &proxyHandler{sessions: sm}
 	p.baselineRules.Store(rs)
-
-	htmlBody := `<html><head></head><body><p>Content</p></body></html>`
-	resp := &http.Response{
-		StatusCode: 200,
-		Header:     http.Header{"Content-Type": []string{"text/html"}},
-		Body:       io.NopCloser(strings.NewReader(htmlBody)),
-	}
-
+	p.userRules.Store("cred-1", user)
+	resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}},
+		Body: io.NopCloser(strings.NewReader("<html><head></head><body></body></html>"))}
 	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
 	body := string(modified)
-
-	// Must not contain raw </script> inside the scriptlet injection
-	// (the closing </script> of the wrapper tag is OK, but not inside the JS)
-	scriptStart := strings.Index(body, "<script>")
-	scriptEnd := strings.Index(body, "</script>")
-	if scriptStart >= 0 && scriptEnd > scriptStart {
-		jsContent := body[scriptStart+len("<script>") : scriptEnd]
-		if strings.Contains(jsContent, "</script") {
-			t.Error("scriptlet JS must not contain unescaped </script>")
-		}
+	if strings.Count(strings.ToLower(body), "</script") != 1 || strings.Contains(body, "<!--") ||
+		!strings.Contains(body, "\\x3C/ScRiPt>") || !strings.Contains(body, "\\x3C!--") {
+		t.Error("expected one intact script with escaped baseline and user arguments")
 	}
 }
 

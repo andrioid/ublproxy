@@ -1,6 +1,6 @@
 // Element picker for ublproxy
 // Loaded by the bootstrap script when the user presses Alt+Shift+B.
-// Receives UBLPROXY_PORTAL, UBLPROXY_TOKEN, and UBLPROXY_HOST as function arguments.
+// Receives UBLPROXY_PORTAL and UBLPROXY_HOST as function arguments.
 
 // --- Selector Generation ---
 
@@ -93,7 +93,7 @@ shadow.innerHTML = '<style>'
   + '  <div class="selector" id="selector" style="display:none"></div>'
   + '  <div class="domain" id="domain" style="display:none"></div>'
   + '  <div class="buttons" id="buttons" style="display:none">'
-  + '    <button class="block-btn" id="block">Block element</button>'
+  + '    <button class="block-btn" id="block">Review in portal</button>'
   + '    <button class="cancel-btn" id="cancel">Cancel</button>'
   + '  </div>'
   + '  <div class="status" id="status"></div>'
@@ -293,49 +293,11 @@ function showStatus(msg, isError) {
 blockBtn.addEventListener("click", function() {
   if (!selectedSelector) return;
 
-  var rule = pageHost + "##" + selectedSelector;
-  blockBtn.disabled = true;
-  blockBtn.textContent = "Saving...";
-
-  fetch(UBLPROXY_PORTAL + "/api/rules", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": "Bearer " + UBLPROXY_TOKEN
-    },
-    body: JSON.stringify({
-      rule: rule,
-      domain: pageHost
-    })
-  })
-  .then(function(r) {
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  })
-  .then(function() {
-    // Immediately hide the element on the current page
-    if (selectedElement) {
-      selectedElement.style.setProperty("display", "none", "important");
-    }
-    // Also inject a style rule for immediate effect on dynamic content
-    var style = document.createElement("style");
-    style.textContent = selectedSelector + " { display: none !important; }";
-    document.head.appendChild(style);
-
-    showStatus("Blocked! Rule will apply on next page load.", false);
-    highlight.style.display = "none";
-    blockBtn.textContent = "Block element";
-    blockBtn.disabled = false;
-    buttonsEl.style.display = "none";
-
-    // Reset after a short delay
-    setTimeout(resetPicker, 2000);
-  })
-  .catch(function(err) {
-    showStatus("Failed to save: " + err.message, true);
-    blockBtn.textContent = "Block element";
-    blockBtn.disabled = false;
-  });
+  // Fragments stay in the browser. The portal treats both values as
+  // untrusted and asks the user before making an authenticated request.
+  var proposal = new URLSearchParams({ host: pageHost, selector: selectedSelector });
+  window.open(UBLPROXY_PORTAL + "/rules#" + proposal, "_blank", "noopener,noreferrer");
+  showStatus("Confirm in the portal, then reload this page. Allow pop-ups if needed.", false);
 });
 
 cancelBtn.addEventListener("click", resetPicker);

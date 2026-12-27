@@ -199,18 +199,19 @@ Visit `https://<host>:<https-port>/` and register a passkey. No username or pass
 
 ### 2. Pick elements to block
 
-Browse any website through the proxy and press **Alt+Shift+B** to open the element picker.
+Sign in to the portal, browse a filtered page through the HTTPS proxy and press **Alt+Shift+B** to open the element picker.
 
 1. **Hover** over an element — a red highlight shows what will be selected
 2. **Click** to select it — the generated CSS selector appears in the panel
-3. **Block element** saves the rule and immediately hides the element
-4. **Escape** to deselect, or close the picker entirely
+3. Select **Review in portal** to open a new tab. If the tab does not open, allow pop-ups for the site.
+4. Check the portal address, domain and selector. The website can propose any domain. Choose **Save rule** only if the proposal matches your selection, or **Cancel** to discard it.
+5. Reload the original page to see the change. The rule also applies to subdomains.
 
-Rules are stored in SQLite and take effect on the next page load.
+Press **Escape** in the picker to deselect an element or close the picker. Opening the review tab alone never saves a rule. The portal rejects incomplete selectors that could break other hiding rules on the page.
 
 ### 3. Manage rules via the API
 
-All endpoints require a Bearer token from the login flow.
+All rule endpoints require a Bearer token from the login flow. Browser requests to the management API must come from the portal origin.
 
 ```bash
 # List your rules

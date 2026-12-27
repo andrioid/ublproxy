@@ -57,7 +57,23 @@ func (s *Store) migrate() error {
 	s.db.Exec(`UPDATE credentials SET is_admin = 1
 		WHERE rowid = (SELECT MIN(rowid) FROM credentials)
 		AND NOT EXISTS (SELECT 1 FROM credentials WHERE is_admin = 1)`)
-	return nil
+	// Version 0 sessions may have been exposed in injected HTML. Revoke
+	// them once, atomically with the version change, before serving traffic.
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version == 0 {
+		if _, err := tx.Exec("DELETE FROM sessions; PRAGMA user_version = 1"); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const schema = `

@@ -95,7 +95,7 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	clientConn.SetDeadline(time.Time{})
 
 	// If the outer connection is plain HTTP (r.TLS == nil), mark as insecure
-	// so the bootstrap script (which contains the session token) is not injected.
+	// so the picker bootstrap script is not injected.
 	insecure := r.TLS == nil
 	p.proxyTLSRequests(tlsClientConn, host, port, clientIP, credID, insecure)
 }
@@ -147,7 +147,7 @@ func (p *proxyHandler) tunnelPassthrough(w http.ResponseWriter, r *http.Request,
 // connection and forwards them to the upstream server. Supports keep-alive
 // by looping until the client closes the connection or an error occurs.
 // When insecure is true the outer proxy connection is plain HTTP, so the
-// bootstrap script (which embeds the session token) is not injected.
+// picker bootstrap script is not injected.
 func (p *proxyHandler) proxyTLSRequests(clientTLS *tls.Conn, host, port, clientIP, credID string, insecure bool) {
 	clientReader := bufio.NewReader(clientTLS)
 

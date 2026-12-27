@@ -15,8 +15,8 @@ type sessionEntry struct {
 
 // sessionMap maps client IP addresses to their active sessions.
 // When a user authenticates on the portal (via passkey), their session
-// is associated with their IP. The proxy uses this to embed the
-// correct token in the bootstrap script and to resolve per-user rules.
+// is associated with their IP. The proxy uses this to enable the picker
+// and resolve per-user rules.
 type sessionMap struct {
 	mu      sync.RWMutex
 	entries map[string]sessionEntry // client IP -> session

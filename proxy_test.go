@@ -2367,7 +2367,7 @@ func TestNoBootstrapInjectionOnInsecureProxy(t *testing.T) {
 		t.Fatal("expected modification on secure connection")
 	}
 	body2 := string(modified2)
-	if !strings.Contains(body2, "secret-token") {
-		t.Error("session token should be injected on secure connections")
+	if strings.Contains(body2, "secret-token") || !strings.Contains(body2, "KeyB") {
+		t.Error("expected credential-free picker on secure connections")
 	}
 }

@@ -360,3 +360,56 @@ func TestRuleCRUD(t *testing.T) {
 		t.Errorf("DeleteRule(wrong cred) err = %v, want sql.ErrNoRows", err)
 	}
 }
+
+func TestSessionRevocationOnUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	old := &Store{db: db}
+	if err := old.SaveCredential("user", []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.CreateRule("user", "example.com##.ad", "example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.CreateSubscription("user", "https://example.com/list", "list"); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := old.CreateSession("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ValidateSession(sess.Token); err != sql.ErrNoRows {
+		t.Errorf("legacy session retained: %v", err)
+	}
+	if rules, err := s.ListRules("user"); err != nil || len(rules) != 1 {
+		t.Errorf("rules lost: %v", err)
+	}
+	if lists, err := s.ListSubscriptions("user"); err != nil || len(lists) != 1 {
+		t.Errorf("subscriptions lost: %v", err)
+	}
+	fresh, err := s.CreateSession("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.ValidateSession(fresh.Token); err != nil {
+		t.Errorf("new session lost on restart: %v", err)
+	}
+}

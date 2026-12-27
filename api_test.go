@@ -269,49 +269,42 @@ func TestCORSPreflight(t *testing.T) {
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)
 
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Error("authentication preflight must not grant cross-origin access")
+	}
 	if rec.Code != http.StatusNoContent {
 		t.Errorf("CORS preflight: status %d, want 204", rec.Code)
 	}
-	if got := rec.Header().Get("Access-Control-Allow-Methods"); got == "" {
-		t.Error("missing Access-Control-Allow-Methods header")
-	}
-	// Without Origin header, falls back to portal origin
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != testAPIConfig.RPOrigin {
-		t.Errorf("CORS origin without Origin header = %q, want %q", got, testAPIConfig.RPOrigin)
+}
+
+func TestManagementAPIIsSameOrigin(t *testing.T) {
+	api := testAPI(t)
+	for _, path := range []string{"/api/rules", "/api/subscriptions", "/api/activity", "/api/users", "/api/whoami"} {
+		for _, method := range []string{"OPTIONS", "GET"} {
+			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set("Origin", "https://example.com")
+			rec := httptest.NewRecorder()
+			api.ServeHTTP(rec, req)
+			if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("%s %s allows cross-origin access", method, path)
+			}
+			if method == "GET" && rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s without token: got %d", path, rec.Code)
+			}
+		}
 	}
 }
 
-func TestCORSReflectsRequestOrigin(t *testing.T) {
+func TestPickerJSPublic(t *testing.T) {
 	api := testAPI(t)
-
-	// Preflight from a proxied page origin
-	req := httptest.NewRequest("OPTIONS", "/api/rules", nil)
-	req.Header.Set("Origin", "https://example.com")
-	rec := httptest.NewRecorder()
-	api.ServeHTTP(rec, req)
-
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://example.com" {
-		t.Errorf("CORS origin = %q, want %q", got, "https://example.com")
-	}
-	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Origin") {
-		t.Errorf("Vary header = %q, should contain Origin", got)
-	}
-}
-
-func TestPickerJSRequiresAuth(t *testing.T) {
-	api := testAPI(t)
-
-	// Without auth
 	rec := doRequest(t, api, "GET", "/api/picker.js", nil, "")
-	if rec.Code != http.StatusUnauthorized {
-		t.Errorf("picker.js without auth: status %d, want 401", rec.Code)
+	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "*" ||
+		rec.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Errorf("expected public credential-free picker, got %d", rec.Code)
 	}
-
-	// With auth
-	token := registerAndGetToken(t, api)
-	rec = doRequest(t, api, "GET", "/api/picker.js", nil, token)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("picker.js with auth: status %d", rec.Code)
+	if strings.Contains(rec.Body.String(), "Authorization") || strings.Contains(rec.Body.String(), "/api/rules") ||
+		!strings.Contains(rec.Body.String(), "/rules#") {
+		t.Error("picker must open portal review without API credentials")
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/javascript" {
 		t.Errorf("Content-Type = %q, want application/javascript", ct)
@@ -617,4 +610,12 @@ func itoa(i int64) string {
 		buf[pos] = '-'
 	}
 	return string(buf[pos:])
+}
+
+func TestPickerConfirmationCannotBeFramed(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&proxyHandler{}).handlePortalRules(rec, httptest.NewRequest("GET", "/rules", nil))
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Error("rule confirmation must prevent framing")
+	}
 }
