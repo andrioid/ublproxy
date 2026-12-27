@@ -18,15 +18,12 @@ type Credential struct {
 // SaveCredential stores a new passkey credential. The first credential
 // registered is automatically promoted to admin.
 func (s *Store) SaveCredential(id string, publicKey []byte) error {
-	var count int
-	s.db.QueryRow("SELECT COUNT(*) FROM credentials").Scan(&count)
-	isAdmin := 0
-	if count == 0 {
-		isAdmin = 1
-	}
+	// ADM-06: decide while inserting so SQLite serializes competing first
+	// registrations, including those arriving through separate store handles.
 	_, err := s.db.Exec(
-		"INSERT INTO credentials (id, public_key, is_admin) VALUES (?, ?, ?)",
-		id, publicKey, isAdmin,
+		`INSERT INTO credentials (id, public_key, is_admin)
+		VALUES (?, ?, NOT EXISTS (SELECT 1 FROM credentials))`,
+		id, publicKey,
 	)
 	if err != nil {
 		return fmt.Errorf("save credential: %w", err)
