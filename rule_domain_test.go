@@ -27,6 +27,8 @@ func TestUserRuleDomainLimitsRule(t *testing.T) {
 		{"||ads.example.net^", "example.com"},
 		{"##.global-ad", ""},
 		{"@@||bank.example^", "bank.example"},
+		{"@@||bank2.example/", "bank2.example"},
+		{"@@||bank3.example^", "https://bank3.example"},
 	} {
 		if _, err := db.CreateRule(cred, r[0], r[1]); err != nil {
 			t.Fatal(err)
@@ -41,8 +43,10 @@ func TestUserRuleDomainLimitsRule(t *testing.T) {
 		t.Errorf("other.com CSS = %q, want no .scoped-ad", eh.CSS)
 	}
 	// A passthrough rule stored with a site keeps exempting the whole host.
-	if !rs.MatchesExceptionHost("bank.example") {
-		t.Error("stored passthrough rule with a site no longer exempts its host")
+	for _, host := range []string{"bank.example", "bank2.example", "bank3.example"} {
+		if !rs.MatchesExceptionHost(host) {
+			t.Errorf("stored passthrough rule for %s no longer exempts its host", host)
+		}
 	}
 	url := "https://ads.example.net/a.js"
 	if !rs.ShouldBlockRequest(url, blocklist.MatchContext{PageDomain: "example.com", ResourceType: blocklist.ResourceScript}) {

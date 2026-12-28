@@ -42,6 +42,8 @@ func TestScopeRuleRefuses(t *testing.T) {
 		{"##.ad", "exa mple.com"},
 		{"##.ad", "example.com$"},
 		{"##.ad", "a..b"},
+		{"||ads.net^$script, domain=other.com", "example.com"},
+		{"||ads.net^$domain=example.com,from=other.com", "example.com"},
 	} {
 		if got, err := ScopeRule(tc.rule, tc.domain); err == nil {
 			t.Errorf("ScopeRule(%q, %q) = %q, want an error", tc.rule, tc.domain, got)
@@ -53,8 +55,17 @@ func TestScopeRuleRefuses(t *testing.T) {
 // decryption. Adding $domain= would quietly turn that off, so it's refused
 // with ErrPassthroughScope and callers keep the rule as it is.
 func TestScopeRuleKeepsPassthrough(t *testing.T) {
-	for _, rule := range []string{"@@||bank.com^", "@@||bank.com", "@@||bank.com^$script"} {
-		got, err := ScopeRule(rule, "bank.com")
+	for _, tc := range []struct{ rule, domain string }{
+		{"@@||bank.com^", "bank.com"},
+		{"@@||bank.com", "bank.com"},
+		{"@@||bank.com^$script", "bank.com"},
+		{"@@||bank.com/", "bank.com"},
+		{"@@|https://bank.com/", "bank.com"},
+		// Checked before the site, so a bad stored site can't drop it.
+		{"@@||bank.com^", "https://bank.com"},
+	} {
+		rule := tc.rule
+		got, err := ScopeRule(rule, tc.domain)
 		if !errors.Is(err, ErrPassthroughScope) {
 			t.Errorf("ScopeRule(%q) = %q, %v; want ErrPassthroughScope", rule, got, err)
 		}

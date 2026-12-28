@@ -27,6 +27,11 @@ func ScopeRule(line, domain string) (string, error) {
 	if domain == "" {
 		return line, nil
 	}
+	// Before the site is checked, so a stored passthrough rule is kept
+	// even when its site is malformed.
+	if isPassthroughRule(line) {
+		return "", ErrPassthroughScope
+	}
 	domain, err := normalizeScopeDomain(domain)
 	if err != nil {
 		return "", err
@@ -47,10 +52,6 @@ func ScopeRule(line, domain string) (string, error) {
 		return "", errors.New("hosts-file entries can't be limited to a site")
 	}
 
-	if rest, ok := strings.CutPrefix(line, "@@"); ok && isHostOnlyPattern(rest) {
-		return "", ErrPassthroughScope
-	}
-
 	idx := optionsIndex(strings.TrimPrefix(line, "@@"))
 	if idx < 0 {
 		return line + "$domain=" + domain, nil
@@ -58,14 +59,20 @@ func ScopeRule(line, domain string) (string, error) {
 	if strings.HasPrefix(line, "@@") {
 		idx += 2
 	}
+	// Options are split and trimmed the way parseOptions reads them. Every
+	// domain= and from= must name exactly this site.
+	scoped := false
 	for _, opt := range strings.Split(line[idx+1:], ",") {
-		name, value, ok := strings.Cut(opt, "=")
+		name, value, ok := strings.Cut(strings.TrimSpace(opt), "=")
 		if !ok || (name != "domain" && name != "from") {
 			continue
 		}
-		if strings.ToLower(value) != domain {
+		if strings.TrimSuffix(strings.ToLower(value), ".") != domain {
 			return "", fmt.Errorf("rule already applies to %s; leave the site empty or make them match", value)
 		}
+		scoped = true
+	}
+	if scoped {
 		return line, nil
 	}
 	return line + ",domain=" + domain, nil
@@ -103,18 +110,42 @@ func normalizeScopeDomain(domain string) (string, error) {
 	return d, nil
 }
 
-// isHostOnlyPattern reports whether a network rule's pattern names just a
-// host ("||bank.com", "||bank.com^", "||bank.com^$script"), which makes an
-// exception with it exempt the host from decryption (MatchesExceptionHost).
-func isHostOnlyPattern(rule string) bool {
-	pattern := rule
-	if idx := optionsIndex(rule); idx >= 0 {
-		pattern = rule[:idx]
-	}
-	host, ok := strings.CutPrefix(pattern, "||")
+// isPassthroughRule reports whether an exception exempts its own host from
+// decryption, using the same check the proxy does (MatchesExceptionHost)
+// rather than guessing from the syntax.
+func isPassthroughRule(line string) bool {
+	rest, ok := strings.CutPrefix(line, "@@")
 	if !ok {
 		return false
 	}
-	host = strings.TrimSuffix(strings.TrimSuffix(host, "|"), "^")
-	return host != "" && !strings.ContainsAny(host, "/*^|:?")
+	host := patternHost(rest)
+	if host == "" {
+		return false
+	}
+	rs := NewRuleSet()
+	rs.AddLine(line)
+	return rs.MatchesExceptionHost(host)
+}
+
+// patternHost returns the host a network pattern starts with
+// ("||bank.com^" and "|https://bank.com/" give "bank.com"), or "".
+func patternHost(pattern string) string {
+	if p, ok := strings.CutPrefix(pattern, "||"); ok {
+		pattern = p
+	} else if p, ok := strings.CutPrefix(pattern, "|"); ok {
+		_, after, found := strings.Cut(p, "://")
+		if !found {
+			return ""
+		}
+		pattern = after
+	} else {
+		return ""
+	}
+	end := strings.IndexFunc(pattern, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.')
+	})
+	if end >= 0 {
+		pattern = pattern[:end]
+	}
+	return strings.ToLower(pattern)
 }
