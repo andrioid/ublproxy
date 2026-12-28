@@ -241,11 +241,12 @@ func (p *proxyHandler) isSetupOrigin(origin string) bool {
 	if err != nil || originPort(u) != originPort(setup) {
 		return false
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "localhost" || strings.EqualFold(host, setup.Hostname()) {
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	sameHost := func(other string) bool { return strings.EqualFold(host, strings.TrimSuffix(other, ".")) }
+	if sameHost("localhost") || sameHost(setup.Hostname()) {
 		return true
 	}
-	if portal, err := url.Parse(p.portalOrigin); err == nil && strings.EqualFold(host, portal.Hostname()) {
+	if portal, err := url.Parse(p.portalOrigin); err == nil && sameHost(portal.Hostname()) {
 		return true
 	}
 	ip := net.ParseIP(host)

@@ -70,6 +70,19 @@ func TestSEC10SetupVerifyOnlyGrantsSetupOrigins(t *testing.T) {
 	}
 }
 
+// SEC-10: a hostname configured with a trailing dot still matches the
+// origin the setup page sends.
+func TestSEC10SetupVerifyAcceptsTrailingDotHostname(t *testing.T) {
+	p := hardeningProxy(t)
+	p.portalOrigin = "https://proxy.lan.:8443"
+	p.httpOrigin = "http://proxy.lan.:8080"
+	for _, origin := range []string{"http://proxy.lan.:8080", "http://proxy.lan:8080"} {
+		if !p.isSetupOrigin(origin) {
+			t.Errorf("setup origin %q rejected", origin)
+		}
+	}
+}
+
 // SEC-10: portal and setup responses are only for their own origin, so other
 // sites can't load them as scripts, images or styles to probe for ublproxy.
 func TestSEC10PortalResponsesAreSameOriginOnly(t *testing.T) {

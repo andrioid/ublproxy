@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -169,37 +168,20 @@ func TestFilterSelectorsAgainstHTML(t *testing.T) {
 	}
 }
 
-func TestBuildElementHidingCSSChunking(t *testing.T) {
-	// Build a selector list larger than maxSelectorsPerRule
-	n := maxSelectorsPerRule + 500
-	selectors := make([]string, n)
-	for i := range selectors {
-		selectors[i] = fmt.Sprintf(".sel-%d", i)
-	}
-
+// SEC-05: each selector gets its own rule. Browsers drop a whole rule when
+// any selector in its list is invalid, so grouping would let one selector
+// the browser doesn't support (":foo", "svg|a") disable every other one.
+func TestBuildElementHidingCSSOneRulePerSelector(t *testing.T) {
+	selectors := []string{".a", ".ad:foo", "svg|a", ".b"}
 	css := buildElementHidingCSS(selectors)
-
-	// Should produce 2 rules
-	count := strings.Count(css, "display: none !important")
-	if count != 2 {
-		t.Errorf("expected 2 CSS rules, got %d", count)
+	lines := strings.Split(strings.TrimSpace(css), "\n")
+	if len(lines) != len(selectors) {
+		t.Fatalf("got %d rules, want %d:\n%s", len(lines), len(selectors), css)
 	}
-
-	// First selector and last selector should both be present
-	if !strings.Contains(css, ".sel-0") {
-		t.Error("first selector missing")
-	}
-	if !strings.Contains(css, fmt.Sprintf(".sel-%d", n-1)) {
-		t.Error("last selector missing")
-	}
-}
-
-func TestBuildElementHidingCSSSmallList(t *testing.T) {
-	css := buildElementHidingCSS([]string{".a", ".b", ".c"})
-
-	count := strings.Count(css, "display: none !important")
-	if count != 1 {
-		t.Errorf("expected 1 CSS rule for small list, got %d", count)
+	for i, sel := range selectors {
+		if want := sel + " { display: none !important; }"; lines[i] != want {
+			t.Errorf("rule %d = %q, want %q", i, lines[i], want)
+		}
 	}
 }
 

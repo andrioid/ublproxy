@@ -54,6 +54,12 @@ var invalidSelectors = []string{
 	"div:xpath(//a)",
 	"^script:has-text(x)",
 	".a:min-text-length(5)",
+	"url(x\"){} body{background:rgb(1,2,3)} \")",
+	".a url(x)",
+	".a:not(url(x))",
+	"div (x)",
+	".ad:\\68 as-text(x)",
+	".ad:has\\-text(x)",
 }
 
 func TestElementHidingKeepsValidSelectors(t *testing.T) {

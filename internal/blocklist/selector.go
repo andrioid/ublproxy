@@ -43,11 +43,13 @@ var functionalPseudos = map[string]bool{
 }
 
 // validateSelector checks that sel is a selector and nothing more (SEC-05).
-// Every selector for a page is joined into one comma-separated rule, so a
-// selector must not be able to end that rule or add declarations ({ } ;),
-// swallow the selectors after it (comments, unclosed strings or brackets, a
-// trailing escape), start an at-rule, or be something browsers reject:
-// one invalid selector invalidates the whole group.
+// It becomes the prelude of a "sel { display: none !important; }" rule, so it
+// must not be able to end that rule or add declarations ({ } ;), swallow what
+// follows (comments, unclosed strings or brackets, a trailing escape) or start
+// an at-rule. "(" is only accepted after a standard functional pseudo-class:
+// in CSS, url( and other functions read quotes and braces differently, so
+// they could turn text this scanner sees as quoted into real syntax.
+// uBlock's procedural operators, which browsers reject, are refused too.
 func validateSelector(sel string) error {
 	if sel[0] == '@' || sel[0] == '^' {
 		return errors.New("not a CSS selector")
@@ -81,7 +83,9 @@ func validateSelector(sel string) error {
 			if i+1 < len(sel) && sel[i+1] == '*' {
 				return errors.New("contains a comment")
 			}
-		case '(', '[':
+		case '(':
+			return errors.New("contains a function")
+		case '[':
 			open = append(open, c)
 		case ')', ']':
 			want := byte('(')
@@ -102,10 +106,15 @@ func validateSelector(sel string) error {
 				sel[j] >= 'A' && sel[j] <= 'Z' || sel[j] >= '0' && sel[j] <= '9') {
 				j++
 			}
+			if j < len(sel) && sel[j] == '\\' {
+				return errors.New("escaped pseudo-class name")
+			}
 			if j < len(sel) && sel[j] == '(' {
 				if name := strings.ToLower(sel[start:j]); !functionalPseudos[name] {
 					return fmt.Errorf("unsupported :%s()", name)
 				}
+				open = append(open, '(')
+				i = j
 			}
 		}
 	}
