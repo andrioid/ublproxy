@@ -38,7 +38,7 @@ Implementation: `internal/blocklist/`
 | `$ping` / `$beacon` | Supported | Maps to `ResourcePing`. Only `<a ping>` hyperlink auditing is detected (`Ping-To`/`Ping-From` headers or `Content-Type: text/ping`); `navigator.sendBeacon()` is indistinguishable from `fetch()` on the wire and is not classified as a ping |
 | `$other` | Supported | Distinct from `$ping` |
 | `$popup` | Parsed, not enforced | Not enforceable at proxy level |
-| `$popunder` | Not implemented | Not enforceable at proxy level |
+| `$popunder` | Not implemented | Blocking rules using it are skipped (see below) |
 | `$all` | Supported | Equivalent to all network-based types + `$popup` + `$document` + `$inline-font` + `$inline-script` |
 | Negated types (`$~script`) | Supported | `ExcludeTypes` bitmask |
 | Multiple types (`$script,image`) | Supported | |
@@ -88,10 +88,14 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 | `$redirect-rule=` | Supported | Creates redirect directive only (no blocking rule) |
 | `$empty` | Supported | Deprecated alias for `$redirect=empty` |
 | `$mp4` | Supported | Deprecated alias for `$redirect=noopmp4-1s,$media` |
-| `$replace=` | Not implemented | Trusted-source only |
-| `$uritransform=` | Not implemented | Trusted-source only |
-| `$urlskip=` | Not implemented | Trusted-source only |
-| `$rewrite=` | Silently ignored | |
+| `$replace=` | Not implemented | Blocking rules using it are skipped (see below) |
+| `$uritransform=` | Not implemented | Blocking rules using it are skipped (see below) |
+| `$urlskip=` | Not implemented | Blocking rules using it are skipped (see below) |
+| `$rewrite=` | Ignored | The rule blocks instead, which is close to the blank resource it asks for |
+
+### Unknown options
+
+A blocking rule with any option not listed in this document (for example `$replace=`, `$popunder` or `$inline-script`) is skipped and counted as a parse error (REL-03). Ignoring the option instead would turn the rule into a plain block of everything its pattern matches. For example, uBO's `||static.xx.fbcdn.net/rsrc.php/v*.js$script,replace=...` would block all of Facebook's and Messenger's JavaScript. Exception rules (`@@`) with unknown options still apply, because an over-broad exception only blocks less.
 
 ### Cosmetic Filtering Control Options
 
@@ -100,7 +104,7 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 | `$elemhide` / `$ehide` | Supported | Disables all cosmetic filtering on matching pages |
 | `$generichide` / `$ghide` | Supported | Disables generic (non-domain-specific) cosmetic selectors |
 | `$specifichide` / `$shide` | Supported | Disables domain-specific cosmetic selectors |
-| `$genericblock` | Not supported | Per uBO spec, not supported |
+| `$genericblock` | Ignored | Per uBO spec, not supported |
 
 ### Noop / Placeholder
 

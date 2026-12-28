@@ -113,6 +113,9 @@ type Options struct {
 	ExcludeMethods uint16         // $method=~get: bitmask of excluded methods
 	IncludeTypes   ResourceType   // bitmask of types this rule applies to (0 = all types)
 	ExcludeTypes   ResourceType   // bitmask of negated types ($~script, $~image)
+	// Unsupported names the first option ublproxy can't apply. A blocking
+	// rule with one is skipped (REL-03); see RuleSet.AddRule.
+	Unsupported string
 }
 
 // Rule represents a compiled adblock filter pattern.
@@ -368,8 +371,14 @@ func parseOptions(optStr string) Options {
 			// Deprecated: $mp4 is alias for $redirect=noopmp4-1s,$media
 			opts.Redirect = "noopmp4-1s"
 			opts.IncludeTypes |= ResourceMedia
-			// Silently ignore options we can't enforce at proxy level:
-			// $rewrite=, $genericblock
+		case strings.HasPrefix(opt, "rewrite="), opt == "genericblock":
+			// $rewrite=abp-resource:… swaps the response for a blank one, and
+			// blocking it is close to that. $genericblock only narrows
+			// exceptions. Both are ignored on purpose.
+		default:
+			if opts.Unsupported == "" {
+				opts.Unsupported = opt
+			}
 		}
 	}
 	return opts

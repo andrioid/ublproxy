@@ -91,6 +91,7 @@ non_functional:
   reliability:
     REL-01: loading every network-wide list is attempted before any traffic is accepted; so that nothing goes unfiltered during startup, yet an unreachable list doesn't take the network down.
     REL-02: a filter list that can't be downloaded falls back to its last good copy; so that an outage at the list's host doesn't turn off filtering.
+    REL-03: a blocking filter that uses an option ublproxy can't apply is skipped rather than enforced without that option; so that a rule meant to edit or narrow traffic never blocks more than its list intended.
   maintainability:
     MNT-01: third-party dependencies are pure Go and added only when the standard library falls short; so that a proxy that sees decrypted traffic depends on as little outside code as possible.
 
@@ -111,6 +112,7 @@ references:
   SEC-09: [SEC-08, SEC-10]
   SEC-10: [SEC-04, SEC-09]
   ADM-01: [ADM-08]
+  REL-03: [BRW-02, RULE-08]
 
 docs:
   README.md: what ublproxy is, its known limitations and how it compares to DNS blockers — read first.

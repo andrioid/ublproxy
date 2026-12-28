@@ -1,0 +1,55 @@
+package blocklist
+
+import "testing"
+
+// REL-03: a blocking rule whose options ublproxy doesn't understand must be
+// skipped. Ignoring just the option turns a narrow rule into a broad block:
+// "$replace=" edits a script, "$popunder" only targets pop-unders, and
+// "$inline-script" only inline scripts, but without them each rule blocks
+// every request it matches.
+func TestUnsupportedOptionsSkipBlockingRule(t *testing.T) {
+	for _, tc := range []struct{ rule, url string }{
+		{`||static.xx.fbcdn.net/rsrc.php/v*.js$script,replace=/return [a-zA-Z]\(JSON\.parse\([a-z]\)\)/return false/`, "https://static.xx.fbcdn.net/rsrc.php/v4/yw/r/NXLksk-L2mc.js"},
+		{`||www.youtube.com/playlist?list=$xhr,1p,replace=/"adPlacements"/"no_ads"/`, "https://www.youtube.com/playlist?list=abc"},
+		{`*$popunder,domain=example.com`, "https://cdn.example.net/app.js"},
+		{`||example.com^$inline-script`, "https://example.com/"},
+		{`||example.com^$somethingnew`, "https://example.com/"},
+	} {
+		rs := NewRuleSet()
+		rs.AddLine(tc.rule)
+		ctx := MatchContext{PageDomain: "example.com", ResourceType: ResourceScript}
+		if rs.ShouldBlockRequest(tc.url, ctx) {
+			t.Errorf("%s blocked %s", tc.rule, tc.url)
+		}
+		if rs.ParseErrors() != 1 {
+			t.Errorf("%s: parse errors = %d, want 1 (skipped rules are reported)", tc.rule, rs.ParseErrors())
+		}
+	}
+}
+
+// Options ublproxy deliberately ignores keep the rule working.
+func TestKnownIgnoredOptionsKeepBlocking(t *testing.T) {
+	for _, tc := range []struct{ rule, url string }{
+		{"||2mdn.net/videoplayback/$rewrite=abp-resource:blank-mp4,domain=example.com", "https://2mdn.net/videoplayback/x.mp4"},
+		{"||ads.example.net^$script,third-party", "https://ads.example.net/a.js"},
+	} {
+		rs := NewRuleSet()
+		rs.AddLine(tc.rule)
+		ctx := MatchContext{PageDomain: "example.com", ResourceType: ResourceScript}
+		if !rs.ShouldBlockRequest(tc.url, ctx) {
+			t.Errorf("%s no longer blocks %s", tc.rule, tc.url)
+		}
+	}
+}
+
+// An exception with an unknown option still applies: being broader than
+// intended only means blocking less, never breaking a page.
+func TestUnsupportedOptionsKeepExceptions(t *testing.T) {
+	rs := NewRuleSet()
+	rs.AddLine("||ads.example.net^")
+	rs.AddLine("@@||ads.example.net/ok.js$somethingnew")
+	ctx := MatchContext{PageDomain: "example.com", ResourceType: ResourceScript}
+	if rs.ShouldBlockRequest("https://ads.example.net/ok.js", ctx) && !rs.MatchesException("https://ads.example.net/ok.js", ctx) {
+		t.Error("exception with an unknown option was dropped")
+	}
+}

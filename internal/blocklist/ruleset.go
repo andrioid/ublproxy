@@ -127,6 +127,13 @@ func (rs *RuleSet) AddRule(pattern string) error {
 	if err != nil {
 		return err
 	}
+	// REL-03: without an option it doesn't understand ($replace, $popunder,
+	// $inline-script, ...), a rule would block everything its pattern
+	// matches. Skip it instead. Exceptions keep applying (AddException):
+	// a broader exception only means blocking less.
+	if rule.options.Unsupported != "" {
+		return fmt.Errorf("unsupported option %q", rule.options.Unsupported)
+	}
 
 	// $removeparam rules go to a separate list
 	if rule.options.RemoveParam != "" || rule.options.RemoveParamAll {
