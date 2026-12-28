@@ -159,6 +159,14 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	var stats elementHidingStats
 	stats.Modified = true
 
+	// SEC-07: only pages with a policy get a nonce, so other pages keep the
+	// exact markup they always had.
+	var nonce string
+	if hasPolicyHeaders(resp.Header) || hasMetaPolicy(body) {
+		nonce = newNonce()
+	}
+	injected := false
+
 	// For src-based resource stripping, use the layered shouldBlock
 	// approach via a proxy-aware srcBlockContext.
 	sc := srcBlockContext{scheme: "https", host: host, proxy: p, clientIP: clientIP}
@@ -178,8 +186,9 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	css := buildElementHidingCSS(selectors)
 	if css != "" {
 		safeCSS := styleCloseRe.ReplaceAllString(css, `<\/style`)
-		styleTag := []byte("<style>" + safeCSS + "</style>")
+		styleTag := []byte(withNonce("<style>"+safeCSS+"</style>", nonce))
 		modified = injectStyleTag(modified, styleTag)
+		injected = true
 		stats.Hidden = len(selectors)
 		rule := truncateRule(strings.Join(selectors, ", "), 80)
 		p.logActivity(ActivityElementHidden, host, "", rule, clientIP, credID)
@@ -188,18 +197,29 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 
 	// Inject scriptlets before </head> for earliest execution
 	if scriptletTag != "" {
-		modified = injectBeforeClose(modified, []byte(scriptletTag), []byte("</head>"), []byte("</body>"), []byte("</html>"))
+		modified = injectBeforeClose(modified, []byte(withNonce(scriptletTag, nonce)), []byte("</head>"), []byte("</body>"), []byte("</html>"))
+		injected = true
 	}
 
 	// Inject the bootstrap script for the element picker
 	if scriptTag != "" {
-		modified = injectBeforeClose(modified, []byte(scriptTag), []byte("</body>"), []byte("</html>"))
+		modified = injectBeforeClose(modified, []byte(withNonce(scriptTag, nonce)), []byte("</body>"), []byte("</html>"))
+		injected = true
+	}
+
+	relaxPolicy := nonce != "" && injected
+	if relaxPolicy {
+		modified = allowNonceInMetaPolicies(modified, nonce)
 	}
 
 	modified, err = encodeHTML(modified, encoding)
 	if err != nil {
 		slog.Warn("elemhide/skip", "reason", "compression failed", "host", host, "err", err)
 		return nil, elementHidingStats{}
+	}
+	if relaxPolicy {
+		allowNonceInHeaders(resp.Header, nonce)
+		slog.Debug("csp/relaxed", "host", host)
 	}
 	setHTMLRepresentation(resp, modified, encoding)
 
@@ -406,6 +426,7 @@ func copyBytes(b []byte) []byte {
 }
 
 // collectAttrs reads all attributes from the tokenizer for the current tag.
+// Like browsers, it keeps the first of duplicate attributes.
 func collectAttrs(tokenizer *html.Tokenizer, hasAttr bool) map[string]string {
 	attrs := make(map[string]string)
 	if !hasAttr {
@@ -413,7 +434,10 @@ func collectAttrs(tokenizer *html.Tokenizer, hasAttr bool) map[string]string {
 	}
 	for {
 		key, val, more := tokenizer.TagAttr()
-		attrs[strings.ToLower(string(key))] = string(val)
+		name := strings.ToLower(string(key))
+		if _, dup := attrs[name]; !dup {
+			attrs[name] = string(val)
+		}
 		if !more {
 			break
 		}
