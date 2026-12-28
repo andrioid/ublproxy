@@ -209,36 +209,61 @@ func TestSEC09NoPublicPickerAsset(t *testing.T) {
 }
 
 // SEC-05, SEC-09: stripping leaves no marker, so the bytes on either side of
-// a removed element become neighbours. They must not join into new markup,
-// such as a stray "<" before the element and "img onerror=..." after it.
+// a removed element become neighbours. They must not join into new markup
+// ("<" + "img onerror=...") or a different character reference
+// ("&am" + "p;"): the page must read as if the element had been removed.
 func TestStrippingDoesNotJoinNeighbouringText(t *testing.T) {
 	p := newProxyHandler(nil, nil)
 	p.baselineRules.Store(detectabilityRules())
 	sc := srcBlockContext{scheme: "https", host: "page.com", proxy: p}
+	const ad = `<script src="https://ads.tracker.com/a.js"></script>`
 
-	for _, after := range []string{`img src=x onerror="alert(1)">`, `!-- c -->x`, `/p>x`, `?x>y`, `svg onload=alert(1)>`} {
-		page := `<p>a<<script src="https://ads.tracker.com/a.js"></script>` + after + `</p>`
+	for _, tc := range []struct{ before, after string }{
+		{"a<", `img src=x onerror="alert(1)">`},
+		{"a<", `!-- c -->x`},
+		{"a<", `/p>x`},
+		{"a<", `?x>y`},
+		{"a<", `svg onload=alert(1)>`},
+		{"&am", "p;"},
+		{"&amp", ";"},
+		{"&", "lt;"},
+		{"&#3", "8;"},
+		{"&#x2", "6;"},
+		{"&am", ad + "p;"},
+		{"a\r", "\nb"},
+	} {
+		page := "<p>" + tc.before + ad + tc.after + "</p>"
 		out, n := stripBlockedResources([]byte(page), sc)
-		if n != 1 {
-			t.Fatalf("%q: stripped %d, want 1", after, n)
+		if n == 0 {
+			t.Fatalf("%q: nothing stripped", page)
 		}
-		want := "a<" + after
-		var text strings.Builder
-		z := html.NewTokenizer(strings.NewReader(string(out)))
-		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
-			switch tt {
-			case html.TextToken:
-				text.Write(z.Text())
-			case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken:
-				if name, _ := z.TagName(); string(name) != "p" {
-					t.Errorf("%q: stripping created a <%s> tag: %s", after, name, out)
-				}
-			default:
-				t.Errorf("%q: stripping created a %v token: %s", after, tt, out)
-			}
-		}
-		if text.String() != want {
-			t.Errorf("%q: text = %q, want %q (output %s)", after, text.String(), want, out)
+		// What the page reads as with the blocked elements taken out of
+		// the token stream, which is how the original parses.
+		want := pageText(t, page, true)
+		if got := pageText(t, string(out), false); got != want {
+			t.Errorf("%q: text = %q, want %q (output %q)", page, got, want, out)
 		}
 	}
+}
+
+// pageText returns the decoded text of a page and fails on any tag other
+// than <p>. With skipScripts, script elements and their contents are left out.
+func pageText(t *testing.T, page string, skipScripts bool) string {
+	t.Helper()
+	var text strings.Builder
+	inScript := false
+	z := html.NewTokenizer(strings.NewReader(page))
+	for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+		name, _ := z.TagName()
+		switch {
+		case skipScripts && string(name) == "script":
+			inScript = tt == html.StartTagToken
+		case inScript:
+		case tt == html.TextToken:
+			text.Write(z.Text())
+		case string(name) != "p":
+			t.Errorf("unexpected %v %q in %q", tt, name, page)
+		}
+	}
+	return text.String()
 }

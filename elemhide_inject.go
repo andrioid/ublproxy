@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	htmlpkg "html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -385,14 +386,7 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 			// The element is dropped without a trace: a marker comment would
 			// let the page detect ublproxy (SEC-09). The debug log keeps it.
 			slog.Debug("elemhide/stripped", "host", sc.host, "tag", tagNameLower, "url", resolved)
-			// Without the element, the text before and after it become
-			// neighbours. A "<" the parser read as text could then open a
-			// new tag with the bytes that follow ("<" + "img onerror=...").
-			// Escaping it keeps the same text and creates no markup (SEC-05).
-			if out := buf.Bytes(); len(out) > 0 && out[len(out)-1] == '<' {
-				buf.Truncate(len(out) - 1)
-				buf.WriteString("&lt;")
-			}
+			sealTrailingText(&buf)
 			stripped++
 			if !voidElements[tagNameLower] {
 				skipUntilClose(tokenizer, tagNameLower)
@@ -400,6 +394,43 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 
 		default:
 			buf.Write(tokenizer.Raw())
+		}
+	}
+}
+
+// sealTrailingText prepares buf for an element to be removed after it.
+// Without the element, the text before and after it become neighbours, and
+// an unfinished construct at the end of buf would combine with what follows:
+// "<" + "img onerror=..." becomes a tag (SEC-05), "&am" + "p;" a different
+// character, "\r" + "\n" one line break instead of two. Rewriting the tail as
+// what it already decoded to keeps the page's text and creates no markup.
+// buf always ends with a whole token here, so a tail like this is page text.
+func sealTrailingText(buf *bytes.Buffer) {
+	out := buf.Bytes()
+	if len(out) == 0 {
+		return
+	}
+	switch out[len(out)-1] {
+	case '<':
+		buf.Truncate(len(out) - 1)
+		buf.WriteString("&lt;")
+		return
+	case '\r':
+		out[len(out)-1] = '\n'
+		return
+	}
+	// A character reference is "&" followed by name or number characters;
+	// the longest name is 32 bytes.
+	for i := len(out) - 1; i >= 0 && len(out)-i <= 34; i-- {
+		c := out[i]
+		if c == '&' {
+			frag := string(out[i:])
+			buf.Truncate(i)
+			buf.WriteString(htmlpkg.EscapeString(htmlpkg.UnescapeString(frag)))
+			return
+		}
+		if !(c == '#' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return
 		}
 	}
 }
