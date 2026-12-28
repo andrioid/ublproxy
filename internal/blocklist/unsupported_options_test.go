@@ -68,6 +68,8 @@ func TestRegexDollarIsNotAnOption(t *testing.T) {
 		{`/foo\/$/`, "https://example.com/foo/"},
 		{`/a[/$]b/`, "https://example.com/a$b"},
 		{`/a/b/$script`, "https://example.com/a/b/c.js"},
+		{`/foo/bar$/`, "https://example.com/foo/bar"},
+		{`/foo/bar$/$script`, "https://example.com/foo/bar"},
 	}
 	for _, c := range cases {
 		rs := NewRuleSet()
@@ -84,11 +86,27 @@ func TestRegexDollarIsNotAnOption(t *testing.T) {
 // The options of a regex rule start after its closing slash, even when an
 // option value has its own "/$".
 func TestRegexOptionValueWithSlashDollar(t *testing.T) {
-	r, err := Compile(`/foo/$removeparam=/^utm\/$/`)
-	if err != nil {
-		t.Fatal(err)
+	for _, rule := range []string{`/foo/$removeparam=/^utm\/$/`, `/foo/bar/$removeparam=/^utm\/$/`} {
+		r, err := Compile(rule)
+		if err != nil {
+			t.Fatalf("%s: %v", rule, err)
+		}
+		if r.options.Unsupported != "" || r.options.RemoveParam == "" {
+			t.Errorf("%s: options = %+v, want a removeparam and nothing unsupported", rule, r.options)
+		}
 	}
-	if r.options.Unsupported != "" || r.options.RemoveParam == "" {
-		t.Errorf("options = %+v, want a removeparam and nothing unsupported", r.options)
+}
+
+// A regex rule with an unknown option is still skipped, even when the
+// option value ends in "/".
+func TestRegexUnsupportedOptionSkipped(t *testing.T) {
+	for _, rule := range []string{`/ads/$popunder`, `/foo/bar/$replace=/a/b/`} {
+		r, err := Compile(rule)
+		if err != nil {
+			continue
+		}
+		if r.options.Unsupported == "" {
+			t.Errorf("%s: unknown option not detected", rule)
+		}
 	}
 }

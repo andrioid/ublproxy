@@ -133,44 +133,39 @@ type Rule struct {
 
 // Compile parses an adblock filter pattern string into a Rule.
 // optionsIndex returns the index of the "$" that starts a rule's options, or
-// -1. In a regex rule ("/.../") a "$" can be an end anchor, so the closing
-// slash is found first, skipping escapes and character classes: options can
-// only start right after it ("/ads$/$script"), and a regex that ends there
-// has none ("/ads$/"). A pattern whose first unescaped slash is followed by
-// anything else ("/ads/banner$script") is a path, not a regex.
+// -1. In a regex rule ("/.../") a "$" can be an end anchor, and both the
+// regex and option values may contain "/$", so the options start at the
+// first "/$" followed by something shaped like an option name
+// ("/foo/bar/$removeparam=/^utm\/$/"). Without one, a pattern ending in "/"
+// is a regex with no options ("/foo/bar$/", "/foo\/$/"). Other patterns,
+// including paths like "/ads/banner$script", use the last "$".
 func optionsIndex(pattern string) int {
 	if len(pattern) >= 2 && pattern[0] == '/' {
-		if end := regexEnd(pattern); end > 0 {
-			switch {
-			case end == len(pattern)-1:
-				return -1
-			case pattern[end+1] == '$':
-				return end + 1
+		for i := 2; i < len(pattern); i++ {
+			if pattern[i] == '$' && pattern[i-1] == '/' && startsWithOptionName(pattern[i+1:]) {
+				return i
 			}
+		}
+		if pattern[len(pattern)-1] == '/' {
+			return -1
 		}
 	}
 	return strings.LastIndexByte(pattern, '$')
 }
 
-// regexEnd returns the index of the slash closing the regex that starts at
-// pattern[0], or -1.
-func regexEnd(pattern string) int {
-	inClass := false
-	for i := 1; i < len(pattern); i++ {
-		switch c := pattern[i]; {
-		case c == '\\':
-			i++
-		case inClass:
-			if c == ']' {
-				inClass = false
-			}
-		case c == '[':
-			inClass = true
-		case c == '/':
-			return i
+// startsWithOptionName reports whether s begins with an option name such as
+// "script", "~image", "redirect=" or "3p,".
+func startsWithOptionName(s string) bool {
+	s = strings.TrimPrefix(s, "~")
+	n := 0
+	for n < len(s) {
+		c := s[n]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			break
 		}
+		n++
 	}
-	return -1
+	return n > 0 && (n == len(s) || s[n] == '=' || s[n] == ',')
 }
 
 func Compile(pattern string) (*Rule, error) {
