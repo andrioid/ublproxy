@@ -76,6 +76,8 @@ non_functional:
     SEC-04: rules, subscriptions, activity and user management are only available with a session token that browsers never send by themselves; so that pages on other origins can't use the API on a user's behalf.
     SEC-05: filter rule text can't break out of the style or script it is injected into; so that a rule can't run arbitrary code on a page.
     SEC-06: remembered certificate setup affects setup prompts only and never authentication, authorization or filtering; so that sharing or inheriting an IP address cannot grant access or bypass filtering through setup memory.
+    SEC-07: a page's content security policy is relaxed only for ublproxy's own injected code; so that filtering works on strict sites while their protection against injected scripts stays intact.
+    SEC-08: ublproxy's injected code never triggers a site's content security policy violation reports; so that sites can't tell that a visitor uses ublproxy.
   interoperability:
     INT-01: HTML compressed with gzip, brotli or zstd is filtered; so that pages from modern CDNs don't bypass filtering.
     INT-02: clients' encoding preferences are forwarded unchanged and responses that can't be filtered pass through as they are; so that ublproxy never makes a response unreadable.
@@ -99,7 +101,8 @@ deferred:
     "[deferred] ADM-08": people sharing or inheriting an IP address don't share a session; so that nobody gets another person's rules or access.
 
 references:
-  FLT-03: [SEC-05]
+  FLT-02: [SEC-07, SEC-08]
+  FLT-03: [SEC-05, SEC-07, SEC-08]
   BRW-04: [FLT-04, FLT-05]
   RULE-03: [SEC-02, SEC-03, RULE-12]
   ADM-01: [ADM-08]

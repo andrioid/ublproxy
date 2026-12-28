@@ -295,6 +295,7 @@ graph TB
 | `activity.go` | In-memory activity log ring buffer |
 | `elemhide_inject.go` | Element hiding CSS injection into HTML responses |
 | `inject.go` | Bootstrap script and picker injection into HTML responses |
+| `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |
 | `session_map.go` | Client IP to session/credential mapping |
 | `log.go` | Request and error logging to stderr |

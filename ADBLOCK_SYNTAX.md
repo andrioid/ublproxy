@@ -81,7 +81,7 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 
 | Option | Status | Notes |
 |--------|--------|-------|
-| `$csp=` | Supported | Injects `Content-Security-Policy` response header. Exceptions with `@@...$csp` (blanket) or `@@...$csp=value` (specific) |
+| `$csp=` | Supported | Injects `Content-Security-Policy` response header. Exceptions with `@@...$csp` (blanket) or `@@...$csp=value` (specific). The injected policy restricts the site, not ublproxy: element hiding CSS and scriptlets still run (see [Sites with a content security policy](#sites-with-a-content-security-policy)) |
 | `$permissions=` | Supported | Injects `Permissions-Policy` response header. `\|` separator converted to `, ` internally |
 | `$removeparam=` | Supported | Strips query parameters (literal or `/regex/`). `$removeparam` without value strips all params |
 | `$redirect=` | Supported | 19 neutered resources (GIF, PNG, JS, CSS, HTML, JSON, TXT, MP3, MP4, VAST/VMAP XML, empty/none) with aliases. Exception handling (blanket + specific) |
@@ -145,6 +145,12 @@ Note: ublproxy has its own resource stripping that removes `<script>`, `<iframe>
 ## Scriptlet Injection
 
 Use literal `<` characters in scriptlet arguments as usual. ublproxy escapes them when generating inline JavaScript so the HTML parser cannot interpret argument text as markup. The scriptlet receives the original characters.
+
+### Sites with a content security policy
+
+Many sites send a `Content-Security-Policy` that blocks inline `<script>` and `<style>` elements, which is how ublproxy injects element hiding CSS and scriptlets. When a page has a policy, in a header or a `<meta http-equiv>` tag, ublproxy gives the response a fresh random nonce, puts it on its own tags and adds it to each policy that would otherwise block them, including `Content-Security-Policy-Report-Only` so the browser doesn't report ublproxy's code to the site. Policies that already allow inline code are left as they are, and nothing else in the policy is relaxed. Policies added by `$csp=` rules are handled the same way.
+
+Scriptlets can still fail on such sites when they use something the policy blocks at runtime, such as `eval` or, on sites that require Trusted Types, writing strings into script sinks.
 
 | Feature | Status | Notes |
 |---------|--------|-------|
