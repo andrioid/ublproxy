@@ -87,15 +87,14 @@ func allowNonceInHeaders(h http.Header, nonce string) {
 // policies separated by commas.
 func allowNonceInHeaderValue(value, nonce string) string {
 	policies := strings.Split(value, ",")
-	changed := false
 	for i, p := range policies {
-		policies[i] = strings.TrimSpace(allowNonceInPolicy(p, nonce))
-		changed = changed || policies[i] != strings.TrimSpace(p)
+		// Unchanged policies are kept exactly: trimming non-ASCII whitespace
+		// could turn a directive the browser ignores into an enforced one.
+		if r := allowNonceInPolicy(p, nonce); r != p {
+			policies[i] = p[:len(p)-len(strings.TrimLeft(p, asciiWhitespace))] + r
+		}
 	}
-	if !changed {
-		return value
-	}
-	return strings.Join(policies, ", ")
+	return strings.Join(policies, ",")
 }
 
 // asciiWhitespace is CSP's (and HTML's) ASCII whitespace.
@@ -134,7 +133,9 @@ func allowNonceInPolicy(policy, nonce string) string {
 		d := &cspDirective{sources: fields[1:], text: text}
 		directives = append(directives, d)
 		name := strings.ToLower(fields[0])
-		if _, seen := first[name]; !seen && validDirectiveName(name) {
+		// Chrome ignores directives containing non-ASCII text. Treating them
+		// as absent fails closed elsewhere: at worst our code stays blocked.
+		if _, seen := first[name]; !seen && validDirectiveName(name) && isASCII(text) {
 			first[name] = d
 		}
 	}
@@ -168,9 +169,33 @@ func allowNonceInPolicy(policy, nonce string) string {
 	return strings.Join(parts, "; ")
 }
 
-// nonceOrHashSource matches a complete, valid CSP nonce or hash source.
-// Malformed ones are ignored by browsers and don't disable 'unsafe-inline'.
-var nonceOrHashSource = regexp.MustCompile(`^'(?i:nonce|sha256|sha384|sha512)-[A-Za-z0-9+/_-]+={0,2}'$`)
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// nonceOrHashSource matches a complete CSP nonce or hash source. Malformed
+// ones are ignored by browsers and don't disable 'unsafe-inline'.
+var nonceOrHashSource = regexp.MustCompile(`^'(?i:(nonce)|sha256|sha384|sha512)-([A-Za-z0-9+/_-]+={0,2})'$`)
+
+// validNonceOrHash reports whether a source is a nonce or hash browsers
+// accept. Chromium also ignores hashes whose base64 doesn't decode.
+func validNonceOrHash(source string) bool {
+	m := nonceOrHashSource.FindStringSubmatch(source)
+	if m == nil {
+		return false
+	}
+	if m[1] != "" {
+		return true
+	}
+	b64 := strings.NewReplacer("-", "+", "_", "/").Replace(strings.TrimRight(m[2], "="))
+	_, err := base64.RawStdEncoding.DecodeString(b64)
+	return err == nil
+}
 
 // allowsInline reports whether a source list already allows inline code of
 // the given kind without any nonce.
@@ -181,7 +206,7 @@ func allowsInline(sources []string, kind string) bool {
 		switch {
 		case ls == "'unsafe-inline'":
 			unsafeInline = true
-		case nonceOrHashSource.MatchString(s):
+		case validNonceOrHash(s):
 			return false
 		case ls == "'strict-dynamic'" && kind == "script":
 			return false
@@ -228,7 +253,11 @@ func allowNonceInMetaPolicies(body []byte, nonce string) []byte {
 		if !isMetaPolicy(attrs) {
 			return nil
 		}
-		// A <meta> policy is a single policy: commas are not separators.
+		// The spec parses <meta> content as a single policy, but Chrome splits
+		// it on commas like a header. Handling both would mean creating
+		// directives that could restrict the site in one interpretation, so
+		// this follows the spec; in Chrome a comma can leave our code blocked,
+		// never the site's.
 		content := attrs["content"]
 		rewritten := allowNonceInPolicy(content, nonce)
 		if rewritten == content {

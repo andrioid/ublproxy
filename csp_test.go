@@ -105,6 +105,24 @@ func TestAllowNonceInPolicy(t *testing.T) {
 			want:   "script-src 'unsafe-inline' 'nonce-abc",
 		},
 		{
+			// Chromium ignores hashes whose base64 doesn't decode.
+			name:   "undecodable hash does not disable unsafe-inline",
+			policy: "script-src 'unsafe-inline' 'sha256-a'",
+			want:   "script-src 'unsafe-inline' 'sha256-a'",
+		},
+		{
+			name:   "decodable unpadded hash disables unsafe-inline",
+			policy: "script-src 'unsafe-inline' 'sha256-abc'",
+			want:   "script-src 'unsafe-inline' 'sha256-abc' " + n,
+		},
+		{
+			// Chrome ignores a directive whose value isn't ASCII, so the
+			// effective policy for scripts is default-src.
+			name:   "non-ASCII value makes a directive ignored",
+			policy: "default-src 'none'; script-src https://cdn.example/\u00e9",
+			want:   "default-src 'none'; script-src https://cdn.example/\u00e9; script-src 'none' " + n + "; style-src 'none' " + n,
+		},
+		{
 			name:   "elem-only directive also gets a fallback for older browsers",
 			policy: "default-src 'none'; script-src-elem 'self'",
 			want:   "default-src 'none'; script-src-elem 'self' " + n + "; script-src 'none' " + n + "; style-src 'none' " + n,
@@ -129,6 +147,17 @@ func TestAllowNonceInHeaderValueWithSeveralPolicies(t *testing.T) {
 	want := "script-src 'self' 'nonce-N', style-src 'self' 'nonce-N'"
 	if got != want {
 		t.Errorf("\n got: %s\nwant: %s", got, want)
+	}
+}
+
+// Policies that don't change are copied exactly, including leading
+// non-ASCII whitespace that makes their first directive ignored.
+func TestAllowNonceInHeaderValueKeepsUnchangedPolicies(t *testing.T) {
+	value := "\u00a0script-src 'none'; report-uri /report, style-src 'none'"
+	got := allowNonceInHeaderValue(value, "N")
+	want := "\u00a0script-src 'none'; report-uri /report, style-src 'none' 'nonce-N'"
+	if got != want {
+		t.Errorf("\n got: %q\nwant: %q", got, want)
 	}
 }
 
