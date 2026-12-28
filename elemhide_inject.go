@@ -149,7 +149,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	if hasPolicyHeaders(resp.Header) || hasMetaPolicy(body) {
 		nonce = newNonce()
 	}
-	injected := false
+	var injected injectedKinds
 
 	// For src-based resource stripping, use the layered shouldBlock
 	// approach via a proxy-aware srcBlockContext.
@@ -172,7 +172,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		safeCSS := styleCloseRe.ReplaceAllString(css, `<\/style`)
 		styleTag := []byte(withNonce("<style>"+safeCSS+"</style>", nonce))
 		modified = injectStyleTag(modified, styleTag)
-		injected = true
+		injected.style = true
 		stats.Hidden = len(selectors)
 		rule := truncateRule(strings.Join(selectors, ", "), 80)
 		p.logActivity(ActivityElementHidden, host, "", rule, clientIP, credID)
@@ -182,12 +182,12 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	// Inject scriptlets before </head> for earliest execution
 	if scriptletTag != "" {
 		modified = injectBeforeClose(modified, []byte(withNonce(scriptletTag, nonce)), []byte("</head>"), []byte("</body>"), []byte("</html>"))
-		injected = true
+		injected.script = true
 	}
 
-	relaxPolicy := nonce != "" && injected
+	relaxPolicy := nonce != "" && (injected.script || injected.style)
 	if relaxPolicy {
-		modified = allowNonceInMetaPolicies(modified, nonce)
+		modified = allowNonceInMetaPolicies(modified, nonce, injected)
 	}
 
 	modified, err = encodeHTML(modified, encoding)
@@ -196,7 +196,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		return nil, elementHidingStats{}
 	}
 	if relaxPolicy {
-		allowNonceInHeaders(resp.Header, nonce)
+		allowNonceInHeaders(resp.Header, nonce, injected)
 		slog.Debug("csp/relaxed", "host", host)
 	}
 	setHTMLRepresentation(resp, modified, encoding)
@@ -252,29 +252,17 @@ func mergeElementHidingSelectors(baseline, user *blocklist.ElementHiding, userRS
 	return selectors
 }
 
-// maxSelectorsPerRule limits the number of selectors in a single CSS rule.
-// Chrome truncates rules that exceed its internal selector limit (~4096),
-// silently breaking element hiding. Chunking into multiple rules avoids this.
-const maxSelectorsPerRule = 4096
-
-// buildElementHidingCSS produces a display:none stylesheet from a list of
-// CSS selectors. Rules are chunked to stay within browser selector limits.
+// buildElementHidingCSS produces a display:none stylesheet with one rule per
+// selector. Browsers drop a whole rule when any selector in its list is
+// invalid, so a selector one browser doesn't support (an unknown pseudo-class,
+// a namespace prefix) would otherwise disable every selector grouped with it
+// (SEC-05). It also keeps each rule well under browser selector limits.
 // Returns empty string if the list is empty.
 func buildElementHidingCSS(selectors []string) string {
-	if len(selectors) == 0 {
-		return ""
-	}
-	if len(selectors) <= maxSelectorsPerRule {
-		return strings.Join(selectors, ",\n") + " {\n  display: none !important;\n}\n"
-	}
 	var b strings.Builder
-	for i := 0; i < len(selectors); i += maxSelectorsPerRule {
-		end := i + maxSelectorsPerRule
-		if end > len(selectors) {
-			end = len(selectors)
-		}
-		b.WriteString(strings.Join(selectors[i:end], ",\n"))
-		b.WriteString(" {\n  display: none !important;\n}\n")
+	for _, sel := range selectors {
+		b.WriteString(sel)
+		b.WriteString(" { display: none !important; }\n")
 	}
 	return b.String()
 }

@@ -73,24 +73,42 @@ func hasPolicyHeaders(h http.Header) bool {
 	return len(h.Values(cspHeader)) > 0 || len(h.Values(cspReportOnlyHeader)) > 0
 }
 
+// injectedKinds says which kinds of inline code ublproxy put on a page. Only
+// the matching directives get the nonce (SEC-07): a page that only gets CSS
+// keeps its script policy exactly as the site wrote it.
+type injectedKinds struct {
+	script, style bool
+}
+
+func (k injectedKinds) names() []string {
+	var names []string
+	if k.script {
+		names = append(names, "script")
+	}
+	if k.style {
+		names = append(names, "style")
+	}
+	return names
+}
+
 // allowNonceInHeaders rewrites every enforced and report-only policy header.
-func allowNonceInHeaders(h http.Header, nonce string) {
+func allowNonceInHeaders(h http.Header, nonce string, kinds injectedKinds) {
 	for _, name := range []string{cspHeader, cspReportOnlyHeader} {
 		values := h.Values(name)
 		for i, v := range values {
-			values[i] = allowNonceInHeaderValue(v, nonce)
+			values[i] = allowNonceInHeaderValue(v, nonce, kinds)
 		}
 	}
 }
 
 // allowNonceInHeaderValue rewrites a header value, which may hold several
 // policies separated by commas.
-func allowNonceInHeaderValue(value, nonce string) string {
+func allowNonceInHeaderValue(value, nonce string, kinds injectedKinds) string {
 	policies := strings.Split(value, ",")
 	for i, p := range policies {
 		// Unchanged policies are kept exactly: trimming non-ASCII whitespace
 		// could turn a directive the browser ignores into an enforced one.
-		if r := allowNonceInPolicy(p, nonce); r != p {
+		if r := allowNonceInPolicy(p, nonce, kinds); r != p {
 			policies[i] = p[:len(p)-len(strings.TrimLeft(p, asciiWhitespace))] + r
 		}
 	}
@@ -120,8 +138,8 @@ type cspDirective struct {
 }
 
 // allowNonceInPolicy rewrites a single serialized policy so that inline
-// scripts and styles carrying nonce are allowed. See the rules above.
-func allowNonceInPolicy(policy, nonce string) string {
+// code of the given kinds carrying nonce is allowed. See the rules above.
+func allowNonceInPolicy(policy, nonce string, kinds injectedKinds) string {
 	var directives []*cspDirective
 	first := map[string]*cspDirective{}
 	for _, part := range strings.Split(policy, ";") {
@@ -141,7 +159,7 @@ func allowNonceInPolicy(policy, nonce string) string {
 	}
 
 	changed := false
-	for _, kind := range []string{"script", "style"} {
+	for _, kind := range kinds.names() {
 		for _, name := range []string{kind + "-src", kind + "-src-elem"} {
 			if d := first[name]; d != nil && !allowsInline(d.sources, kind) {
 				d.nonce = true
@@ -245,7 +263,7 @@ func hasMetaPolicy(body []byte) bool {
 // allowNonceInMetaPolicies rewrites the content of every policy <meta> tag.
 // Only the value of the first content attribute changes; everything else is
 // copied byte for byte.
-func allowNonceInMetaPolicies(body []byte, nonce string) []byte {
+func allowNonceInMetaPolicies(body []byte, nonce string, kinds injectedKinds) []byte {
 	if !mayHaveMetaPolicy(body) {
 		return body
 	}
@@ -259,7 +277,7 @@ func allowNonceInMetaPolicies(body []byte, nonce string) []byte {
 		// this follows the spec; in Chrome a comma can leave our code blocked,
 		// never the site's.
 		content := attrs["content"]
-		rewritten := allowNonceInPolicy(content, nonce)
+		rewritten := allowNonceInPolicy(content, nonce, kinds)
 		if rewritten == content {
 			return nil
 		}

@@ -73,7 +73,7 @@ Add your own blocking and element-hiding rules in the portal using adblock filte
 
 ### Invisible to websites
 
-Signing in never changes the pages you visit by itself: a signed-in user and a guest with the same rules get the same filtering, apart from the random per-response nonce on pages with a content security policy. Filtered pages carry nothing that names ublproxy, its portal address or your account. Sites can still notice the effects of filtering, such as missing ads, the way they notice any ad blocker.
+Signing in never changes the pages you visit by itself: a signed-in user and a guest with the same rules get the same filtering, apart from the random per-response nonce on pages with a content security policy. Filtered pages carry nothing that names ublproxy, its portal address or your account. A site that guesses the portal's address can't read the portal or setup service either: only ublproxy's own setup page may read its certificate check, and portal files can't be loaded as scripts, images or styles by other sites. Sites can still notice the effects of filtering, such as missing ads, the way they notice any ad blocker.
 
 ### Encrypted, all the way
 
@@ -121,7 +121,6 @@ It's important to be aware, that by using this solution, you're essentially decr
 - **Session-to-IP mapping**: Sessions are bound to client IP. Multiple users behind the same NAT IP share a single session slot (last login wins).
 - **Mobile proxy connection is unencrypted**: iOS and Android don't support HTTPS proxy connections. Mobile devices use a plain HTTP CONNECT proxy on port 8080. The CONNECT metadata (target hostname) is visible on the LAN, though the tunneled content is TLS-encrypted.
 - **Scriptlets on sites with a strict content security policy**: element hiding CSS and scriptlets run on these sites (see [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#sites-with-a-content-security-policy)), but scriptlets that rely on `eval` or Trusted Types sinks can fail where the policy blocks them, as on GitHub or YouTube. Where the site collects policy reports, a scriptlet failing this way can be reported to the site.
-- **The portal can be probed**: a site that knows or guesses the portal address can still confirm that ublproxy runs there, for example through the setup check that the setup page uses. Pages themselves don't reveal the address.
 - **No Windows Hello in Chrome/Edge**: Only ES256 passkeys are supported. Chromium on Windows only offers Windows Hello when RS256 is accepted, so Windows users must register with a phone, security key, passkey-capable password manager, or Firefox. See [Quick Start](QUICK_START.md#1-register-an-account).
 
 ## Comparison with DNS-based blockers

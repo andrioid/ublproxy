@@ -233,6 +233,8 @@ curl -s https://localhost:8443/api/rules/1 \
 
 Rules follow [adblock filter syntax](https://adblockplus.org/filter-cheatsheet). Element hiding rules use `domain##selector` format.
 
+An element hiding rule whose selector can't be used, such as one with uBlock's procedural operators (`:has-text()`, `:style()`) or a CSS declaration block, is refused with `400 Bad Request` and the reason. See [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#extended-filtering--cosmetic-filters).
+
 ## Passthrough exceptions
 
 Domains with a `@@` host-level exception rule are tunneled directly without MITM interception. The proxy relays encrypted bytes between client and upstream without seeing the traffic content. This is useful for sensitive sites like banking where you don't want the proxy to inspect traffic.

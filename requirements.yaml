@@ -74,11 +74,12 @@ non_functional:
     SEC-02: session tokens are never sent over an unencrypted connection; so that others on the network can't take over an account.
     SEC-03: session tokens are out of reach of scripts on visited pages; so that a website can't act as the user.
     SEC-04: rules, subscriptions, activity and user management are only available with a session token that browsers never send by themselves; so that pages on other origins can't use the API on a user's behalf.
-    SEC-05: filter rule text can't break out of the style or script it is injected into; so that a rule can't run arbitrary code on a page.
+    SEC-05: element-hiding rule text can only hide elements, and no filter rule text can break out of the style or script it is injected into; so that a rule can't run code on or restyle a page.
     SEC-06: remembered certificate setup affects setup prompts only and never authentication, authorization or filtering; so that sharing or inheriting an IP address cannot grant access or bypass filtering through setup memory.
     SEC-07: a page's content security policy is relaxed only for ublproxy's own injected code; so that filtering works on strict sites while their protection against injected scripts stays intact.
     SEC-08: loading ublproxy's injected styles and scripts never triggers a site's content security policy violation reports; so that a page load doesn't tell the site that a visitor uses ublproxy.
     SEC-09: ublproxy adds no information readable by visited websites that explicitly identifies ublproxy, discloses its portal address or reveals a visitor's account or session state; so that websites cannot directly identify ublproxy users or distinguish signed-in visitors.
+    SEC-10: unrelated websites cannot read identifying information from the portal or setup service through cross-origin requests or embedded resources; so that websites cannot confirm a suspected ublproxy installation through those services.
   interoperability:
     INT-01: HTML compressed with gzip, brotli or zstd is filtered; so that pages from modern CDNs don't bypass filtering.
     INT-02: clients' encoding preferences are forwarded unchanged and responses that can't be filtered pass through as they are; so that ublproxy never makes a response unreadable.
@@ -107,7 +108,8 @@ references:
   FLT-03: [SEC-05, SEC-07, SEC-08]
   BRW-04: [FLT-04, FLT-05]
   RULE-03: [SEC-02, SEC-03, SEC-09, RULE-12]
-  SEC-09: [SEC-08]
+  SEC-09: [SEC-08, SEC-10]
+  SEC-10: [SEC-04, SEC-09]
   ADM-01: [ADM-08]
 
 docs:

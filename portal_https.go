@@ -30,6 +30,7 @@ func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Direct requests to this server (portal, API, setup, CA cert, PAC, static)
+	sameOriginOnly(w)
 	if r.URL.Path == "/ca.crt" {
 		h.proxy.handlePortalCACert(w, r)
 		return
@@ -78,7 +79,7 @@ func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/api/setup/verify" {
-		handleSetupVerify(w, r, h.proxy.httpOrigin)
+		h.proxy.handleSetupVerify(w, r)
 		return
 	}
 	if len(r.URL.Path) >= 4 && r.URL.Path[:4] == "/api" {

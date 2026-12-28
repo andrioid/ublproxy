@@ -238,6 +238,7 @@ func (h *transparentHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 // servePortal serves the setup page and related resources when clients
 // access the proxy's own hostname in transparent mode.
 func (h *transparentHTTPHandler) servePortal(w http.ResponseWriter, r *http.Request) {
+	sameOriginOnly(w)
 	// Share setup resources with explicit mode, without accepting proxy requests.
 	switch r.URL.Path {
 	case "/ca.crt":

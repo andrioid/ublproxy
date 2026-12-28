@@ -104,6 +104,7 @@ func (s *setupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.proxy.handleHTTP(w, r)
 		return
 	}
+	sameOriginOnly(w)
 	if r.URL.Path == "/ca.crt" {
 		w.Header().Set("Content-Type", "application/x-pem-file")
 		w.Header().Set("Content-Disposition", `attachment; filename="ublproxy-ca.crt"`)
@@ -193,18 +194,27 @@ func setupPageData(r *http.Request, portalOrigin, httpOrigin string, transparent
 	return data
 }
 
+// sameOriginOnly marks a response from ublproxy itself (portal, setup page,
+// API, setup files) as readable only by its own origin. Other sites then
+// can't load it as a script, image or style to check whether ublproxy runs
+// at an address they guessed (SEC-10). Navigations and downloads, such as
+// opening the setup page or saving the CA certificate, are unaffected.
+func sameOriginOnly(w http.ResponseWriter) {
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+}
+
 // handleSetupVerify responds to /api/setup/verify on the HTTPS portal.
 // If the fetch() from the setup wizard succeeds, the CA cert is trusted
 // (the TLS handshake with the proxy's self-signed portal cert worked).
-// The setup wizard on :8080 calls this cross-origin to check setup status.
-func handleSetupVerify(w http.ResponseWriter, r *http.Request, httpOrigin string) {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = httpOrigin
+// The setup wizard on the HTTP port calls this cross-origin, so only the
+// setup page's own origins get a CORS grant. For any other site the fetch
+// fails just as it would for a host that isn't there (SEC-10).
+func (p *proxyHandler) handleSetupVerify(w http.ResponseWriter, r *http.Request) {
+	if origin := r.Header.Get("Origin"); p.isSetupOrigin(origin) {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Vary", "Origin")
 
 	if r.Method == http.MethodOptions {
@@ -217,6 +227,48 @@ func handleSetupVerify(w http.ResponseWriter, r *http.Request, httpOrigin string
 	json.NewEncoder(w).Encode(map[string]bool{
 		"ca_trusted": true,
 	})
+}
+
+// isSetupOrigin reports whether origin is ublproxy's own setup page: plain
+// HTTP on the setup port, reached by the configured hostname, the server's
+// own addresses or loopback.
+func (p *proxyHandler) isSetupOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.Host == "" || origin != "http://"+u.Host {
+		return false
+	}
+	setup, err := url.Parse(p.httpOrigin)
+	if err != nil || originPort(u) != originPort(setup) {
+		return false
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	sameHost := func(other string) bool { return strings.EqualFold(host, strings.TrimSuffix(other, ".")) }
+	if sameHost("localhost") || sameHost(setup.Hostname()) {
+		return true
+	}
+	if portal, err := url.Parse(p.portalOrigin); err == nil && sameHost(portal.Hostname()) {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	for _, own := range p.portalIPs {
+		if own.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func originPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	return "80"
 }
 
 // pacTmpl is the single PAC template used by both desktop and mobile.
