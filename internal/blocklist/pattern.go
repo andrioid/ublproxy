@@ -113,6 +113,9 @@ type Options struct {
 	ExcludeMethods uint16         // $method=~get: bitmask of excluded methods
 	IncludeTypes   ResourceType   // bitmask of types this rule applies to (0 = all types)
 	ExcludeTypes   ResourceType   // bitmask of negated types ($~script, $~image)
+	// Unsupported names the first option ublproxy can't apply. A blocking
+	// rule with one is skipped (REL-03); see RuleSet.AddRule.
+	Unsupported string
 }
 
 // Rule represents a compiled adblock filter pattern.
@@ -129,6 +132,42 @@ type Rule struct {
 }
 
 // Compile parses an adblock filter pattern string into a Rule.
+// optionsIndex returns the index of the "$" that starts a rule's options, or
+// -1. In a regex rule ("/.../") a "$" can be an end anchor, and both the
+// regex and option values may contain "/$", so the options start at the
+// first "/$" followed by something shaped like an option name
+// ("/foo/bar/$removeparam=/^utm\/$/"). Without one, a pattern ending in "/"
+// is a regex with no options ("/foo/bar$/", "/foo\/$/"). Other patterns,
+// including paths like "/ads/banner$script", use the last "$".
+func optionsIndex(pattern string) int {
+	if len(pattern) >= 2 && pattern[0] == '/' {
+		for i := 2; i < len(pattern); i++ {
+			if pattern[i] == '$' && pattern[i-1] == '/' && startsWithOptionName(pattern[i+1:]) {
+				return i
+			}
+		}
+		if pattern[len(pattern)-1] == '/' {
+			return -1
+		}
+	}
+	return strings.LastIndexByte(pattern, '$')
+}
+
+// startsWithOptionName reports whether s begins with an option name such as
+// "script", "~image", "redirect=" or "3p,".
+func startsWithOptionName(s string) bool {
+	s = strings.TrimPrefix(s, "~")
+	n := 0
+	for n < len(s) {
+		c := s[n]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			break
+		}
+		n++
+	}
+	return n > 0 && (n == len(s) || s[n] == '=' || s[n] == ',')
+}
+
 func Compile(pattern string) (*Rule, error) {
 	if pattern == "" {
 		return nil, errors.New("empty pattern")
@@ -137,7 +176,7 @@ func Compile(pattern string) (*Rule, error) {
 	r := &Rule{raw: pattern}
 
 	// Extract $options suffix before processing the pattern
-	if idx := strings.LastIndexByte(pattern, '$'); idx >= 0 {
+	if idx := optionsIndex(pattern); idx >= 0 {
 		optStr := pattern[idx+1:]
 		pattern = pattern[:idx]
 		r.options = parseOptions(optStr)
@@ -368,8 +407,14 @@ func parseOptions(optStr string) Options {
 			// Deprecated: $mp4 is alias for $redirect=noopmp4-1s,$media
 			opts.Redirect = "noopmp4-1s"
 			opts.IncludeTypes |= ResourceMedia
-			// Silently ignore options we can't enforce at proxy level:
-			// $rewrite=, $genericblock
+		case strings.HasPrefix(opt, "rewrite="), opt == "genericblock":
+			// $rewrite=abp-resource:… swaps the response for a blank one, and
+			// blocking it is close to that. $genericblock only narrows
+			// exceptions. Both are ignored on purpose.
+		default:
+			if opts.Unsupported == "" {
+				opts.Unsupported = opt
+			}
 		}
 	}
 	return opts
