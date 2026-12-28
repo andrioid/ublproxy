@@ -79,6 +79,13 @@ func (a *apiHandler) handleCreateRule(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 
+	// RULE-01: refuse a site that can't be applied to the rule, instead of
+	// saving one the proxy would skip.
+	if _, err := blocklist.ScopeRule(req.Rule, req.Domain); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+
 	rule, err := a.store.CreateRule(sess.CredentialID, req.Rule, req.Domain)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create rule"})
