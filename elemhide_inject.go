@@ -426,6 +426,7 @@ func copyBytes(b []byte) []byte {
 }
 
 // collectAttrs reads all attributes from the tokenizer for the current tag.
+// Like browsers, it keeps the first of duplicate attributes.
 func collectAttrs(tokenizer *html.Tokenizer, hasAttr bool) map[string]string {
 	attrs := make(map[string]string)
 	if !hasAttr {
@@ -433,7 +434,10 @@ func collectAttrs(tokenizer *html.Tokenizer, hasAttr bool) map[string]string {
 	}
 	for {
 		key, val, more := tokenizer.TagAttr()
-		attrs[strings.ToLower(string(key))] = string(val)
+		name := strings.ToLower(string(key))
+		if _, dup := attrs[name]; !dup {
+			attrs[name] = string(val)
+		}
 		if !more {
 			break
 		}

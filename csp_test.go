@@ -25,7 +25,7 @@ func TestAllowNonceInPolicy(t *testing.T) {
 		{
 			name:   "github default-src none creates script-src and style-src",
 			policy: "default-src 'none'; base-uri 'self'",
-			want:   "default-src 'none'; base-uri 'self'; script-src " + n + "; style-src " + n,
+			want:   "default-src 'none'; base-uri 'self'; script-src 'none' " + n + "; style-src 'none' " + n,
 		},
 		{
 			name:   "default-src with sources is copied, not widened",
@@ -70,7 +70,7 @@ func TestAllowNonceInPolicy(t *testing.T) {
 		{
 			name:   "none is replaced",
 			policy: "script-src 'none'",
-			want:   "script-src " + n,
+			want:   "script-src 'none' " + n,
 		},
 		{
 			name:   "no script or style restriction is unchanged",
@@ -80,7 +80,34 @@ func TestAllowNonceInPolicy(t *testing.T) {
 		{
 			name:   "directive names are case insensitive and whitespace tolerant",
 			policy: "  SCRIPT-SRC   'self'\t;  ",
-			want:   "SCRIPT-SRC 'self' " + n,
+			want:   "SCRIPT-SRC   'self' " + n,
+		},
+		{
+			// Browsers ignore a directive whose name isn't ASCII-only, so a
+			// non-breaking space must not turn it into a real directive.
+			name:   "non-ASCII whitespace keeps an ignored directive ignored",
+			policy: "default-src 'none'; script-src\u00a0'unsafe-inline'",
+			want:   "default-src 'none'; script-src\u00a0'unsafe-inline'; script-src 'none' " + n + "; style-src 'none' " + n,
+		},
+		{
+			name:   "malformed nonce does not disable unsafe-inline",
+			policy: "script-src 'unsafe-inline' 'nonce-'",
+			want:   "script-src 'unsafe-inline' 'nonce-'",
+		},
+		{
+			name:   "malformed hash does not disable unsafe-inline",
+			policy: "script-src 'unsafe-inline' 'sha256-ab!c'",
+			want:   "script-src 'unsafe-inline' 'sha256-ab!c'",
+		},
+		{
+			name:   "unterminated nonce does not disable unsafe-inline",
+			policy: "script-src 'unsafe-inline' 'nonce-abc",
+			want:   "script-src 'unsafe-inline' 'nonce-abc",
+		},
+		{
+			name:   "elem-only directive also gets a fallback for older browsers",
+			policy: "default-src 'none'; script-src-elem 'self'",
+			want:   "default-src 'none'; script-src-elem 'self' " + n + "; script-src 'none' " + n + "; style-src 'none' " + n,
 		},
 		{
 			name:   "duplicate directive: only the first one counts",
@@ -136,6 +163,44 @@ func TestAllowNonceInMetaPolicies(t *testing.T) {
 	}
 }
 
+func TestAllowNonceInMetaPolicyKeepsOtherAttributes(t *testing.T) {
+	body := []byte(`<meta id="site-csp" data-x='a"b' http-equiv=Content-Security-Policy content='script-src &apos;self&apos;' />`)
+	got := string(allowNonceInMetaPolicies(body, "N"))
+	want := `<meta id="site-csp" data-x='a"b' http-equiv=Content-Security-Policy content="script-src &#39;self&#39; &#39;nonce-N&#39;" />`
+	if got != want {
+		t.Errorf("\n got: %s\nwant: %s", got, want)
+	}
+
+	// A policy that already allows inline code is copied byte for byte.
+	same := []byte(`<meta id="site-csp" http-equiv="Content-Security-Policy" content="script-src 'unsafe-inline'">`)
+	if got := allowNonceInMetaPolicies(same, "N"); string(got) != string(same) {
+		t.Errorf("unchanged policy rewritten: %s", got)
+	}
+}
+
+// Browsers use the first of duplicate attributes, so the rewrite must too.
+func TestAllowNonceInMetaPolicyDuplicateAttributes(t *testing.T) {
+	body := []byte(`<meta http-equiv="Content-Security-Policy" content="script-src 'none'" content="script-src 'unsafe-inline'">`)
+	got := string(allowNonceInMetaPolicies(body, "N"))
+	want := `<meta http-equiv="Content-Security-Policy" content="script-src &#39;none&#39; &#39;nonce-N&#39;" content="script-src 'unsafe-inline'">`
+	if got != want {
+		t.Errorf("\n got: %s\nwant: %s", got, want)
+	}
+	if hasMetaPolicy([]byte(`<meta http-equiv="refresh" http-equiv="Content-Security-Policy" content="x">`)) {
+		t.Error("only the first http-equiv counts")
+	}
+}
+
+func TestHasMetaPolicyEntityEncodedName(t *testing.T) {
+	body := []byte(`<meta http-equiv="Content-Security-Polic&#121;" content="style-src 'none'">`)
+	if !hasMetaPolicy(body) {
+		t.Fatal("entity-encoded policy name should be detected")
+	}
+	if got := string(allowNonceInMetaPolicies(body, "N")); !strings.Contains(got, "&#39;nonce-N&#39;") {
+		t.Errorf("entity-encoded policy not rewritten: %s", got)
+	}
+}
+
 func TestHasMetaPolicy(t *testing.T) {
 	if !hasMetaPolicy([]byte(`<meta http-equiv="content-security-policy" content="x">`)) {
 		t.Error("expected meta policy")
@@ -178,7 +243,7 @@ func TestElementHidingAddsNonceUnderStrictPolicy(t *testing.T) {
 	if matches[1][1] != nonce {
 		t.Error("style and script should share one nonce")
 	}
-	want := "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'"
+	want := "default-src 'none'; script-src 'none' 'nonce-" + nonce + "'; style-src 'none' 'nonce-" + nonce + "'"
 	if got := resp.Header.Get("Content-Security-Policy"); got != want {
 		t.Errorf("CSP = %q, want %q", got, want)
 	}

@@ -7,6 +7,7 @@ import (
 	htmlpkg "html"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -21,18 +22,25 @@ import (
 // (SEC-08).
 //
 // Rules for one policy, applied separately to scripts and styles:
-//   - The nonce goes into every existing <kind>-src-elem and <kind>-src
+//   - The nonce is appended to every existing <kind>-src-elem and <kind>-src
 //     directive. Browsers that support -elem use it; older ones fall back to
 //     the plain directive.
-//   - If neither exists but default-src does, a <kind>-src directive is created
-//     from the default-src sources plus the nonce. default-src itself is never
-//     widened, so other resource types stay as restricted as before.
+//   - If <kind>-src is missing but default-src exists, a <kind>-src directive
+//     is created from the default-src sources plus the nonce, even when
+//     <kind>-src-elem exists, so older browsers that ignore -elem are covered.
+//     default-src itself is never widened, and the copy behaves exactly like
+//     default-src for everything except elements carrying the nonce.
 //   - A directive that already allows inline code ('unsafe-inline' without any
-//     nonce or hash, or for scripts 'strict-dynamic') is left alone: browsers
-//     ignore 'unsafe-inline' once a nonce is present, so adding one would break
-//     the site's own inline code.
-//   - 'none' is dropped when adding the nonce, since it must stand alone.
-//   - Only the first occurrence of a directive counts, as in browsers.
+//     valid nonce or hash, or for scripts 'strict-dynamic') is left alone:
+//     browsers ignore 'unsafe-inline' once a nonce is present, so adding one
+//     would break the site's own inline code.
+//   - Directives are copied byte for byte and the nonce is only appended, so
+//     nothing the browser ignored (invalid names, malformed sources, non-ASCII
+//     whitespace) can turn into something it enforces. 'none' stays too:
+//     browsers ignore it once other sources are listed.
+//   - Parsing follows CSP3: split on ";", then on ASCII whitespace. Only the
+//     first occurrence of a directive counts, and names that aren't
+//     ALPHA / DIGIT / "-" are ignored, as in browsers.
 
 const (
 	cspHeader           = "Content-Security-Policy"
@@ -90,10 +98,26 @@ func allowNonceInHeaderValue(value, nonce string) string {
 	return strings.Join(policies, ", ")
 }
 
+// asciiWhitespace is CSP's (and HTML's) ASCII whitespace.
+const asciiWhitespace = "\t\n\f\r "
+
+func asciiFields(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(asciiWhitespace, r) })
+}
+
+func validDirectiveName(name string) bool {
+	for _, c := range []byte(name) {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return name != ""
+}
+
 type cspDirective struct {
-	name    string // lowercased
 	sources []string
-	raw     string // trimmed original text, used when the directive is untouched
+	text    string // the directive as the site wrote it, trimmed
+	nonce   bool   // append our nonce
 }
 
 // allowNonceInPolicy rewrites a single serialized policy so that inline
@@ -102,66 +126,51 @@ func allowNonceInPolicy(policy, nonce string) string {
 	var directives []*cspDirective
 	first := map[string]*cspDirective{}
 	for _, part := range strings.Split(policy, ";") {
-		fields := strings.Fields(part)
-		if len(fields) == 0 {
+		text := strings.Trim(part, asciiWhitespace)
+		if text == "" {
 			continue
 		}
-		d := &cspDirective{name: strings.ToLower(fields[0]), sources: fields[1:], raw: strings.Join(fields, " ")}
+		fields := asciiFields(text)
+		d := &cspDirective{sources: fields[1:], text: text}
 		directives = append(directives, d)
-		if _, seen := first[d.name]; !seen {
-			first[d.name] = d
+		name := strings.ToLower(fields[0])
+		if _, seen := first[name]; !seen && validDirectiveName(name) {
+			first[name] = d
 		}
 	}
 
-	nonceSource := "'nonce-" + nonce + "'"
-	changed := map[*cspDirective]bool{}
+	changed := false
 	for _, kind := range []string{"script", "style"} {
-		var targets []*cspDirective
 		for _, name := range []string{kind + "-src", kind + "-src-elem"} {
-			if d := first[name]; d != nil {
-				targets = append(targets, d)
+			if d := first[name]; d != nil && !allowsInline(d.sources, kind) {
+				d.nonce = true
+				changed = true
 			}
 		}
-		if len(targets) == 0 {
-			def := first["default-src"]
-			if def == nil || allowsInline(def.sources, kind) {
-				continue
-			}
-			d := &cspDirective{name: kind + "-src", sources: append([]string{}, def.sources...)}
-			d.raw = d.name
-			directives = append(directives, d)
-			targets = append(targets, d)
-		}
-		for _, d := range targets {
-			if allowsInline(d.sources, kind) {
-				continue
-			}
-			sources := d.sources[:0:0]
-			for _, s := range d.sources {
-				if !strings.EqualFold(s, "'none'") {
-					sources = append(sources, s)
-				}
-			}
-			d.sources = append(sources, nonceSource)
-			changed[d] = true
+		def := first["default-src"]
+		if first[kind+"-src"] == nil && def != nil && !allowsInline(def.sources, kind) {
+			text := strings.Join(append([]string{kind + "-src"}, def.sources...), " ")
+			directives = append(directives, &cspDirective{text: text, nonce: true})
+			changed = true
 		}
 	}
 
-	if len(changed) == 0 {
+	if !changed {
 		return policy
 	}
 	parts := make([]string, len(directives))
 	for i, d := range directives {
-		if !changed[d] {
-			parts[i] = d.raw
-			continue
+		parts[i] = d.text
+		if d.nonce {
+			parts[i] += " 'nonce-" + nonce + "'"
 		}
-		// Keep the directive name as the site wrote it.
-		name := strings.Fields(d.raw)[0]
-		parts[i] = name + " " + strings.Join(d.sources, " ")
 	}
 	return strings.Join(parts, "; ")
 }
+
+// nonceOrHashSource matches a complete, valid CSP nonce or hash source.
+// Malformed ones are ignored by browsers and don't disable 'unsafe-inline'.
+var nonceOrHashSource = regexp.MustCompile(`^'(?i:nonce|sha256|sha384|sha512)-[A-Za-z0-9+/_-]+={0,2}'$`)
 
 // allowsInline reports whether a source list already allows inline code of
 // the given kind without any nonce.
@@ -172,8 +181,7 @@ func allowsInline(sources []string, kind string) bool {
 		switch {
 		case ls == "'unsafe-inline'":
 			unsafeInline = true
-		case strings.HasPrefix(ls, "'nonce-"), strings.HasPrefix(ls, "'sha256-"),
-			strings.HasPrefix(ls, "'sha384-"), strings.HasPrefix(ls, "'sha512-"):
+		case nonceOrHashSource.MatchString(s):
 			return false
 		case ls == "'strict-dynamic'" && kind == "script":
 			return false
@@ -188,13 +196,19 @@ func isMetaPolicy(attrs map[string]string) bool {
 	return strings.EqualFold(strings.TrimSpace(attrs["http-equiv"]), cspHeader)
 }
 
+// mayHaveMetaPolicy is a cheap pre-check before tokenizing. It looks for the
+// attribute name, which unlike its value can't be written with entities.
+func mayHaveMetaPolicy(body []byte) bool {
+	return indexCaseInsensitive(body, []byte("http-equiv")) >= 0
+}
+
 // hasMetaPolicy reports whether the document contains a policy <meta> tag.
 func hasMetaPolicy(body []byte) bool {
-	if indexCaseInsensitive(body, []byte("content-security-policy")) < 0 {
+	if !mayHaveMetaPolicy(body) {
 		return false
 	}
 	found := false
-	walkMetaTags(body, func(attrs map[string]string) []byte {
+	walkMetaTags(body, func(raw []byte, attrs map[string]string) []byte {
 		if isMetaPolicy(attrs) {
 			found = true
 		}
@@ -204,24 +218,29 @@ func hasMetaPolicy(body []byte) bool {
 }
 
 // allowNonceInMetaPolicies rewrites the content of every policy <meta> tag.
-// Other markup is copied byte for byte.
+// Only the value of the first content attribute changes; everything else is
+// copied byte for byte.
 func allowNonceInMetaPolicies(body []byte, nonce string) []byte {
-	if indexCaseInsensitive(body, []byte("content-security-policy")) < 0 {
+	if !mayHaveMetaPolicy(body) {
 		return body
 	}
-	return walkMetaTags(body, func(attrs map[string]string) []byte {
+	return walkMetaTags(body, func(raw []byte, attrs map[string]string) []byte {
 		if !isMetaPolicy(attrs) {
 			return nil
 		}
-		content := allowNonceInHeaderValue(attrs["content"], nonce)
-		return []byte(`<meta http-equiv="` + htmlpkg.EscapeString(attrs["http-equiv"]) +
-			`" content="` + htmlpkg.EscapeString(content) + `">`)
+		// A <meta> policy is a single policy: commas are not separators.
+		content := attrs["content"]
+		rewritten := allowNonceInPolicy(content, nonce)
+		if rewritten == content {
+			return nil
+		}
+		return replaceAttrValue(raw, "content", `"`+htmlpkg.EscapeString(rewritten)+`"`)
 	})
 }
 
 // walkMetaTags copies body, letting replace substitute a <meta> tag's bytes.
 // A nil replacement keeps the original tag.
-func walkMetaTags(body []byte, replace func(attrs map[string]string) []byte) []byte {
+func walkMetaTags(body []byte, replace func(raw []byte, attrs map[string]string) []byte) []byte {
 	var buf bytes.Buffer
 	buf.Grow(len(body))
 	tokenizer := html.NewTokenizer(bytes.NewReader(body))
@@ -241,7 +260,7 @@ func walkMetaTags(body []byte, replace func(attrs map[string]string) []byte) []b
 			}
 			// Raw() must be copied before TagAttr() rewrites it.
 			raw := copyBytes(tokenizer.Raw())
-			if r := replace(collectAttrs(tokenizer, hasAttr)); r != nil {
+			if r := replace(raw, collectAttrs(tokenizer, hasAttr)); r != nil {
 				buf.Write(r)
 			} else {
 				buf.Write(raw)
@@ -250,4 +269,72 @@ func walkMetaTags(body []byte, replace func(attrs map[string]string) []byte) []b
 			buf.Write(tokenizer.Raw())
 		}
 	}
+}
+
+// replaceAttrValue replaces the value of the first attribute called name in a
+// raw start tag, following the HTML tokenizer's attribute rules. value must be
+// already quoted and escaped. Returns nil if the attribute isn't found.
+func replaceAttrValue(raw []byte, name, value string) []byte {
+	isSpace := func(c byte) bool { return strings.IndexByte(asciiWhitespace, c) >= 0 }
+	i := 1 // skip "<"
+	for i < len(raw) && !isSpace(raw[i]) && raw[i] != '/' && raw[i] != '>' {
+		i++
+	}
+	for i < len(raw) {
+		for i < len(raw) && (isSpace(raw[i]) || raw[i] == '/') {
+			i++
+		}
+		if i >= len(raw) || raw[i] == '>' {
+			return nil
+		}
+		nameStart := i
+		i++ // a name may start with "="
+		for i < len(raw) && !isSpace(raw[i]) && raw[i] != '/' && raw[i] != '>' && raw[i] != '=' {
+			i++
+		}
+		attrName := strings.ToLower(string(raw[nameStart:i]))
+		j := i
+		for j < len(raw) && isSpace(raw[j]) {
+			j++
+		}
+		if j >= len(raw) || raw[j] != '=' {
+			// No value: insert one right after the name.
+			if attrName == name {
+				return concatBytes(raw[:i], []byte("="+value), raw[i:])
+			}
+			continue
+		}
+		j++
+		for j < len(raw) && isSpace(raw[j]) {
+			j++
+		}
+		valStart := j
+		if j < len(raw) && (raw[j] == '"' || raw[j] == '\'') {
+			q := raw[j]
+			j++
+			for j < len(raw) && raw[j] != q {
+				j++
+			}
+			if j < len(raw) {
+				j++
+			}
+		} else {
+			for j < len(raw) && !isSpace(raw[j]) && raw[j] != '>' {
+				j++
+			}
+		}
+		if attrName == name {
+			return concatBytes(raw[:valStart], []byte(value), raw[j:])
+		}
+		i = j
+	}
+	return nil
+}
+
+func concatBytes(parts ...[]byte) []byte {
+	var b []byte
+	for _, p := range parts {
+		b = append(b, p...)
+	}
+	return b
 }
