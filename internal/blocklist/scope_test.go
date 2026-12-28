@@ -15,7 +15,6 @@ func TestScopeRuleToDomain(t *testing.T) {
 		{"example.com##.ad", "EXAMPLE.com.", "example.com##.ad"},
 		{"||ads.net^", "example.com", "||ads.net^$domain=example.com"},
 		{"||ads.net^$script", "example.com", "||ads.net^$script,domain=example.com"},
-		{"@@||cdn.net/lib.js", "example.com", "@@||cdn.net/lib.js$domain=example.com"},
 		{"/ads$/", "example.com", "/ads$/$domain=example.com"},
 		{"||ads.net^$domain=example.com", "example.com", "||ads.net^$domain=example.com"},
 		{"##.ad", "", "##.ad"},
@@ -51,23 +50,27 @@ func TestScopeRuleRefuses(t *testing.T) {
 	}
 }
 
-// RULE-06: a passthrough rule (@@||host^) exempts a whole host from
-// decryption. Adding $domain= would quietly turn that off, so it's refused
-// with ErrPassthroughScope and callers keep the rule as it is.
-func TestScopeRuleKeepsPassthrough(t *testing.T) {
+// RULE-06: any network exception may exempt a host from decryption
+// (MatchesExceptionHost), and $domain= would quietly turn that off. They're
+// never rewritten: ScopeRule returns ErrExceptionScope and callers keep the
+// rule as it is.
+func TestScopeRuleKeepsNetworkExceptions(t *testing.T) {
 	for _, tc := range []struct{ rule, domain string }{
 		{"@@||bank.com^", "bank.com"},
 		{"@@||bank.com", "bank.com"},
 		{"@@||bank.com^$script", "bank.com"},
 		{"@@||bank.com/", "bank.com"},
 		{"@@|https://bank.com/", "bank.com"},
+		{"@@https://bank.com/", "bank.com"},
+		{"@@bank.com", "bank.com"},
+		{`@@/^https:\/\/bank\.com\//`, "bank.com"},
+		{"@@||cdn.net/lib.js", "example.com"},
 		// Checked before the site, so a bad stored site can't drop it.
 		{"@@||bank.com^", "https://bank.com"},
 	} {
-		rule := tc.rule
-		got, err := ScopeRule(rule, tc.domain)
-		if !errors.Is(err, ErrPassthroughScope) {
-			t.Errorf("ScopeRule(%q) = %q, %v; want ErrPassthroughScope", rule, got, err)
+		got, err := ScopeRule(tc.rule, tc.domain)
+		if !errors.Is(err, ErrExceptionScope) {
+			t.Errorf("ScopeRule(%q, %q) = %q, %v; want ErrExceptionScope", tc.rule, tc.domain, got, err)
 		}
 	}
 }

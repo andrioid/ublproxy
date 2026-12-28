@@ -147,10 +147,10 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 		for _, r := range dbRules {
 			// RULE-01: a rule saved with a site applies only there. A stored
 			// rule whose site can't be applied is skipped, not widened to
-			// every site, except passthrough rules, which keep exempting
-			// their whole host (RULE-06).
+			// every site, except network exceptions, which load unchanged so
+			// a host they exempt from decryption stays exempt (RULE-06).
 			line, err := blocklist.ScopeRule(r.Rule, r.Domain)
-			if errors.Is(err, blocklist.ErrPassthroughScope) {
+			if errors.Is(err, blocklist.ErrExceptionScope) {
 				line, err = r.Rule, nil
 			}
 			if err != nil {
