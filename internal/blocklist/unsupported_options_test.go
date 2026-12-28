@@ -65,6 +65,9 @@ func TestRegexDollarIsNotAnOption(t *testing.T) {
 		{`/\/ad[0-9]$/`, "https://example.com/ad1"},
 		{`/banner/$script`, "https://example.com/banner/x.js"},
 		{`/ads/banner$script`, "https://example.com/ads/banner.js"},
+		{`/foo\/$/`, "https://example.com/foo/"},
+		{`/a[/$]b/`, "https://example.com/a$b"},
+		{`/a/b/$script`, "https://example.com/a/b/c.js"},
 	}
 	for _, c := range cases {
 		rs := NewRuleSet()
@@ -75,5 +78,17 @@ func TestRegexDollarIsNotAnOption(t *testing.T) {
 		if !rs.ShouldBlockRequest(c.url, MatchContext{ResourceType: ResourceScript}) {
 			t.Errorf("%s: should block %s", c.rule, c.url)
 		}
+	}
+}
+
+// The options of a regex rule start after its closing slash, even when an
+// option value has its own "/$".
+func TestRegexOptionValueWithSlashDollar(t *testing.T) {
+	r, err := Compile(`/foo/$removeparam=/^utm\/$/`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.options.Unsupported != "" || r.options.RemoveParam == "" {
+		t.Errorf("options = %+v, want a removeparam and nothing unsupported", r.options)
 	}
 }

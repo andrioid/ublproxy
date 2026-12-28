@@ -133,19 +133,44 @@ type Rule struct {
 
 // Compile parses an adblock filter pattern string into a Rule.
 // optionsIndex returns the index of the "$" that starts a rule's options, or
-// -1. In a regex rule ("/.../") a "$" is an end anchor, so its options can
-// only start right after the closing slash ("/ads$/$script"); a regex with
-// no "/$" and a trailing "/" ("/ads$/") has no options at all.
+// -1. In a regex rule ("/.../") a "$" can be an end anchor, so the closing
+// slash is found first, skipping escapes and character classes: options can
+// only start right after it ("/ads$/$script"), and a regex that ends there
+// has none ("/ads$/"). A pattern whose first unescaped slash is followed by
+// anything else ("/ads/banner$script") is a path, not a regex.
 func optionsIndex(pattern string) int {
 	if len(pattern) >= 2 && pattern[0] == '/' {
-		if i := strings.LastIndex(pattern, "/$"); i > 0 {
-			return i + 1
-		}
-		if pattern[len(pattern)-1] == '/' {
-			return -1
+		if end := regexEnd(pattern); end > 0 {
+			switch {
+			case end == len(pattern)-1:
+				return -1
+			case pattern[end+1] == '$':
+				return end + 1
+			}
 		}
 	}
 	return strings.LastIndexByte(pattern, '$')
+}
+
+// regexEnd returns the index of the slash closing the regex that starts at
+// pattern[0], or -1.
+func regexEnd(pattern string) int {
+	inClass := false
+	for i := 1; i < len(pattern); i++ {
+		switch c := pattern[i]; {
+		case c == '\\':
+			i++
+		case inClass:
+			if c == ']' {
+				inClass = false
+			}
+		case c == '[':
+			inClass = true
+		case c == '/':
+			return i
+		}
+	}
+	return -1
 }
 
 func Compile(pattern string) (*Rule, error) {
