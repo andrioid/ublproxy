@@ -73,7 +73,7 @@ Add your own blocking and element-hiding rules in the portal using adblock filte
 
 ### Invisible to websites
 
-Signing in never changes the pages you visit: a signed-in user and a guest with the same rules get byte-identical HTML. Filtered pages carry nothing that names ublproxy, its portal address or your account. Sites can still notice the effects of filtering, such as missing ads, the way they notice any ad blocker.
+Signing in never changes the pages you visit by itself: a signed-in user and a guest with the same rules get the same filtering, apart from the random per-response nonce on pages with a content security policy. Filtered pages carry nothing that names ublproxy, its portal address or your account. Sites can still notice the effects of filtering, such as missing ads, the way they notice any ad blocker.
 
 ### Encrypted, all the way
 

@@ -8,9 +8,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 
 	"ublproxy/internal/blocklist"
 )
@@ -92,9 +96,29 @@ func TestSEC09ExplicitProxyUndetectable(t *testing.T) {
 			env := startTestEnv(t, detectabilityUpstream(tc.page), detectabilityRules())
 			env.handler.sessions = newSessionMap()
 			env.handler.portalOrigin = detectabilityPortal
-			client := env.httpClient(t)
 
-			for _, base := range []string{env.httpsURL, env.httpURL} {
+			// Desktop browsers reach the proxy over TLS; that path used to
+			// add the picker, so test it alongside the plain HTTP proxy.
+			tlsProxy := httptest.NewTLSServer(env.handler)
+			t.Cleanup(tlsProxy.Close)
+			proxyURL, _ := url.Parse(tlsProxy.URL)
+			roots := env.caPool.Clone()
+			roots.AddCert(tlsProxy.Certificate())
+			tlsClient := &http.Client{Transport: &http.Transport{
+				Proxy:           http.ProxyURL(proxyURL),
+				TLSClientConfig: &tls.Config{RootCAs: roots},
+			}}
+
+			for _, c := range []struct {
+				client *http.Client
+				base   string
+			}{
+				{tlsClient, env.httpsURL},
+				{tlsClient, env.httpURL},
+				{env.httpClient(t), env.httpsURL},
+				{env.httpClient(t), env.httpURL},
+			} {
+				client, base := c.client, c.base
 				assertGuestMatchesSignedIn(t, env.handler.sessions, func(t *testing.T) (http.Header, []byte) {
 					resp, err := client.Get(base + "/page.html")
 					if err != nil {
@@ -181,5 +205,40 @@ func TestSEC09NoPublicPickerAsset(t *testing.T) {
 	}
 	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Error("/api/picker.js must not be readable by other origins")
+	}
+}
+
+// SEC-05, SEC-09: stripping leaves no marker, so the bytes on either side of
+// a removed element become neighbours. They must not join into new markup,
+// such as a stray "<" before the element and "img onerror=..." after it.
+func TestStrippingDoesNotJoinNeighbouringText(t *testing.T) {
+	p := newProxyHandler(nil, nil)
+	p.baselineRules.Store(detectabilityRules())
+	sc := srcBlockContext{scheme: "https", host: "page.com", proxy: p}
+
+	for _, after := range []string{`img src=x onerror="alert(1)">`, `!-- c -->x`, `/p>x`, `?x>y`, `svg onload=alert(1)>`} {
+		page := `<p>a<<script src="https://ads.tracker.com/a.js"></script>` + after + `</p>`
+		out, n := stripBlockedResources([]byte(page), sc)
+		if n != 1 {
+			t.Fatalf("%q: stripped %d, want 1", after, n)
+		}
+		want := "a<" + after
+		var text strings.Builder
+		z := html.NewTokenizer(strings.NewReader(string(out)))
+		for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+			switch tt {
+			case html.TextToken:
+				text.Write(z.Text())
+			case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken:
+				if name, _ := z.TagName(); string(name) != "p" {
+					t.Errorf("%q: stripping created a <%s> tag: %s", after, name, out)
+				}
+			default:
+				t.Errorf("%q: stripping created a %v token: %s", after, tt, out)
+			}
+		}
+		if text.String() != want {
+			t.Errorf("%q: text = %q, want %q (output %s)", after, text.String(), want, out)
+		}
 	}
 }

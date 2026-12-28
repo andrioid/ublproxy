@@ -385,6 +385,14 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 			// The element is dropped without a trace: a marker comment would
 			// let the page detect ublproxy (SEC-09). The debug log keeps it.
 			slog.Debug("elemhide/stripped", "host", sc.host, "tag", tagNameLower, "url", resolved)
+			// Without the element, the text before and after it become
+			// neighbours. A "<" the parser read as text could then open a
+			// new tag with the bytes that follow ("<" + "img onerror=...").
+			// Escaping it keeps the same text and creates no markup (SEC-05).
+			if out := buf.Bytes(); len(out) > 0 && out[len(out)-1] == '<' {
+				buf.Truncate(len(out) - 1)
+				buf.WriteString("&lt;")
+			}
 			stripped++
 			if !voidElements[tagNameLower] {
 				skipUntilClose(tokenizer, tagNameLower)
