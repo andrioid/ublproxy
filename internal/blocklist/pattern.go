@@ -132,6 +132,22 @@ type Rule struct {
 }
 
 // Compile parses an adblock filter pattern string into a Rule.
+// optionsIndex returns the index of the "$" that starts a rule's options, or
+// -1. In a regex rule ("/.../") a "$" is an end anchor, so its options can
+// only start right after the closing slash ("/ads$/$script"); a regex with
+// no "/$" and a trailing "/" ("/ads$/") has no options at all.
+func optionsIndex(pattern string) int {
+	if len(pattern) >= 2 && pattern[0] == '/' {
+		if i := strings.LastIndex(pattern, "/$"); i > 0 {
+			return i + 1
+		}
+		if pattern[len(pattern)-1] == '/' {
+			return -1
+		}
+	}
+	return strings.LastIndexByte(pattern, '$')
+}
+
 func Compile(pattern string) (*Rule, error) {
 	if pattern == "" {
 		return nil, errors.New("empty pattern")
@@ -140,7 +156,7 @@ func Compile(pattern string) (*Rule, error) {
 	r := &Rule{raw: pattern}
 
 	// Extract $options suffix before processing the pattern
-	if idx := strings.LastIndexByte(pattern, '$'); idx >= 0 {
+	if idx := optionsIndex(pattern); idx >= 0 {
 		optStr := pattern[idx+1:]
 		pattern = pattern[:idx]
 		r.options = parseOptions(optStr)

@@ -53,3 +53,27 @@ func TestUnsupportedOptionsKeepExceptions(t *testing.T) {
 		t.Error("exception with an unknown option was dropped")
 	}
 }
+
+// A "$" inside a regex is an end anchor, not the start of options, so it
+// must not make the rule look like it has an unknown option.
+func TestRegexDollarIsNotAnOption(t *testing.T) {
+	cases := []struct {
+		rule, url string
+	}{
+		{`/ads$/`, "https://example.com/ads"},
+		{`/ads$/$script`, "https://example.com/ads"},
+		{`/\/ad[0-9]$/`, "https://example.com/ad1"},
+		{`/banner/$script`, "https://example.com/banner/x.js"},
+		{`/ads/banner$script`, "https://example.com/ads/banner.js"},
+	}
+	for _, c := range cases {
+		rs := NewRuleSet()
+		rs.AddLine(c.rule)
+		if rs.ParseErrors() != 0 {
+			t.Errorf("%s: ParseErrors() = %d, want 0", c.rule, rs.ParseErrors())
+		}
+		if !rs.ShouldBlockRequest(c.url, MatchContext{ResourceType: ResourceScript}) {
+			t.Errorf("%s: should block %s", c.rule, c.url)
+		}
+	}
+}
