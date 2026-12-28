@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -144,7 +145,19 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 		slog.Warn("user-rules: failed to load rules", "user", shortUserID(credentialID), "err", err)
 	} else {
 		for _, r := range dbRules {
-			rs.AddLine(r.Rule)
+			// RULE-01: a rule saved with a site applies only there. A stored
+			// rule whose site can't be applied is skipped, not widened to
+			// every site, except passthrough rules, which keep exempting
+			// their whole host (RULE-06).
+			line, err := blocklist.ScopeRule(r.Rule, r.Domain)
+			if errors.Is(err, blocklist.ErrPassthroughScope) {
+				line, err = r.Rule, nil
+			}
+			if err != nil {
+				slog.Warn("user-rules: skipping rule", "user", shortUserID(credentialID), "rule_id", r.ID, "err", err)
+				continue
+			}
+			rs.AddLine(line)
 		}
 	}
 
