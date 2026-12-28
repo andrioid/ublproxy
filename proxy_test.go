@@ -1159,7 +1159,7 @@ func TestScriptStrippingBlockedHost(t *testing.T) {
 
 	// Blocked script should be stripped with a comment
 	if strings.Contains(bodyStr, "ads.tracker.com") {
-		t.Errorf("blocked script should be removed without a trace, got:\n%s", bodyStr)
+		t.Errorf("blocked script should be removed, got:\n%s", bodyStr)
 	}
 	// The <script> element itself should be gone (no opening tag)
 	if strings.Contains(bodyStr, `<script src="https://ads.tracker.com`) {
@@ -1358,7 +1358,7 @@ func TestIframeStrippingBlockedHost(t *testing.T) {
 
 	// Blocked iframe should be stripped
 	if strings.Contains(bodyStr, "ads.tracker.com") {
-		t.Errorf("blocked iframe should be removed without a trace, got:\n%s", bodyStr)
+		t.Errorf("blocked iframe should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<iframe src="https://ads.tracker.com`) {
 		t.Errorf("blocked iframe element should be removed, got:\n%s", bodyStr)
@@ -1436,7 +1436,7 @@ func TestObjectStrippingBlockedHost(t *testing.T) {
 
 	// Blocked object should be stripped
 	if strings.Contains(bodyStr, "ads.tracker.com") {
-		t.Errorf("blocked object should be removed without a trace, got:\n%s", bodyStr)
+		t.Errorf("blocked object should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<object data="https://ads.tracker.com`) {
 		t.Errorf("blocked object element should be removed, got:\n%s", bodyStr)
@@ -1481,7 +1481,7 @@ func TestObjectStrippingNestedContent(t *testing.T) {
 
 	// Nested content inside blocked object should also be stripped
 	if strings.Contains(bodyStr, "ads.tracker.com") {
-		t.Errorf("blocked object should be removed without a trace, got:\n%s", bodyStr)
+		t.Errorf("blocked object should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, "Fallback content") {
 		t.Errorf("nested content should be stripped with the object, got:\n%s", bodyStr)
@@ -1519,7 +1519,7 @@ func TestEmbedStrippingBlockedHost(t *testing.T) {
 
 	// Blocked embed should be stripped
 	if strings.Contains(bodyStr, "ads.tracker.com") {
-		t.Errorf("blocked embed should be removed without a trace, got:\n%s", bodyStr)
+		t.Errorf("blocked embed should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<embed src="https://ads.tracker.com`) {
 		t.Errorf("blocked embed element should be removed, got:\n%s", bodyStr)

@@ -208,9 +208,8 @@ func TestSEC09NoPublicPickerAsset(t *testing.T) {
 	}
 }
 
-// SEC-05, SEC-09: stripping leaves no marker, so the bytes on either side of
-// a removed element become neighbours. They must not join into new markup
-// ("<" + "img onerror=...") or a different character reference
+// SEC-05: the bytes on either side of a removed element must not join into
+// new markup ("<" + "img onerror=...") or a different character reference
 // ("&am" + "p;"): the page must read as if the element had been removed.
 func TestStrippingDoesNotJoinNeighbouringText(t *testing.T) {
 	p := newProxyHandler(nil, nil)
@@ -252,7 +251,8 @@ func TestStrippingDoesNotJoinNeighbouringText(t *testing.T) {
 }
 
 // pageText returns the decoded text of a page and fails on any tag other
-// than <p>. With skipScripts, script elements and their contents are left out.
+// than <p> or comment other than the empty placeholder for a removed element.
+// With skipScripts, script elements and their contents are left out.
 func pageText(t *testing.T, page string, skipScripts bool) string {
 	t.Helper()
 	var text strings.Builder
@@ -266,9 +266,40 @@ func pageText(t *testing.T, page string, skipScripts bool) string {
 		case inScript:
 		case tt == html.TextToken:
 			text.Write(z.Text())
+		case tt == html.CommentToken && len(z.Text()) == 0:
 		case string(name) != "p":
 			t.Errorf("unexpected %v %q in %q", tt, name, page)
 		}
 	}
 	return text.String()
+}
+
+// SEC-05: inside SVG, "]]>" closes a CDATA section that only the full parser
+// tracks. Stripping must not rewrite it, or the rest of the page would be
+// swallowed as CDATA text.
+func TestStrippingKeepsForeignCDATAClosed(t *testing.T) {
+	p := newProxyHandler(nil, nil)
+	p.baselineRules.Store(detectabilityRules())
+	sc := srcBlockContext{scheme: "https", host: "page.com", proxy: p}
+	page := `<svg><text><![CDATA[a>b]]><script src="https://ads.tracker.com/a.js"></script></text></svg><p>Content</p>`
+	out, _ := stripBlockedResources([]byte(page), sc)
+
+	doc, err := html.Parse(strings.NewReader(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "p" {
+			found = true
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if !found {
+		t.Errorf("paragraph after the SVG was swallowed: %s", out)
+	}
 }

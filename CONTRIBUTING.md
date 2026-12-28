@@ -93,7 +93,7 @@ curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://1819.is \
   | grep 'display: none'
 ```
 
-Responses carry no ublproxy header or marker, because pages can read both (SEC-09). To see what filtering did, run with `--log-level debug`: each filtered page logs `elemhide/applied` with the number of hiding selectors injected and elements stripped, and each stripped element logs `elemhide/stripped` with its URL. Both counts can be 0, and hidden counts selectors, not visible elements.
+Responses carry no ublproxy header or marker, because pages can read both (SEC-09). A stripped element leaves an empty `<!---->` comment in its place, so the text on either side can't join into new markup. To see what filtering did, run with `--log-level debug`: each filtered page logs `elemhide/applied` with the number of hiding selectors injected and elements stripped, and each stripped element logs `elemhide/stripped` with its URL. Both counts can be 0, and hidden counts selectors, not visible elements.
 
 ### HTML encoding and fallback
 
