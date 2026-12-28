@@ -231,6 +231,11 @@ func TestStrippingDoesNotJoinNeighbouringText(t *testing.T) {
 		{"&#x2", "6;"},
 		{"&am", ad + "p;"},
 		{"a\r", "\nb"},
+		{"&#" + strings.Repeat("0", 40) + "65", "1;"},
+		{"&#x" + strings.Repeat("0", 40) + "4", "1;"},
+		{"&#13", "\nb"},
+		{"&#xD", "\nb"},
+		{"&#" + strings.Repeat("0", 40) + "6", ad + "5;"},
 	} {
 		page := "<p>" + tc.before + ad + tc.after + "</p>"
 		out, n := stripBlockedResources([]byte(page), sc)

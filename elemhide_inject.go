@@ -340,8 +340,14 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 	tokenizer := html.NewTokenizer(bytes.NewReader(src))
 	stripped := 0
 
+	// Where the text token written last starts in buf, or -1 if something
+	// else has been written since. See sealText.
+	textStart := -1
+
 	for {
 		tt := tokenizer.Next()
+		prevStart := textStart
+		textStart = -1
 
 		switch tt {
 		case html.ErrorToken:
@@ -386,11 +392,20 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 			// The element is dropped without a trace: a marker comment would
 			// let the page detect ublproxy (SEC-09). The debug log keeps it.
 			slog.Debug("elemhide/stripped", "host", sc.host, "tag", tagNameLower, "url", resolved)
-			sealTrailingText(&buf)
+			if prevStart >= 0 {
+				sealText(&buf, prevStart)
+				// Nothing is written for the element, so a second one
+				// stripped right after it still follows this text.
+				textStart = prevStart
+			}
 			stripped++
 			if !voidElements[tagNameLower] {
 				skipUntilClose(tokenizer, tagNameLower)
 			}
+
+		case html.TextToken:
+			textStart = buf.Len()
+			buf.Write(tokenizer.Raw())
 
 		default:
 			buf.Write(tokenizer.Raw())
@@ -398,39 +413,35 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 	}
 }
 
-// sealTrailingText prepares buf for an element to be removed after it.
-// Without the element, the text before and after it become neighbours, and
-// an unfinished construct at the end of buf would combine with what follows:
-// "<" + "img onerror=..." becomes a tag (SEC-05), "&am" + "p;" a different
-// character, "\r" + "\n" one line break instead of two. Rewriting the tail as
-// what it already decoded to keeps the page's text and creates no markup.
-// buf always ends with a whole token here, so a tail like this is page text.
-func sealTrailingText(buf *bytes.Buffer) {
-	out := buf.Bytes()
-	if len(out) == 0 {
-		return
-	}
-	switch out[len(out)-1] {
-	case '<':
-		buf.Truncate(len(out) - 1)
-		buf.WriteString("&lt;")
-		return
-	case '\r':
-		out[len(out)-1] = '\n'
-		return
-	}
-	// A character reference is "&" followed by name or number characters;
-	// the longest name is 32 bytes.
-	for i := len(out) - 1; i >= 0 && len(out)-i <= 34; i-- {
-		c := out[i]
-		if c == '&' {
-			frag := string(out[i:])
-			buf.Truncate(i)
-			buf.WriteString(htmlpkg.EscapeString(htmlpkg.UnescapeString(frag)))
-			return
-		}
-		if !(c == '#' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
-			return
+// sealText rewrites the text token at buf[start:] before the element after
+// it is removed. Without the element, that text and the text after it become
+// neighbours, and an unfinished construct at its end would combine with what
+// follows: "<" + "img onerror=..." becomes a tag (SEC-05), "&am" + "p;" a
+// different character, "\r" + "\n" one line break instead of two. Encoding
+// what the token decoded to, with every "&", "<", ">" and CR written as a
+// complete reference, leaves nothing open at its end, so the page reads the
+// same. An empty comment would also separate them, but SEC-09 rules out
+// leaving traces where elements were removed.
+func sealText(buf *bytes.Buffer, start int) {
+	// Decode as the tokenizer does for text: normalise newlines, then
+	// resolve character references.
+	raw := string(buf.Bytes()[start:])
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
+	decoded := htmlpkg.UnescapeString(raw)
+	buf.Truncate(start)
+	for _, c := range []byte(decoded) {
+		switch c {
+		case '&':
+			buf.WriteString("&amp;")
+		case '<':
+			buf.WriteString("&lt;")
+		case '>':
+			buf.WriteString("&gt;")
+		case '\r':
+			buf.WriteString("&#13;")
+		default:
+			buf.WriteByte(c)
 		}
 	}
 }
