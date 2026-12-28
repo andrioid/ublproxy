@@ -1,115 +1,13 @@
 package main
 
 import (
-	"bytes"
-	"compress/gzip"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/andybalholm/brotli"
-	"github.com/klauspost/compress/zstd"
-
 	"ublproxy/internal/blocklist"
 )
-
-func TestBootstrapScriptTagWithSession(t *testing.T) {
-	sm := newSessionMap()
-	sm.Set("192.168.1.10", sessionEntry{Token: "test-token-abc", CredentialID: "cred-1"})
-
-	p := &proxyHandler{
-		sessions:     sm,
-		portalOrigin: "https://192.168.1.1:8443",
-	}
-
-	tag := p.bootstrapScriptTag("192.168.1.10", "example.com")
-
-	if !strings.Contains(tag, "<script>") {
-		t.Error("should contain <script> tag")
-	}
-	if !strings.Contains(tag, "https://192.168.1.1:8443") {
-		t.Error("should contain portal origin")
-	}
-	if strings.Contains(tag, "test-token-abc") || !strings.Contains(tag, "KeyB") {
-		t.Error("expected picker without session token")
-	}
-	if strings.Contains(tag, "__UBLPROXY_PORTAL__") {
-		t.Error("should not contain template placeholder for portal")
-	}
-	if strings.Contains(tag, "__UBLPROXY_TOKEN__") {
-		t.Error("should not contain template placeholder for token")
-	}
-	if strings.Contains(tag, "__UBLPROXY_HOST__") {
-		t.Error("should not contain template placeholder for host")
-	}
-	if !strings.Contains(tag, "example.com") {
-		t.Error("should contain the page host")
-	}
-}
-
-func TestBootstrapEscapesPageHost(t *testing.T) {
-	sm := newSessionMap()
-	sm.Set("127.0.0.1", sessionEntry{CredentialID: "user"})
-	p := &proxyHandler{sessions: sm, portalOrigin: "https://localhost:8443"}
-	tag := p.bootstrapScriptTag("127.0.0.1", "\"</SCRIPT>")
-	if strings.Count(strings.ToLower(tag), "</script") != 1 || !strings.Contains(tag, "\\\"\\u003c/SCRIPT\\u003e") {
-		t.Error("page host must stay inside the JavaScript string")
-	}
-}
-
-func TestBootstrapScriptTagNoSession(t *testing.T) {
-	sm := newSessionMap()
-
-	p := &proxyHandler{
-		sessions:     sm,
-		portalOrigin: "https://192.168.1.1:8443",
-	}
-
-	tag := p.bootstrapScriptTag("192.168.1.10", "example.com")
-	if tag != "" {
-		t.Errorf("should be empty for unknown IP, got: %s", tag)
-	}
-}
-
-func TestScriptInjectionInHTML(t *testing.T) {
-	sm := newSessionMap()
-	sm.Set("127.0.0.1", sessionEntry{Token: "my-token", CredentialID: "cred-1"})
-
-	p := &proxyHandler{
-		sessions:     sm,
-		portalOrigin: "https://127.0.0.1:8443",
-	}
-
-	htmlBody := `<html><head><title>Test</title></head><body><p>Hello</p></body></html>`
-	resp := &http.Response{
-		StatusCode: 200,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
-		Body:       io.NopCloser(strings.NewReader(htmlBody)),
-	}
-
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
-	if !stats.Modified {
-		t.Fatal("expected modification")
-	}
-
-	body := string(modified)
-	if !strings.Contains(body, "<script>") {
-		t.Error("should contain injected script tag")
-	}
-	if strings.Contains(body, "my-token") || !strings.Contains(body, "KeyB") {
-		t.Error("expected picker without session token")
-	}
-	if !strings.Contains(body, "https://127.0.0.1:8443") {
-		t.Error("should contain the portal origin")
-	}
-	// Script should be before </body>
-	scriptIdx := strings.Index(body, "<script>")
-	bodyCloseIdx := strings.Index(body, "</body>")
-	if scriptIdx >= bodyCloseIdx {
-		t.Error("script should be injected before </body>")
-	}
-}
 
 func TestNoScriptInjectionWithoutSession(t *testing.T) {
 	sm := newSessionMap()
@@ -127,57 +25,14 @@ func TestNoScriptInjectionWithoutSession(t *testing.T) {
 	}
 
 	// No rules and no session -> no modification
-	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if stats.Modified {
 		t.Error("should not modify HTML when there's no session and no rules")
 	}
 }
 
-func TestScriptInjectionCompressed(t *testing.T) {
-	sm := newSessionMap()
-	sm.Set("127.0.0.1", sessionEntry{Token: "compressed-token", CredentialID: "cred-1"})
-	p := &proxyHandler{sessions: sm, portalOrigin: "https://127.0.0.1:8443"}
-
-	for _, encoding := range []string{"gzip", "br", "zstd"} {
-		t.Run(encoding, func(t *testing.T) {
-			var buf bytes.Buffer
-			var w io.WriteCloser
-			switch encoding {
-			case "gzip":
-				w = gzip.NewWriter(&buf)
-			case "br":
-				w = brotli.NewWriter(&buf)
-			case "zstd":
-				enc, err := zstd.NewWriter(&buf)
-				if err != nil {
-					t.Fatal(err)
-				}
-				w = enc
-			}
-			if _, err := io.WriteString(w, "<html><body>Compressed</body></html>"); err != nil {
-				t.Fatal(err)
-			}
-			if err := w.Close(); err != nil {
-				t.Fatal(err)
-			}
-			resp := &http.Response{
-				StatusCode: 200,
-				Header:     http.Header{"Content-Type": {"text/html"}, "Content-Encoding": {encoding}},
-				Body:       io.NopCloser(&buf),
-			}
-			modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
-			body := string(modified)
-			if !stats.Modified || !strings.Contains(body, "Compressed") {
-				t.Fatal("expected modified HTML with original content")
-			}
-			if strings.Contains(body, "compressed-token") || !strings.Contains(body, "KeyB") {
-				t.Error("expected picker without session token in decompressed output")
-			}
-		})
-	}
-}
-
-func TestScriptInjectionWithRules(t *testing.T) {
+// SEC-09: a signed-in user's pages get their rules applied and nothing else.
+func TestElementHidingForSignedInUser(t *testing.T) {
 	sm := newSessionMap()
 	sm.Set("127.0.0.1", sessionEntry{Token: "rules-token", CredentialID: "cred-1"})
 
@@ -197,14 +52,13 @@ func TestScriptInjectionWithRules(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
 
 	body := string(modified)
 
-	// Element hiding via CSS and script injection should both work
 	if !strings.Contains(body, "<style>") {
 		t.Error("should contain CSS injection")
 	}
@@ -214,8 +68,8 @@ func TestScriptInjectionWithRules(t *testing.T) {
 	if !strings.Contains(body, "display: none !important") {
 		t.Error("CSS should use display:none")
 	}
-	if strings.Contains(body, "rules-token") || !strings.Contains(body, "KeyB") {
-		t.Error("expected picker without session token")
+	if strings.Contains(body, "<script") || strings.Contains(body, "rules-token") || strings.Contains(body, "127.0.0.1:8443") {
+		t.Error("signed-in pages must not get a script, token or portal address")
 	}
 	// Content element should NOT be stripped from DOM (CSS-only hiding)
 	if !strings.Contains(body, `class="ad-banner"`) {
@@ -276,7 +130,7 @@ func TestElementHidingStatsCountsSelectors(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
@@ -308,7 +162,7 @@ func TestElementHidingStatsCountsStripped(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	_, stats := p.applyElementHiding(resp, "page.example.com", "127.0.0.1", false)
+	_, stats := p.applyElementHiding(resp, "page.example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
@@ -337,7 +191,7 @@ func TestElementHidingStatsCombined(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	_, stats := p.applyElementHiding(resp, "page.example.com", "127.0.0.1", false)
+	_, stats := p.applyElementHiding(resp, "page.example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
@@ -346,11 +200,6 @@ func TestElementHidingStatsCombined(t *testing.T) {
 	}
 	if stats.Stripped != 1 {
 		t.Errorf("Stripped = %d, want 1", stats.Stripped)
-	}
-
-	want := "hidden=1; stripped=1"
-	if got := stats.header(); got != want {
-		t.Errorf("header() = %q, want %q", got, want)
 	}
 }
 
@@ -363,7 +212,7 @@ func TestElementHidingStatsNoModification(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
 	}
 
-	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if stats.Modified {
 		t.Error("should not modify non-HTML response")
 	}
@@ -395,7 +244,7 @@ func TestElementHidingFiltersUnmatchedSelectors(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
@@ -442,7 +291,7 @@ func TestScriptletInjection(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification for scriptlet injection")
 	}
@@ -483,7 +332,7 @@ func TestScriptletInjectionNoMatchingDomain(t *testing.T) {
 	}
 
 	// No scriptlets match example.com, and no CSS rules either
-	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	_, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if stats.Modified {
 		t.Error("should not modify when no scriptlets or rules match the domain")
 	}
@@ -501,7 +350,7 @@ func TestScriptletInjectionSanitizesScriptClose(t *testing.T) {
 	p.userRules.Store("cred-1", user)
 	resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}},
 		Body: io.NopCloser(strings.NewReader("<html><head></head><body></body></html>"))}
-	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	body := string(modified)
 	if strings.Count(strings.ToLower(body), "</script") != 1 || strings.Contains(body, "<!--") ||
 		!strings.Contains(body, "\\x3C/ScRiPt>") || !strings.Contains(body, "\\x3C!--") {
@@ -524,7 +373,7 @@ func TestScriptletInjectionWithCSSRules(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
@@ -564,7 +413,7 @@ func TestScriptletInjectionFromUserRules(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader(htmlBody)),
 	}
 
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification from user scriptlets")
 	}

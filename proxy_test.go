@@ -258,7 +258,7 @@ func TestHTTPSHTMLRewriting(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	bodyStr := string(body)
 
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked script") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked script should be stripped over HTTPS, got:\n%s", bodyStr)
 	}
 	if !strings.Contains(bodyStr, "<style>") {
@@ -1158,8 +1158,8 @@ func TestScriptStrippingBlockedHost(t *testing.T) {
 	bodyStr := string(body)
 
 	// Blocked script should be stripped with a comment
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked script") {
-		t.Errorf("blocked script should have replacement comment, got:\n%s", bodyStr)
+	if strings.Contains(bodyStr, "ads.tracker.com") {
+		t.Errorf("blocked script should be removed, got:\n%s", bodyStr)
 	}
 	// The <script> element itself should be gone (no opening tag)
 	if strings.Contains(bodyStr, `<script src="https://ads.tracker.com`) {
@@ -1200,7 +1200,7 @@ func TestScriptStrippingProtocolRelative(t *testing.T) {
 	bodyStr := string(body)
 
 	// Protocol-relative src should be resolved and blocked
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked script") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("protocol-relative blocked script should be stripped, got:\n%s", bodyStr)
 	}
 	// The <script> element itself should be gone
@@ -1271,7 +1271,7 @@ func TestScriptStrippingWithElementHiding(t *testing.T) {
 	bodyStr := string(body)
 
 	// Script should be stripped via URL blocking (src-based)
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked script") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked script should be stripped, got:\n%s", bodyStr)
 	}
 
@@ -1315,7 +1315,7 @@ func TestScriptStrippingURLPattern(t *testing.T) {
 	bodyStr := string(body)
 
 	// Path-matching rule should block the ads script
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked script") {
+	if strings.Contains(bodyStr, "example.com/ads/") {
 		t.Errorf("URL pattern should strip matching script, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<script src="https://example.com/ads/`) {
@@ -1357,8 +1357,8 @@ func TestIframeStrippingBlockedHost(t *testing.T) {
 	bodyStr := string(body)
 
 	// Blocked iframe should be stripped
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked iframe") {
-		t.Errorf("blocked iframe should have replacement comment, got:\n%s", bodyStr)
+	if strings.Contains(bodyStr, "ads.tracker.com") {
+		t.Errorf("blocked iframe should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<iframe src="https://ads.tracker.com`) {
 		t.Errorf("blocked iframe element should be removed, got:\n%s", bodyStr)
@@ -1398,7 +1398,7 @@ func TestIframeStrippingProtocolRelative(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	bodyStr := string(body)
 
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked iframe") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("protocol-relative blocked iframe should be stripped, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<iframe src="//ads.tracker.com`) {
@@ -1435,8 +1435,8 @@ func TestObjectStrippingBlockedHost(t *testing.T) {
 	bodyStr := string(body)
 
 	// Blocked object should be stripped
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked object") {
-		t.Errorf("blocked object should have replacement comment, got:\n%s", bodyStr)
+	if strings.Contains(bodyStr, "ads.tracker.com") {
+		t.Errorf("blocked object should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<object data="https://ads.tracker.com`) {
 		t.Errorf("blocked object element should be removed, got:\n%s", bodyStr)
@@ -1480,8 +1480,8 @@ func TestObjectStrippingNestedContent(t *testing.T) {
 	bodyStr := string(body)
 
 	// Nested content inside blocked object should also be stripped
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked object") {
-		t.Errorf("blocked object should have replacement comment, got:\n%s", bodyStr)
+	if strings.Contains(bodyStr, "ads.tracker.com") {
+		t.Errorf("blocked object should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, "Fallback content") {
 		t.Errorf("nested content should be stripped with the object, got:\n%s", bodyStr)
@@ -1518,8 +1518,8 @@ func TestEmbedStrippingBlockedHost(t *testing.T) {
 	bodyStr := string(body)
 
 	// Blocked embed should be stripped
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked embed") {
-		t.Errorf("blocked embed should have replacement comment, got:\n%s", bodyStr)
+	if strings.Contains(bodyStr, "ads.tracker.com") {
+		t.Errorf("blocked embed should be removed, got:\n%s", bodyStr)
 	}
 	if strings.Contains(bodyStr, `<embed src="https://ads.tracker.com`) {
 		t.Errorf("blocked embed element should be removed, got:\n%s", bodyStr)
@@ -1561,7 +1561,7 @@ func TestEmbedStrippingIsVoidElement(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	bodyStr := string(body)
 
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked embed") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked embed should be stripped, got:\n%s", bodyStr)
 	}
 	// Content after the void embed must be preserved
@@ -1599,16 +1599,16 @@ func TestAllBlockableElementsTogether(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	bodyStr := string(body)
 
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked script") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked script should be stripped, got:\n%s", bodyStr)
 	}
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked iframe") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked iframe should be stripped, got:\n%s", bodyStr)
 	}
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked object") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked object should be stripped, got:\n%s", bodyStr)
 	}
-	if !strings.Contains(bodyStr, "<!-- ublproxy: blocked embed") {
+	if strings.Contains(bodyStr, "ads.tracker.com") {
 		t.Errorf("blocked embed should be stripped, got:\n%s", bodyStr)
 	}
 	if !strings.Contains(bodyStr, "Content") {
@@ -2231,143 +2231,5 @@ func TestHTTPPortConnect(t *testing.T) {
 	}
 	if receivedPath != "/test-path" {
 		t.Errorf("upstream received path = %q, want %q", receivedPath, "/test-path")
-	}
-}
-
-func TestStatsHeaderOnModifiedHTML(t *testing.T) {
-	rs := blocklist.NewRuleSet()
-	rs.AddLine("##.ad-banner")
-	rs.AddLine("##.tracking")
-	rs.AddLine("||ads.tracker.com^")
-
-	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`<html><head>` +
-			`<script src="https://ads.tracker.com/serve.js"></script>` +
-			`</head><body>` +
-			`<div class="ad-banner">Ad</div>` +
-			`<img class="tracking">` +
-			`<p>Content</p>` +
-			`</body></html>`))
-	})
-
-	env := startTestEnv(t, upstream, rs)
-	client := env.httpClient(t)
-
-	// HTTP proxy path
-	resp, err := client.Get(env.httpURL + "/page.html")
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	defer resp.Body.Close()
-	io.ReadAll(resp.Body)
-
-	got := resp.Header.Get(statsHeaderName)
-	if got == "" {
-		t.Fatal("X-Ublproxy-Stats header missing on modified HTML response")
-	}
-	// 2 CSS selectors hidden (both classes present in HTML), 1 script stripped
-	want := "hidden=2; stripped=1"
-	if got != want {
-		t.Errorf("X-Ublproxy-Stats = %q, want %q", got, want)
-	}
-}
-
-func TestStatsHeaderOnHTTPSModifiedHTML(t *testing.T) {
-	rs := blocklist.NewRuleSet()
-	rs.AddLine("##.ad-banner")
-
-	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`<html><head></head><body><div class="ad-banner">Ad</div></body></html>`))
-	})
-
-	env := startTestEnv(t, upstream, rs)
-	client := env.httpClient(t)
-
-	// HTTPS proxy path (through CONNECT tunnel)
-	resp, err := client.Get(env.httpsURL + "/page.html")
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	defer resp.Body.Close()
-	io.ReadAll(resp.Body)
-
-	got := resp.Header.Get(statsHeaderName)
-	if got == "" {
-		t.Fatal("X-Ublproxy-Stats header missing on HTTPS modified HTML response")
-	}
-	want := "hidden=1; stripped=0"
-	if got != want {
-		t.Errorf("X-Ublproxy-Stats = %q, want %q", got, want)
-	}
-}
-
-func TestStatsHeaderAbsentOnUnmodifiedResponse(t *testing.T) {
-	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"ok":true}`))
-	})
-
-	env := startTestEnv(t, upstream, nil)
-	client := env.httpClient(t)
-
-	resp, err := client.Get(env.httpURL + "/api/data")
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	defer resp.Body.Close()
-	io.ReadAll(resp.Body)
-
-	// No rules, no modification, no header
-	if got := resp.Header.Get(statsHeaderName); got != "" {
-		t.Errorf("X-Ublproxy-Stats should be absent on unmodified response, got %q", got)
-	}
-}
-
-func TestNoBootstrapInjectionOnInsecureProxy(t *testing.T) {
-	sm := newSessionMap()
-	sm.Set("127.0.0.1", sessionEntry{Token: "secret-token", CredentialID: "cred-1"})
-
-	p := &proxyHandler{
-		sessions:     sm,
-		portalOrigin: "https://127.0.0.1:8443",
-	}
-
-	htmlBody := `<html><head><title>Test</title></head><body><p>Hello</p></body></html>`
-	resp := &http.Response{
-		StatusCode: 200,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
-		Body:       io.NopCloser(strings.NewReader(htmlBody)),
-	}
-
-	// With insecure=true (plain HTTP proxy), bootstrap script should NOT be injected
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", true)
-	if stats.Modified {
-		body := string(modified)
-		if strings.Contains(body, "secret-token") {
-			t.Error("session token must not be injected on insecure connections")
-		}
-		if strings.Contains(body, "<script>") {
-			t.Error("bootstrap script must not be injected on insecure connections")
-		}
-	}
-
-	// With insecure=false (HTTPS proxy), bootstrap script SHOULD be injected
-	resp2 := &http.Response{
-		StatusCode: 200,
-		Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
-		Body:       io.NopCloser(strings.NewReader(htmlBody)),
-	}
-	modified2, stats2 := p.applyElementHiding(resp2, "example.com", "127.0.0.1", false)
-	if !stats2.Modified {
-		t.Fatal("expected modification on secure connection")
-	}
-	body2 := string(modified2)
-	if strings.Contains(body2, "secret-token") || !strings.Contains(body2, "KeyB") {
-		t.Error("expected credential-free picker on secure connections")
 	}
 }

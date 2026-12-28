@@ -93,7 +93,7 @@ curl -s --proxy https://127.0.0.1:8443 --proxy-insecure -k https://1819.is \
   | grep 'display: none'
 ```
 
-Modified HTML responses also carry an `X-Ublproxy-Stats: hidden=N; stripped=N` header with the number of hiding selectors injected and elements stripped. It shows that the page went through filtering. Both counts can be 0, and hidden counts selectors, not visible elements.
+Responses carry no ublproxy header or marker, because pages can read both (SEC-09). A stripped element leaves an empty `<!---->` comment in its place, so the text on either side can't join into new markup. To see what filtering did, run with `--log-level debug`: each filtered page logs `elemhide/applied` with the number of hiding selectors injected and elements stripped, and each stripped element logs `elemhide/stripped` with its URL. Both counts can be 0, and hidden counts selectors, not visible elements.
 
 ### HTML encoding and fallback
 
@@ -243,7 +243,7 @@ graph TB
         TRANS["transparent.go<br/><i>Transparent proxy, SNI, captive portal</i>"]
         PORTAL["portal.go / portal_https.go<br/><i>Portal UI, setup wizard</i>"]
         API["api*.go<br/><i>REST API, WebAuthn, rules, subscriptions</i>"]
-        INJECT["elemhide_inject.go / inject.go<br/><i>CSS + script injection</i>"]
+        INJECT["elemhide_inject.go<br/><i>CSS + scriptlet injection</i>"]
     end
 
     subgraph Internal["internal/"]
@@ -256,7 +256,7 @@ graph TB
 
     subgraph Static["static/ (go:embed)"]
         UI["portal.gohtml, rules.gohtml,<br/>subscriptions.gohtml, activity.gohtml,<br/>users.gohtml, setup.gohtml, nav.gohtml"]
-        JS["bootstrap.js, picker.js,<br/>shared.js"]
+        JS["shared.js"]
         CSS["shared.css"]
     end
 
@@ -293,8 +293,7 @@ graph TB
 | `api_activity.go` | Activity log API (recent events and stats) |
 | `api_users.go` | Admin user management API |
 | `activity.go` | In-memory activity log ring buffer |
-| `elemhide_inject.go` | Element hiding CSS injection into HTML responses |
-| `inject.go` | Bootstrap script and picker injection into HTML responses |
+| `elemhide_inject.go` | Element hiding CSS, scriptlet injection and resource stripping in HTML responses |
 | `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |
 | `session_map.go` | Client IP to session/credential mapping |
@@ -304,7 +303,7 @@ graph TB
 | `internal/store/` | SQLite persistence for credentials, sessions, rules, subscriptions, and cache |
 | `internal/webauthn/` | Minimal WebAuthn server (ES256/P-256 with "none" attestation) |
 | `internal/mobileconfig/` | Apple .mobileconfig profile generation |
-| `static/` | Embedded HTML, CSS, JS for portal UI, setup wizard, element picker |
+| `static/` | Embedded HTML, CSS, JS for portal UI and setup wizard |
 
 ## Code style
 

@@ -54,7 +54,7 @@ func TestPersonalScriptletExceptionIsolation(t *testing.T) {
 		injected bool
 	}{{"owner", false}, {"guest", true}} {
 		resp := &http.Response{Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html><head></head><body></body></html>"))}
-		body, _ := p.applyElementHiding(resp, "example.com", tc.ip, true)
+		body, _ := p.applyElementHiding(resp, "example.com", tc.ip)
 		if got := strings.Contains(string(body), "RTCPeerConnection"); got != tc.injected {
 			t.Errorf("%s scriptlet injected=%v want %v", tc.ip, got, tc.injected)
 		}
@@ -148,7 +148,7 @@ func TestPersonalBlocksSurviveBaselineExceptions(t *testing.T) {
 		t.Error("baseline exception suppressed personal header block")
 	}
 	resp := &http.Response{Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html><head></head><body></body></html>"))}
-	body, _ := p.applyElementHiding(resp, "example.com", "owner", true)
+	body, _ := p.applyElementHiding(resp, "example.com", "owner")
 	if !strings.Contains(string(body), "RTCPeerConnection") {
 		t.Error("baseline exception suppressed personal scriptlet")
 	}

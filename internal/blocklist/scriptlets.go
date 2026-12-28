@@ -171,10 +171,10 @@ var scriptletLibrary = map[string]func([]string) string{
 	"nowebrtc": func(args []string) string {
 		return `(function() {
 	if (typeof window.RTCPeerConnection === 'function') {
-		window.RTCPeerConnection = function() { throw new DOMException('blocked by ublproxy'); };
+		window.RTCPeerConnection = function() { throw new DOMException('Permission denied', 'NotAllowedError'); };
 	}
 	if (typeof window.webkitRTCPeerConnection === 'function') {
-		window.webkitRTCPeerConnection = function() { throw new DOMException('blocked by ublproxy'); };
+		window.webkitRTCPeerConnection = function() { throw new DOMException('Permission denied', 'NotAllowedError'); };
 	}
 })();
 `

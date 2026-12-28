@@ -295,29 +295,6 @@ func TestManagementAPIIsSameOrigin(t *testing.T) {
 	}
 }
 
-func TestPickerJSPublic(t *testing.T) {
-	api := testAPI(t)
-	rec := doRequest(t, api, "GET", "/api/picker.js", nil, "")
-	if rec.Code != http.StatusOK || rec.Header().Get("Access-Control-Allow-Origin") != "*" ||
-		rec.Header().Get("Access-Control-Allow-Credentials") != "" {
-		t.Errorf("expected public credential-free picker, got %d", rec.Code)
-	}
-	if strings.Contains(rec.Body.String(), "Authorization") || strings.Contains(rec.Body.String(), "/api/rules") ||
-		!strings.Contains(rec.Body.String(), "/rules#") {
-		t.Error("picker must open portal review without API credentials")
-	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/javascript" {
-		t.Errorf("Content-Type = %q, want application/javascript", ct)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "generateSelector") {
-		t.Error("picker.js should contain selector generation code")
-	}
-	if !strings.Contains(body, "Shadow") || !strings.Contains(body, "attachShadow") {
-		t.Error("picker.js should use Shadow DOM")
-	}
-}
-
 func TestCreateRuleEmptyRule(t *testing.T) {
 	api := testAPI(t)
 	token := registerAndGetToken(t, api)
@@ -612,10 +589,10 @@ func itoa(i int64) string {
 	return string(buf[pos:])
 }
 
-func TestPickerConfirmationCannotBeFramed(t *testing.T) {
+func TestRulesPageCannotBeFramed(t *testing.T) {
 	rec := httptest.NewRecorder()
 	(&proxyHandler{}).handlePortalRules(rec, httptest.NewRequest("GET", "/rules", nil))
 	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
-		t.Error("rule confirmation must prevent framing")
+		t.Error("rules page must prevent framing")
 	}
 }

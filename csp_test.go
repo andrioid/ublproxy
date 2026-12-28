@@ -260,7 +260,7 @@ func TestElementHidingAddsNonceUnderStrictPolicy(t *testing.T) {
 	h.Set("Content-Security-Policy-Report-Only", "style-src 'self'")
 	resp := cspPage(h, `<html><head></head><body><div class="ad"></div></body></html>`)
 
-	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !stats.Modified {
 		t.Fatal("expected modification")
 	}
@@ -283,7 +283,7 @@ func TestElementHidingAddsNonceUnderStrictPolicy(t *testing.T) {
 	// A fresh nonce per response.
 	resp2 := cspPage(http.Header{"Content-Security-Policy": {"default-src 'none'"}},
 		`<html><head></head><body><div class="ad"></div></body></html>`)
-	modified2, _ := p.applyElementHiding(resp2, "example.com", "127.0.0.1", false)
+	modified2, _ := p.applyElementHiding(resp2, "example.com", "127.0.0.1")
 	if m := nonceAttrRe.FindStringSubmatch(string(modified2)); m == nil || m[1] == nonce {
 		t.Error("expected a different nonce for a second response")
 	}
@@ -296,7 +296,7 @@ func TestElementHidingRewritesMetaPolicy(t *testing.T) {
 	p.baselineRules.Store(rs)
 
 	resp := cspPage(http.Header{}, `<html><head><meta http-equiv="Content-Security-Policy" content="style-src 'self'"></head><body><div class="ad"></div></body></html>`)
-	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	m := nonceAttrRe.FindStringSubmatch(string(modified))
 	if m == nil {
 		t.Fatalf("expected nonce on style: %s", modified)
@@ -314,7 +314,7 @@ func TestElementHidingWithoutPolicyHasNoNonce(t *testing.T) {
 	p.baselineRules.Store(rs)
 
 	resp := cspPage(http.Header{}, `<html><head></head><body><div class="ad"></div></body></html>`)
-	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if !strings.Contains(string(modified), "<style>") || strings.Contains(string(modified), "nonce") {
 		t.Errorf("expected plain style tag: %s", modified)
 	}
@@ -329,7 +329,7 @@ func TestElementHidingLeavesPolicyWhenNothingInjected(t *testing.T) {
 	p.baselineRules.Store(blocklist.NewRuleSet())
 	resp := cspPage(http.Header{"Content-Security-Policy": {"script-src 'self'"}},
 		`<html><head></head><body></body></html>`)
-	p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if got := resp.Header.Get("Content-Security-Policy"); got != "script-src 'self'" {
 		t.Errorf("policy changed to %q", got)
 	}
@@ -346,7 +346,7 @@ func TestCSPRuleStillAllowsScriptlets(t *testing.T) {
 	resp := cspPage(http.Header{}, `<html><head></head><body></body></html>`)
 	ctx := blocklist.MatchContext{PageDomain: "example.com", ResourceType: blocklist.ResourceDocument}
 	p.applyModifierHeaders(resp, "127.0.0.1", "https://example.com/", ctx)
-	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1", false)
+	modified, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 
 	m := nonceAttrRe.FindStringSubmatch(string(modified))
 	if m == nil {

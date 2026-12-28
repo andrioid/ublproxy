@@ -56,13 +56,8 @@ func newAPIHandler(s *store.Store, cfg webauthn.Config, sm *sessionMap) *apiHand
 }
 
 func (a *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Management requests are same-origin. Only the public picker asset
-	// needs to be readable by scripts running on visited pages.
-	if r.URL.Path == "/api/picker.js" && r.Method == http.MethodGet {
-		a.handlePickerJS(w, r)
-		return
-	}
-
+	// Management requests are same-origin; nothing here is meant for
+	// scripts on visited pages (SEC-04, SEC-09).
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -234,14 +229,4 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
 
 func jsonDecode(data []byte, v any) error {
 	return json.Unmarshal(data, v)
-}
-
-// handlePickerJS serves the element picker JavaScript. This is loaded by the
-// bootstrap script when the user presses the keyboard shortcut (Alt+Shift+B).
-func (a *apiHandler) handlePickerJS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Content-Type", "application/javascript")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(pickerJS))
 }

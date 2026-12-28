@@ -22,17 +22,6 @@
       <p class="page-subtitle">Custom blocking and element hiding rules.</p>
     </div>
 
-    <section class="card hidden" id="picker-review">
-      <h2 class="card-title">Review element hiding rule</h2>
-      <p>A website proposed this rule. Check the domain and selector before saving.</p>
-      <pre id="picker-rule" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
-      <div class="form-row">
-        <button class="btn btn-primary" id="picker-confirm">Save rule</button>
-        <button class="btn btn-secondary" id="picker-cancel">Cancel</button>
-      </div>
-    </section>
-    <div class="msg" id="picker-msg"></div>
-
     <div class="card">
       <div class="card-header">
         <h3 class="card-title">Add Rule</h3>
@@ -52,7 +41,7 @@
           <strong>Exception (allow):</strong> <code>@@||example.com^</code> (overrides blocks, enables passthrough)<br>
           <strong>Unhide an element:</strong> <code>#@#.ad-banner</code> (overrides element hiding)<br>
           <br>
-          You can also use the element picker (<kbd>Alt+Shift+B</kbd>) on any proxied page to visually select elements to hide.
+          To find a selector, right-click the element in your browser, choose Inspect, and use its id or class names.
         </div>
       </details>
     </div>
@@ -63,7 +52,7 @@
       </div>
       <ul class="item-list" id="rules-list"></ul>
       <div class="empty-state hidden" id="rules-empty">
-        No custom rules yet. Use the element picker (<kbd>Alt+Shift+B</kbd>) on any proxied page, or add one above.
+        No custom rules yet. Add one above.
       </div>
     </div>
   </div>
@@ -144,58 +133,6 @@
     });
   }
 
-  function validPickerSelector(selector) {
-    if (/[\x00-\x1f\x7f<{}\u202a-\u202e\u2066-\u2069]|#[@?$]#|##\+js\(/i.test(selector)) return false;
-    try {
-      // Standalone selector parsers can auto-close unfinished input.
-      // Test a complete rule in a detached sheet, including the comma
-      // used to join this selector to the next one in the injected CSS.
-      if (selector.endsWith('\\') || selector.includes('/*')) return false;
-      new CSSStyleSheet().insertRule(selector + ',\n.ad { display: none; }');
-      return CSS.supports('selector(' + selector + ')');
-    } catch (_) {
-      return false;
-    }
-  }
-
-  function reviewPickerRule() {
-    if (!location.hash) return;
-    var params = new URLSearchParams(location.hash.slice(1));
-    history.replaceState(null, '', location.pathname);
-    var host = params.get('host') || '';
-    var selector = params.get('selector') || '';
-    var msg = document.getElementById('picker-msg');
-
-    // The entire fragment is controlled by the visited page. Accept a
-    // single host and CSS selector, never a filter list or scriptlet.
-    var validHost = host.length <= 253 && host.split('.').every(function(label) {
-      return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label);
-    });
-    if (!validHost || !validPickerSelector(selector)) {
-      U.showMsg(msg, 'Invalid picker proposal. Select the element again or add a rule manually.', 'error');
-      return;
-    }
-
-    var rule = host + '##' + selector;
-    var review = document.getElementById('picker-review');
-    var save = document.getElementById('picker-confirm');
-    var cancel = document.getElementById('picker-cancel');
-    document.getElementById('picker-rule').textContent = rule;
-    U.show(review);
-    cancel.onclick = function() { U.hide(review); U.clearMsg(msg); };
-    save.onclick = async function() {
-      save.disabled = cancel.disabled = true;
-      try {
-        await saveRule(rule, host);
-        U.hide(review);
-        U.showMsg(msg, 'Rule saved. Reload the original page to hide the element.', 'success');
-      } catch (err) {
-        U.showMsg(msg, 'Failed: ' + err.message, 'error');
-        save.disabled = cancel.disabled = false;
-      }
-    };
-  }
-
   async function saveRule(rule, domain) {
     var resp = await fetch('/api/rules', {
       method: 'POST', headers: U.authHeaders(), body: JSON.stringify({ rule: rule, domain: domain })
@@ -235,7 +172,6 @@
 
   U.authGate(function() {
     loadRules();
-    reviewPickerRule();
   });
 })();
 </script>
