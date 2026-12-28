@@ -121,7 +121,7 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 | Hostname regex (`/regex/##.ad`) | Not implemented | |
 | CSS injection (`##.ad {height: 0}`) | Not supported | Element hiding rules can only hide elements (SEC-05). Rules with a declaration block are skipped |
 
-Each selector that applies to a page becomes its own `selector { display: none !important; }` rule, so a selector the browser doesn't understand only affects itself. A selector also has to be a plain CSS selector and nothing else, or it could add CSS of its own. Selectors containing `{`, `}`, `;`, `<`, a comment, an unclosed string or bracket, a trailing `\`, a leading `@` or `^`, a function such as `url()`, an escaped pseudo-class name, or a functional pseudo-class other than the standard ones (`:not()`, `:is()`, `:where()`, `:has()`, `:nth-child()` and similar) are skipped when lists load. The portal refuses to save them and says why.
+Each selector that applies to a page becomes its own `selector { display: none !important; }` rule, so a selector the browser doesn't understand only affects itself. A selector also has to be a plain CSS selector and nothing else, or it could add CSS of its own. Selectors containing `{`, `}`, `;`, `<`, `@` or `-->` outside quotes, a comment, an unclosed string or bracket, a trailing `\`, a leading `^`, a function such as `url()`, an escaped pseudo-class name, or a functional pseudo-class other than the standard ones (`:not()`, `:is()`, `:where()`, `:has()`, `:nth-child()` and similar) are skipped when lists load. The portal refuses to save them and says why.
 
 ### Procedural Cosmetic Filters
 

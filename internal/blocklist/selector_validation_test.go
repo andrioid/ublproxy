@@ -27,6 +27,9 @@ var validSelectors = []string{
 	"::slotted(span)",
 	".\\31 23",
 	"div:where(.x):nth-last-of-type(2)",
+	"a[href^=\"mailto:x@example.com\"]",
+	".\\@sm\\:hidden",
+	".a--b > .c",
 }
 
 var invalidSelectors = []string{
@@ -60,6 +63,9 @@ var invalidSelectors = []string{
 	"div (x)",
 	".ad:\\68 as-text(x)",
 	".ad:has\\-text(x)",
+	"--> @layer second",
+	".a @media x",
+	".a --> .b",
 }
 
 func TestElementHidingKeepsValidSelectors(t *testing.T) {

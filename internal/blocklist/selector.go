@@ -46,9 +46,10 @@ var functionalPseudos = map[string]bool{
 // It becomes the prelude of a "sel { display: none !important; }" rule, so it
 // must not be able to end that rule or add declarations ({ } ;), swallow what
 // follows (comments, unclosed strings or brackets, a trailing escape) or start
-// an at-rule. "(" is only accepted after a standard functional pseudo-class:
-// in CSS, url( and other functions read quotes and braces differently, so
-// they could turn text this scanner sees as quoted into real syntax.
+// an at-rule, even after a discarded "-->". "(" is only accepted after a
+// standard functional pseudo-class: in CSS, url( and other functions read
+// quotes and braces differently, so they could turn text this scanner sees
+// as quoted into real syntax.
 // uBlock's procedural operators, which browsers reject, are refused too.
 func validateSelector(sel string) error {
 	if sel[0] == '@' || sel[0] == '^' {
@@ -77,8 +78,15 @@ func validateSelector(sel string) error {
 		switch c {
 		case '"', '\'':
 			quote = c
-		case '{', '}', ';', '<':
+		case '{', '}', ';', '<', '@':
+			// "@" would start an at-rule, and "<" the "<!--" token.
 			return fmt.Errorf("contains %q", c)
+		case '-':
+			// CSS discards a "-->" token at the start of a rule, which would
+			// let the text after it start an at-rule ("--> @layer x").
+			if strings.HasPrefix(sel[i:], "-->") {
+				return errors.New(`contains "-->"`)
+			}
 		case '/':
 			if i+1 < len(sel) && sel[i+1] == '*' {
 				return errors.New("contains a comment")
