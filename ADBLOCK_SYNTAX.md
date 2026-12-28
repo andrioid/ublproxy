@@ -119,16 +119,19 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 | Entity matching (`google.*##.ad`) | Supported | Via `domainMatchesOrIsSubdomain` |
 | Specific-generic (`*##.selector`) | Not implemented | Unconditional injection |
 | Hostname regex (`/regex/##.ad`) | Not implemented | |
+| CSS injection (`##.ad {height: 0}`) | Not supported | Element hiding rules can only hide elements (SEC-05). Rules with a declaration block are skipped |
+
+Every selector that applies to a page goes into one comma-separated CSS rule, so a selector has to be a plain CSS selector and nothing else. Selectors containing `{`, `}`, `;`, `<`, a comment, an unclosed string or bracket, a trailing `\`, a leading `@` or `^`, or a functional pseudo-class that browsers don't support are skipped when lists load. Without this, one such selector could add its own CSS, or invalidate the selectors grouped with it. The portal refuses to save them and says why.
 
 ### Procedural Cosmetic Filters
 
-All procedural operators are **not implemented**. Lines containing `#?#` are explicitly skipped.
+All procedural operators are **not implemented**. Lines containing `#?#` are skipped, and so are `##` rules using any of these operators. `:has()`, `:is()`, `:not()` and `:where()` work where the browser supports them natively.
 
-- `:has()`, `:has-text()`, `:matches-attr()`, `:matches-css()`, `:matches-css-before()`, `:matches-css-after()`, `:matches-media()`, `:matches-path()`, `:matches-prop()`, `:min-text-length()`, `:not()` (extended), `:others()`, `:upward()`, `:watch-attr()`, `:xpath()`
+- `:has-text()`, `:matches-attr()`, `:matches-css()`, `:matches-css-before()`, `:matches-css-after()`, `:matches-media()`, `:matches-path()`, `:matches-prop()`, `:min-text-length()`, `:not()` (extended), `:others()`, `:upward()`, `:watch-attr()`, `:xpath()`
 
 ### Action Operators
 
-All action operators are **not implemented**.
+All action operators are **not implemented**, and rules using them are skipped.
 
 - `:style()`, `:remove()`, `:remove-attr()`, `:remove-class()`
 
@@ -148,7 +151,7 @@ Use literal `<` characters in scriptlet arguments as usual. ublproxy escapes the
 
 ### Sites with a content security policy
 
-Many sites send a `Content-Security-Policy` that blocks inline `<script>` and `<style>` elements, which is how ublproxy injects element hiding CSS and scriptlets. When a page has a policy, in a header or a `<meta http-equiv>` tag, ublproxy gives the response a fresh random nonce, puts it on its own tags and adds it to each policy that would otherwise block them, including `Content-Security-Policy-Report-Only` so the browser doesn't report ublproxy's code to the site. Policies that already allow inline code are left as they are, and nothing else in the policy is relaxed. Policies added by `$csp=` rules are handled the same way.
+Many sites send a `Content-Security-Policy` that blocks inline `<script>` and `<style>` elements, which is how ublproxy injects element hiding CSS and scriptlets. When a page has a policy, in a header or a `<meta http-equiv>` tag, ublproxy gives the response a fresh random nonce, puts it on its own tags and adds it to each policy that would otherwise block them, including `Content-Security-Policy-Report-Only` so the browser doesn't report ublproxy's code to the site. Only the directives for what was injected change: a page that only gets CSS keeps its script policy as the site wrote it, and a page that only gets scriptlets keeps its style policy. Policies that already allow inline code are left as they are, and nothing else in the policy is relaxed. Policies added by `$csp=` rules are handled the same way.
 
 Scriptlets can still fail on such sites when they use something the policy blocks at runtime, such as `eval` or, on sites that require Trusted Types, writing strings into script sinks.
 

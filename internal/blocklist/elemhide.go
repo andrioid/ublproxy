@@ -154,7 +154,7 @@ func parseElementHideRule(line string) *ElementHideRule {
 
 	if idx := strings.Index(line, "##"); idx >= 0 {
 		selector := strings.TrimSpace(line[idx+2:])
-		if selector == "" {
+		if selector == "" || validateSelector(selector) != nil {
 			return nil
 		}
 		rule := &ElementHideRule{

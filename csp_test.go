@@ -135,7 +135,7 @@ func TestAllowNonceInPolicy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := allowNonceInPolicy(tt.policy, "N"); got != tt.want {
+			if got := allowNonceInPolicy(tt.policy, "N", injectedKinds{script: true, style: true}); got != tt.want {
 				t.Errorf("\n got: %s\nwant: %s", got, tt.want)
 			}
 		})
@@ -143,7 +143,7 @@ func TestAllowNonceInPolicy(t *testing.T) {
 }
 
 func TestAllowNonceInHeaderValueWithSeveralPolicies(t *testing.T) {
-	got := allowNonceInHeaderValue("script-src 'self', style-src 'self'", "N")
+	got := allowNonceInHeaderValue("script-src 'self', style-src 'self'", "N", injectedKinds{script: true, style: true})
 	want := "script-src 'self' 'nonce-N', style-src 'self' 'nonce-N'"
 	if got != want {
 		t.Errorf("\n got: %s\nwant: %s", got, want)
@@ -154,7 +154,7 @@ func TestAllowNonceInHeaderValueWithSeveralPolicies(t *testing.T) {
 // non-ASCII whitespace that makes their first directive ignored.
 func TestAllowNonceInHeaderValueKeepsUnchangedPolicies(t *testing.T) {
 	value := "\u00a0script-src 'none'; report-uri /report, style-src 'none'"
-	got := allowNonceInHeaderValue(value, "N")
+	got := allowNonceInHeaderValue(value, "N", injectedKinds{script: true, style: true})
 	want := "\u00a0script-src 'none'; report-uri /report, style-src 'none' 'nonce-N'"
 	if got != want {
 		t.Errorf("\n got: %q\nwant: %q", got, want)
@@ -168,7 +168,7 @@ func TestAllowNonceInHeaders(t *testing.T) {
 	// SEC-08: report-only policies must not report our code to the site.
 	h.Add("Content-Security-Policy-Report-Only", "script-src 'self'; report-uri https://csp.example/r")
 
-	allowNonceInHeaders(h, "N")
+	allowNonceInHeaders(h, "N", injectedKinds{script: true, style: true})
 
 	enforced := h.Values("Content-Security-Policy")
 	if len(enforced) != 2 || enforced[0] != "require-trusted-types-for 'script'" ||
@@ -183,7 +183,7 @@ func TestAllowNonceInHeaders(t *testing.T) {
 
 func TestAllowNonceInMetaPolicies(t *testing.T) {
 	body := []byte(`<html><head><META HTTP-EQUIV="Content-Security-Policy" content="script-src 'self'"><meta charset="utf-8"></head><body>content-security-policy</body></html>`)
-	got := string(allowNonceInMetaPolicies(body, "N"))
+	got := string(allowNonceInMetaPolicies(body, "N", injectedKinds{script: true, style: true}))
 	if !strings.Contains(got, `content="script-src &#39;self&#39; &#39;nonce-N&#39;"`) {
 		t.Errorf("meta policy not rewritten: %s", got)
 	}
@@ -194,7 +194,7 @@ func TestAllowNonceInMetaPolicies(t *testing.T) {
 
 func TestAllowNonceInMetaPolicyKeepsOtherAttributes(t *testing.T) {
 	body := []byte(`<meta id="site-csp" data-x='a"b' http-equiv=Content-Security-Policy content='script-src &apos;self&apos;' />`)
-	got := string(allowNonceInMetaPolicies(body, "N"))
+	got := string(allowNonceInMetaPolicies(body, "N", injectedKinds{script: true, style: true}))
 	want := `<meta id="site-csp" data-x='a"b' http-equiv=Content-Security-Policy content="script-src &#39;self&#39; &#39;nonce-N&#39;" />`
 	if got != want {
 		t.Errorf("\n got: %s\nwant: %s", got, want)
@@ -202,7 +202,7 @@ func TestAllowNonceInMetaPolicyKeepsOtherAttributes(t *testing.T) {
 
 	// A policy that already allows inline code is copied byte for byte.
 	same := []byte(`<meta id="site-csp" http-equiv="Content-Security-Policy" content="script-src 'unsafe-inline'">`)
-	if got := allowNonceInMetaPolicies(same, "N"); string(got) != string(same) {
+	if got := allowNonceInMetaPolicies(same, "N", injectedKinds{script: true, style: true}); string(got) != string(same) {
 		t.Errorf("unchanged policy rewritten: %s", got)
 	}
 }
@@ -210,7 +210,7 @@ func TestAllowNonceInMetaPolicyKeepsOtherAttributes(t *testing.T) {
 // Browsers use the first of duplicate attributes, so the rewrite must too.
 func TestAllowNonceInMetaPolicyDuplicateAttributes(t *testing.T) {
 	body := []byte(`<meta http-equiv="Content-Security-Policy" content="script-src 'none'" content="script-src 'unsafe-inline'">`)
-	got := string(allowNonceInMetaPolicies(body, "N"))
+	got := string(allowNonceInMetaPolicies(body, "N", injectedKinds{script: true, style: true}))
 	want := `<meta http-equiv="Content-Security-Policy" content="script-src &#39;none&#39; &#39;nonce-N&#39;" content="script-src 'unsafe-inline'">`
 	if got != want {
 		t.Errorf("\n got: %s\nwant: %s", got, want)
@@ -225,7 +225,7 @@ func TestHasMetaPolicyEntityEncodedName(t *testing.T) {
 	if !hasMetaPolicy(body) {
 		t.Fatal("entity-encoded policy name should be detected")
 	}
-	if got := string(allowNonceInMetaPolicies(body, "N")); !strings.Contains(got, "&#39;nonce-N&#39;") {
+	if got := string(allowNonceInMetaPolicies(body, "N", injectedKinds{script: true, style: true})); !strings.Contains(got, "&#39;nonce-N&#39;") {
 		t.Errorf("entity-encoded policy not rewritten: %s", got)
 	}
 }

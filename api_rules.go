@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ublproxy/internal/blocklist"
 	"ublproxy/internal/store"
 )
 
@@ -70,6 +71,11 @@ func (a *apiHandler) handleCreateRule(w http.ResponseWriter, r *http.Request, se
 
 	if req.Rule == "" {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"rule is required"})
+		return
+	}
+	// SEC-05: refuse hiding rules the proxy would skip, so the user knows.
+	if err := blocklist.ValidateElementHidingRule(req.Rule); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
 		return
 	}
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -30,6 +31,9 @@ type proxyHandler struct {
 
 	portalOrigin string
 	httpOrigin   string
+	// portalIPs are the server's own addresses, which can also reach the
+	// setup page (see isSetupOrigin).
+	portalIPs []net.IP
 
 	// activityLog records recent proxy events for the activity feed.
 	activityLog *ActivityLog

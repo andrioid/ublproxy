@@ -149,7 +149,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	if hasPolicyHeaders(resp.Header) || hasMetaPolicy(body) {
 		nonce = newNonce()
 	}
-	injected := false
+	var injected injectedKinds
 
 	// For src-based resource stripping, use the layered shouldBlock
 	// approach via a proxy-aware srcBlockContext.
@@ -172,7 +172,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		safeCSS := styleCloseRe.ReplaceAllString(css, `<\/style`)
 		styleTag := []byte(withNonce("<style>"+safeCSS+"</style>", nonce))
 		modified = injectStyleTag(modified, styleTag)
-		injected = true
+		injected.style = true
 		stats.Hidden = len(selectors)
 		rule := truncateRule(strings.Join(selectors, ", "), 80)
 		p.logActivity(ActivityElementHidden, host, "", rule, clientIP, credID)
@@ -182,12 +182,12 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 	// Inject scriptlets before </head> for earliest execution
 	if scriptletTag != "" {
 		modified = injectBeforeClose(modified, []byte(withNonce(scriptletTag, nonce)), []byte("</head>"), []byte("</body>"), []byte("</html>"))
-		injected = true
+		injected.script = true
 	}
 
-	relaxPolicy := nonce != "" && injected
+	relaxPolicy := nonce != "" && (injected.script || injected.style)
 	if relaxPolicy {
-		modified = allowNonceInMetaPolicies(modified, nonce)
+		modified = allowNonceInMetaPolicies(modified, nonce, injected)
 	}
 
 	modified, err = encodeHTML(modified, encoding)
@@ -196,7 +196,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		return nil, elementHidingStats{}
 	}
 	if relaxPolicy {
-		allowNonceInHeaders(resp.Header, nonce)
+		allowNonceInHeaders(resp.Header, nonce, injected)
 		slog.Debug("csp/relaxed", "host", host)
 	}
 	setHTMLRepresentation(resp, modified, encoding)

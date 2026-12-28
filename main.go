@@ -169,6 +169,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	handler.handshakeTracker = newHandshakeTracker(hostname, extraIPs)
+	handler.portalIPs = extraIPs
 
 	// For the HTTP origin, prefer the LAN IP over "localhost" since
 	// devices need a routable address to reach the proxy.
