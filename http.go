@@ -117,14 +117,10 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	p.applyModifierHeaders(resp, clientIP, r.URL.String(), ctx)
 
 	// Replace ad elements in HTML responses (skip HEAD — no body to modify).
-	// If the proxy connection is plain HTTP (r.TLS == nil), skip the
-	// picker bootstrap script.
-	insecure := r.TLS == nil
 	if r.Method != http.MethodHead {
-		if modified, stats := p.applyElementHiding(resp, r.URL.Hostname(), clientIP, insecure); stats.Modified {
+		if modified, stats := p.applyElementHiding(resp, r.URL.Hostname(), clientIP); stats.Modified {
 			copyHeaders(w.Header(), resp.Header)
 			removeHopByHopHeaders(w.Header())
-			w.Header().Set(statsHeaderName, stats.header())
 			w.WriteHeader(resp.StatusCode)
 			w.Write(modified)
 			logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)

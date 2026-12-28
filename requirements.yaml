@@ -10,6 +10,7 @@ goals:
 
 non_goals:
   - never a tool for policing a network.
+  - hiding the effects of filtering itself, such as missing ads, blocked requests or injected styles, from sites that look for them, or defeating behavioural and network fingerprinting.
 
 roles:
   operator: runs ublproxy on their network and controls its startup configuration.
@@ -37,7 +38,6 @@ functional:
     As a user, I can:
       RULE-01: add, pause and remove filter rules of my own, of which a DNS-only device follows only those for whole hosts; so that filtering matches my taste without affecting anyone else.
       RULE-02: subscribe to published filter lists of my choice; so that I decide which lists apply to me beyond the network-wide ones.
-      RULE-03: point at an element on a page and keep it hidden from then on, unless my device is DNS-only or its connection to ublproxy is unencrypted; so that I can block things without learning filter syntax.
       RULE-04: override network-wide blocks for my own traffic; so that I can fix a site I need without changing filtering for others.
       RULE-05: see a rule change take effect on the next page load, or on the next new connection when it exempts a site from decryption, or once cached answers expire on a DNS-only device; so that I can quickly tell whether it worked.
       RULE-06: exempt chosen sites from decryption; so that banking and other sensitive traffic stays private between me and the site.
@@ -78,6 +78,7 @@ non_functional:
     SEC-06: remembered certificate setup affects setup prompts only and never authentication, authorization or filtering; so that sharing or inheriting an IP address cannot grant access or bypass filtering through setup memory.
     SEC-07: a page's content security policy is relaxed only for ublproxy's own injected code; so that filtering works on strict sites while their protection against injected scripts stays intact.
     SEC-08: loading ublproxy's injected styles and scripts never triggers a site's content security policy violation reports; so that a page load doesn't tell the site that a visitor uses ublproxy.
+    SEC-09: ublproxy adds no information readable by visited websites that explicitly identifies ublproxy, discloses its portal address or reveals a visitor's account or session state; so that websites cannot directly identify ublproxy users or distinguish signed-in visitors.
   interoperability:
     INT-01: HTML compressed with gzip, brotli or zstd is filtered; so that pages from modern CDNs don't bypass filtering.
     INT-02: clients' encoding preferences are forwarded unchanged and responses that can't be filtered pass through as they are; so that ublproxy never makes a response unreadable.
@@ -96,6 +97,7 @@ deferred:
   rules:
     "[deferred] RULE-10": users can apply their own CSS to chosen sites; so that they can restyle pages on every device they own.
     "[deferred] RULE-11": users can run their own scripts on chosen sites; so that they get userscripts where browser extensions aren't available.
+    "[deferred] RULE-03": users can point at an element on a page and keep it hidden from then on, unless their device is DNS-only or its connection to ublproxy is unencrypted; so that they can block things without learning filter syntax.
     "[deferred] RULE-12": users can point at elements to hide on phones too; so that they can block things there without learning filter syntax.
   administration:
     "[deferred] ADM-08": people sharing or inheriting an IP address don't share a session; so that nobody gets another person's rules or access.
@@ -104,7 +106,8 @@ references:
   FLT-02: [SEC-07, SEC-08]
   FLT-03: [SEC-05, SEC-07, SEC-08]
   BRW-04: [FLT-04, FLT-05]
-  RULE-03: [SEC-02, SEC-03, RULE-12]
+  RULE-03: [SEC-02, SEC-03, SEC-09, RULE-12]
+  SEC-09: [SEC-08]
   ADM-01: [ADM-08]
 
 docs:

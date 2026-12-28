@@ -83,7 +83,7 @@ func TestHTMLFailureReplaysOriginal(t *testing.T) {
 				source := &interruptedBody{Reader: bytes.NewReader(wire), failed: !partial || encoding == "gzip, br" || encoding == "x-gzip-like"}
 				resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}, "Content-Encoding": {encoding}, "Etag": {`"original"`}}, Body: source}
 				headers := resp.Header.Clone()
-				_, stats := encodingProxy().applyElementHiding(resp, "example.com", "", true)
+				_, stats := encodingProxy().applyElementHiding(resp, "example.com", "")
 				if stats.Modified {
 					t.Fatal("failure must not modify response")
 				}
@@ -129,7 +129,7 @@ func TestHTMLRecompression(t *testing.T) {
 				req.Header.Set("Accept-Encoding", tc.accept)
 			}
 			resp := &http.Response{Request: req, StatusCode: 200, ContentLength: int64(len(wire)), Header: http.Header{"Content-Type": {"text/html"}, "Content-Encoding": {tc.original}, "Content-Length": {strconv.Itoa(len(wire))}, "Etag": {`"old"`}, "Last-Modified": {"yesterday"}, "Content-Md5": {"old"}, "Digest": {"old"}, "Vary": {"Origin"}}, Body: io.NopCloser(bytes.NewReader(wire))}
-			result, stats := encodingProxy().applyElementHiding(resp, "example.com", "", true)
+			result, stats := encodingProxy().applyElementHiding(resp, "example.com", "")
 			if tc.want == "PASS" {
 				if stats.Modified {
 					t.Fatal("no acceptable representation must pass through")
@@ -307,11 +307,11 @@ func TestHTMLRepresentationAcrossPaths(t *testing.T) {
 						t.Errorf("%s lost encoding", path)
 					}
 					if corrupt {
-						if !bytes.Equal(got, wire) || resp.Header.Get("ETag") != `"original"` || resp.Header.Get(statsHeaderName) != "" {
+						if !bytes.Equal(got, wire) || resp.Header.Get("ETag") != `"original"` {
 							t.Errorf("%s lost original response", path)
 						}
 					} else {
-						if bytes.Equal(got, wire) || resp.Header.Get("ETag") != "" || resp.Header.Get(statsHeaderName) == "" {
+						if bytes.Equal(got, wire) || resp.Header.Get("ETag") != "" {
 							t.Errorf("%s missing transformation", path)
 						}
 						if !strings.Contains(strings.Join(resp.Header.Values("Vary"), ","), "Accept-Encoding") {
@@ -329,7 +329,7 @@ func TestHTMLInvalidEncodingHeaderReplay(t *testing.T) {
 	for _, encoding := range []string{"gzip", "br", "zstd"} {
 		wire := []byte(strings.Repeat("invalid compressed bytes ", 1000))
 		resp := &http.Response{Header: http.Header{"Content-Type": {"text/html"}, "Content-Encoding": {encoding}}, Body: io.NopCloser(bytes.NewReader(wire))}
-		_, stats := encodingProxy().applyElementHiding(resp, "example.com", "", true)
+		_, stats := encodingProxy().applyElementHiding(resp, "example.com", "")
 		got, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if stats.Modified || err != nil || !bytes.Equal(got, wire) {
@@ -387,7 +387,7 @@ func TestHTMLRangesSkipBeforeReading(t *testing.T) {
 				resp.Header["Content-Range"] = tc.contentRange
 			}
 			headers := resp.Header.Clone()
-			modified, stats := encodingProxy().applyElementHiding(resp, "example.com", "", true)
+			modified, stats := encodingProxy().applyElementHiding(resp, "example.com", "")
 			if source.reads != 0 || source.closed {
 				t.Errorf("range body consumed before passthrough: reads=%d closed=%v", source.reads, source.closed)
 			}
@@ -478,7 +478,7 @@ func TestHTMLRangesWirePassthrough(t *testing.T) {
 					if resp.StatusCode != tc.status || resp.ContentLength != 10 || resp.Header.Get("Content-Length") != "10" || resp.Header.Get("Content-Range") != tc.contentRange {
 						t.Errorf("changed range status/length: status=%d headers=%v", resp.StatusCode, resp.Header)
 					}
-					if resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("ETag") != `"range"` || resp.Header.Get("Vary") != "Origin" || resp.Header.Get(statsHeaderName) != "" {
+					if resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("ETag") != `"range"` || resp.Header.Get("Vary") != "Origin" {
 						t.Errorf("changed representation headers: %v", resp.Header)
 					}
 				})

@@ -95,10 +95,7 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// Clear the deadline after successful handshake
 	clientConn.SetDeadline(time.Time{})
 
-	// If the outer connection is plain HTTP (r.TLS == nil), mark as insecure
-	// so the picker bootstrap script is not injected.
-	insecure := r.TLS == nil
-	p.proxyTLSRequests(context.Background(), tlsClientConn, host, port, clientIP, credID, insecure)
+	p.proxyTLSRequests(context.Background(), tlsClientConn, host, port, clientIP, credID)
 }
 
 // withBufferedData returns a connection that replays data the HTTP server had
@@ -147,9 +144,7 @@ func (p *proxyHandler) tunnelPassthrough(w http.ResponseWriter, r *http.Request,
 // proxyTLSRequests reads HTTP requests from the intercepted client TLS
 // connection and forwards them to the upstream server. Supports keep-alive
 // by looping until the client closes the connection or an error occurs.
-// When insecure is true the outer proxy connection is plain HTTP, so the
-// picker bootstrap script is not injected.
-func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.Conn, host, port, clientIP, credID string, insecure bool) {
+func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.Conn, host, port, clientIP, credID string) {
 	clientReader := bufio.NewReader(clientTLS)
 
 	for {
@@ -268,11 +263,10 @@ func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.
 
 		// Replace ad elements in HTML responses (skip HEAD — no body to modify)
 		if req.Method != http.MethodHead {
-			if modified, stats := p.applyElementHiding(resp, host, clientIP, insecure); stats.Modified {
+			if modified, stats := p.applyElementHiding(resp, host, clientIP); stats.Modified {
 				resp.Body.Close()
 				resp.Body = io.NopCloser(bytes.NewReader(modified))
 				resp.ContentLength = int64(len(modified))
-				resp.Header.Set(statsHeaderName, stats.header())
 			}
 		}
 

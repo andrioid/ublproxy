@@ -166,7 +166,7 @@ Mobile devices cannot use the HTTPS proxy because iOS and Android don't support 
 2. Download and install the CA certificate (see the setup page for platform-specific steps)
 3. Configure your Wi-Fi proxy to **Automatic** with the URL: `http://<host>:<http-port>/mobile.pac`
 
-The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad blocking and element hiding work identically to the desktop proxy. The element picker is not available on mobile connections.
+The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad blocking and element hiding work identically to the desktop proxy.
 
 ## Custom rules
 
@@ -205,19 +205,7 @@ The first account saved becomes admin automatically. If people register at the s
 >
 > You can also skip the portal entirely and configure blocking server-side with `--blocklist`.
 
-### 2. Pick elements to block
-
-Sign in to the portal, browse a filtered page through the HTTPS proxy and press **Alt+Shift+B** to open the element picker.
-
-1. **Hover** over an element — a red highlight shows what will be selected
-2. **Click** to select it — the generated CSS selector appears in the panel
-3. Select **Review in portal** to open a new tab. If the tab does not open, allow pop-ups for the site.
-4. Check the portal address, domain and selector. The website can propose any domain. Choose **Save rule** only if the proposal matches your selection, or **Cancel** to discard it.
-5. Reload the original page to see the change. The rule also applies to subdomains.
-
-Press **Escape** in the picker to deselect an element or close the picker. Opening the review tab alone never saves a rule. The portal rejects incomplete selectors that could break other hiding rules on the page.
-
-### 3. Manage rules via the API
+### 2. Manage rules via the API
 
 All rule endpoints require a Bearer token from the login flow. Browser requests to the management API must come from the portal origin.
 

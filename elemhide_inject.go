@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"fmt"
-	htmlpkg "html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,20 +13,13 @@ import (
 	"ublproxy/internal/blocklist"
 )
 
-// statsHeaderName is the response header the proxy adds to every proxied
-// response, reporting how many filtering operations were applied.
-const statsHeaderName = "X-Ublproxy-Stats"
-
-// elementHidingStats reports what the proxy did to an HTML response.
+// elementHidingStats reports what the proxy did to an HTML response. It stays
+// in the proxy (debug logs, tests): SEC-09 rules out reporting it to the page,
+// since anything in the response, headers included, is readable by its scripts.
 type elementHidingStats struct {
 	Modified bool // true if the response body was changed
 	Hidden   int  // CSS element-hiding selectors injected
 	Stripped int  // HTML elements (script/iframe/object/embed) removed
-}
-
-// header returns the stats formatted for the X-Ublproxy-Stats response header.
-func (s elementHidingStats) header() string {
-	return fmt.Sprintf("hidden=%d; stripped=%d", s.Hidden, s.Stripped)
 }
 
 // styleCloseRe matches </style in any case — used to prevent XSS via
@@ -89,18 +80,17 @@ func (sc srcBlockContext) resolveSrc(src string) string {
 }
 
 // applyElementHiding checks if the response is HTML and applies CSS-based
-// element hiding, src-based resource stripping, and bootstrap script injection.
+// element hiding, src-based resource stripping, and scriptlet injection.
 // Elements that load external resources (script, iframe, object, embed) whose
 // URL resolves to a blocked address are stripped from the DOM. All other element
 // hiding selectors are applied via CSS display:none injection only — content
 // elements are never removed from the DOM to avoid stripping legitimate page
 // content that happens to match generic selectors.
-// The bootstrap script for the element picker is injected when a session
-// exists for the client IP, unless insecure is true (plain HTTP proxy
-// connection).
+// Being signed in never changes a page by itself (SEC-09): only rules decide
+// what is injected, so guests and users with the same rules get the same HTML.
 // Returns the modified body and true, or nil and false if unmodified.
 // Handles gzip, brotli, and zstd compressed responses transparently.
-func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP string, insecure bool) ([]byte, elementHidingStats) {
+func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP string) ([]byte, elementHidingStats) {
 	// INT-02: range offsets refer to the upstream representation's exact bytes.
 	// Skip before reading: injection or recompression would invalidate them.
 	_, hasContentRange := resp.Header["Content-Range"]
@@ -135,14 +125,8 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		userRS.ScriptletsForDomain(host),
 	)
 
-	// Generate bootstrap script tag (empty string if no session).
-	var scriptTag string
-	if !insecure {
-		scriptTag = p.bootstrapScriptTag(clientIP, host)
-	}
-
-	// Nothing to do if there are no rules AND no script to inject
-	if baselineEH == nil && userEH == nil && !hasURLRules && scriptTag == "" && scriptletTag == "" {
+	// Nothing to do if there are no rules
+	if baselineEH == nil && userEH == nil && !hasURLRules && scriptletTag == "" {
 		return nil, elementHidingStats{}
 	}
 
@@ -201,12 +185,6 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		injected = true
 	}
 
-	// Inject the bootstrap script for the element picker
-	if scriptTag != "" {
-		modified = injectBeforeClose(modified, []byte(withNonce(scriptTag, nonce)), []byte("</body>"), []byte("</html>"))
-		injected = true
-	}
-
 	relaxPolicy := nonce != "" && injected
 	if relaxPolicy {
 		modified = allowNonceInMetaPolicies(modified, nonce)
@@ -222,6 +200,7 @@ func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP st
 		slog.Debug("csp/relaxed", "host", host)
 	}
 	setHTMLRepresentation(resp, modified, encoding)
+	slog.Debug("elemhide/applied", "host", host, "hidden", stats.Hidden, "stripped", stats.Stripped, "ip", clientIP)
 
 	return modified, stats
 }
@@ -403,9 +382,9 @@ func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
 				continue
 			}
 
-			// HTML-encode the URL to prevent breaking out of the comment
-			replacement := "<!-- ublproxy: blocked " + tagNameLower + " " + htmlpkg.EscapeString(urlVal) + " -->"
-			buf.WriteString(replacement)
+			// The element is dropped without a trace: a marker comment would
+			// let the page detect ublproxy (SEC-09). The debug log keeps it.
+			slog.Debug("elemhide/stripped", "host", sc.host, "tag", tagNameLower, "url", resolved)
 			stripped++
 			if !voidElements[tagNameLower] {
 				skipUntilClose(tokenizer, tagNameLower)
