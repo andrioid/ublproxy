@@ -379,6 +379,9 @@ type SiteElementHiding struct {
 	// The rule set's generic selectors (GenericElementHideSelectors) apply
 	// too, less Excepted.
 	Specific []string
+	// ExcludeOnly marks positions in Specific with no positive domain.
+	// Positions preserve order even if the same selector has both scopes.
+	ExcludeOnly map[int]bool
 	// Excepted are the distinct selectors a #@# rule excepts on the site.
 	Excepted []string
 }
@@ -407,6 +410,12 @@ func (rs *RuleSet) ElementHidingForSite(domain string) SiteElementHiding {
 	for _, pos := range sites.scoped.candidates(domain) {
 		rule := rs.elemHideRules[pos]
 		if rule.appliesTo(domain) && !excepted[rule.Selector] {
+			if len(rule.IncludeDomains) == 0 {
+				if site.ExcludeOnly == nil {
+					site.ExcludeOnly = make(map[int]bool)
+				}
+				site.ExcludeOnly[len(site.Specific)] = true
+			}
 			site.Specific = append(site.Specific, rule.Selector)
 		}
 	}

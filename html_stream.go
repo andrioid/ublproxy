@@ -27,7 +27,7 @@ import (
 //  1. No rule can edit it (htmlPlan is nil): the caller forwards the
 //     original response untouched and streaming.
 //  2. An edit is certain before or while the page arrives (a scriptlet,
-//     CSS that cannot be pre-checked, a stripped embed, a matched simple
+//     site CSS, complex generic CSS, a stripped embed, a matched simple
 //     selector): edited headers are committed and the edited page streams,
 //     flushed whenever the proxy would otherwise wait for the origin.
 //  3. Until then, the page is held, because later content could still
@@ -37,7 +37,7 @@ import (
 //     by the #46 memory decision): any bound would have to give up exact
 //     preservation, filtering or the response.
 //
-// CSS for simple .class/#id selectors that match before commit goes before
+// CSS for simple generic .class/#id selectors that match before commit goes before
 // </head>, as before. A selector that first matches after the head was sent
 // gets its own <style> just before the first element that carries its class
 // or id, so the element is hidden before it renders. Inside SVG or MathML
@@ -62,7 +62,7 @@ type htmlPlan struct {
 	credID   string
 	encoding string // output Content-Encoding, "" for identity
 	strip    bool   // URL rules exist, so embeds may be stripped
-	// always are the selectors that cannot be pre-checked, in order;
+	// always holds site selectors and complex generic selectors in order;
 	// segments hold the rest (see planSegment).
 	always       []string
 	segments     []planSegment
@@ -133,6 +133,9 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 	return plan
 }
 
+// Include site CSS even when the initial markup lacks its classes or IDs.
+// The browser will apply it to later insertions without a mutation observer.
+// Generic lists can be much larger, so keep their simple selectors indexed.
 // addElementHiding adds the selectors mergeElementHidingSelectors would,
 // in its order. Generic selectors come from each rule set's derived index,
 // which the site's exceptions only mask; the site's own selectors and
@@ -152,12 +155,7 @@ func (plan *htmlPlan) addElementHiding(baseline, userRS *blocklist.RuleSet, exc 
 			plan.addDerived(ruleSelectors(baseline), site.Excepted, userSite.Excepted)
 		}
 		if specific {
-			userExcepted := selectorSet(userSite.Excepted)
-			for _, sel := range site.Specific {
-				if !userExcepted.has(sel) {
-					plan.addSelector(sel)
-				}
-			}
+			plan.addSiteSelectors(site, selectorSet(userSite.Excepted))
 		}
 	}
 	if userRS.HasElementHiding() {
@@ -165,9 +163,22 @@ func (plan *htmlPlan) addElementHiding(baseline, userRS *blocklist.RuleSet, exc 
 			plan.addDerived(ruleSelectors(userRS), userSite.Excepted)
 		}
 		if specific {
-			for _, sel := range userSite.Specific {
-				plan.addSelector(sel)
-			}
+			plan.addSiteSelectors(userSite, selectors{})
+		}
+	}
+}
+
+// A rule with only exclusions applies almost everywhere. Keep its usual
+// token check while retaining $specifichide and #@# semantics.
+func (plan *htmlPlan) addSiteSelectors(site blocklist.SiteElementHiding, excepted selectors) {
+	for i, sel := range site.Specific {
+		if excepted.has(sel) {
+			continue
+		}
+		if site.ExcludeOnly[i] {
+			plan.addSelector(sel)
+		} else {
+			plan.always = append(plan.always, sel)
 		}
 	}
 }

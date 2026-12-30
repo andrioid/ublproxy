@@ -127,7 +127,7 @@ three paths applies:
 
 1. **No edit possible** (no applicable hiding, scriptlet or URL rules): the
    response is forwarded untouched and streams as usual.
-2. **Edit certain**: a scriptlet, a selector that can't be pre-checked
+2. **Edit certain**: a scriptlet, site-specific CSS, a selector that can't be pre-checked
    (combinators, attributes, pseudo-classes, bare tags), a stripped embed, or
    a simple `.class`/`#id` selector whose classes or id have appeared. The
    edited header is committed: validators, digests and `Content-Length` are
@@ -142,8 +142,9 @@ three paths applies:
    edited form past a size would break exact preservation, and there is no
    disk spooling.
 
-CSS for simple selectors that match before commit goes before `</head>`, as
-before. The head injection point is the first `</head>`, `<body>`, `</body>`,
+The head includes site-specific selectors even if their classes or IDs first
+appear after load. Simple generic selectors go there if they match before
+commit. See the [browser fixtures and CSS budget experiment](BROWSER_FIXTURES.md#generic-css-experiment). The head injection point is the first `</head>`, `<body>`, `</body>`,
 `</html>` or the end of the page. A selector that first matches after the head
 was sent gets its own `<style>` just before the first element that carries its
 class or id, so that element is hidden before it renders. Inside SVG or MathML
@@ -186,7 +187,9 @@ sequence for `entity.*` patterns, with exclude-only rules checked on every
 lookup. A response looks up its host and each parent domain, takes the
 candidate rules in rule order and confirms each with the rule's own domain
 test, so `~` exclusions, subdomains, entities and exception precedence are
-unchanged. These selectors are indexed per response. Nothing about a
+unchanged. Rules with a matching positive domain go into the head even before a token match.
+Simple exclusion-only rules still use a response-local token index. They
+remain subject to `$specifichide` because the list gives them a domain constraint. Nothing about a
 looked-up site is kept: rule sets used to cache each visited site's
 selectors and CSS, which grew with every site browsed.
 `ElementHidingForDomain` still builds a site's full stylesheet, for

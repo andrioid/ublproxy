@@ -225,7 +225,7 @@ func listsWithoutMatches() *blocklist.RuleSet {
 		"||ads.example.net^",
 		"/ads/tracking.js",
 		"##.banner-ad",
-		"example.com##.advert",
+		"other.test##.advert",
 	} {
 		rs.AddLine(line)
 	}
@@ -983,15 +983,16 @@ func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 		want     int    // status the client gets
 		wantETag string // ETag the client gets
 		wantCSP  string // a policy the client must get
-		edited   bool   // whether the body must be filtered
+		wantCSS  string // selector the filter must inject, if any
 		requests int    // requests the origin sees
 	}{
-		{name: "unchanged page, same validator", rules: []string{"example.com##.never-present"}, want: 200, wantETag: `"v1"`, requests: 2},
-		{name: "edited page", rules: []string{"example.com##.late"}, want: 200, edited: true, requests: 2},
-		{name: "changed validator", rules: []string{"example.com##.never-present"}, fresh: withETag(`"v2"`), want: 200, wantETag: `"v2"`, requests: 2},
-		{name: "weak validator", rules: []string{"example.com##.never-present"}, fresh: withETag(`W/"v1"`), want: 200, wantETag: `W/"v1"`, requests: 2},
-		{name: "missing validator", rules: []string{"example.com##.never-present"}, fresh: withETag(""), want: 200, requests: 2},
-		{name: "header modifier", rules: []string{"example.com##.never-present", "||example.com^$csp=script-src 'none'"}, want: 200, wantCSP: "script-src 'none'", requests: 2},
+		{name: "unchanged page, same validator", rules: []string{"##.never-present"}, want: 200, wantETag: `"v1"`, requests: 2},
+		{name: "edited page", rules: []string{"example.com##.late"}, want: 200, wantCSS: ".late", requests: 2},
+		{name: "site rule for delayed content", rules: []string{"example.com##.after-load"}, want: 200, wantCSS: ".after-load", requests: 2},
+		{name: "changed validator", rules: []string{"##.never-present"}, fresh: withETag(`"v2"`), want: 200, wantETag: `"v2"`, requests: 2},
+		{name: "weak validator", rules: []string{"##.never-present"}, fresh: withETag(`W/"v1"`), want: 200, wantETag: `W/"v1"`, requests: 2},
+		{name: "missing validator", rules: []string{"##.never-present"}, fresh: withETag(""), want: 200, requests: 2},
+		{name: "header modifier", rules: []string{"##.never-present", "||example.com^$csp=script-src 'none'"}, want: 200, wantCSP: "script-src 'none'", requests: 2},
 		{name: "refetch answered 304", rules: []string{"example.com##.late"}, fresh: status(http.StatusNotModified), want: 304, wantETag: `"v1"`, requests: 2},
 		{name: "refetch answered 503", rules: []string{"example.com##.late"}, fresh: status(http.StatusServiceUnavailable), want: 503, requests: 2},
 		{name: "refetch answered 419", rules: []string{"example.com##.late"}, fresh: status(419), want: 419, requests: 2},
@@ -1063,9 +1064,12 @@ func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 					t.Errorf("policy-modified response keeps its validator: %v", got.resp.Header)
 				}
 				if c.want == http.StatusOK {
-					edited := strings.Contains(string(got.body), ".late {")
-					if edited != c.edited || (!c.edited && string(got.body) != page) {
-						t.Errorf("body edited=%t, want %t: %q", edited, c.edited, got.body)
+					if c.wantCSS == "" {
+						if string(got.body) != page {
+							t.Errorf("unexpected HTML change: %q", got.body)
+						}
+					} else if !hidesSelector(string(got.body), c.wantCSS) || got.resp.Header.Get("ETag") != "" {
+						t.Errorf("expected %s CSS and no origin validator: ETag %q, body %q", c.wantCSS, got.resp.Header.Get("ETag"), got.body)
 					}
 				}
 			})

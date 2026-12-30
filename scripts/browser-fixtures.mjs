@@ -1,6 +1,6 @@
-// #51 A5: offline browser fixtures for hiding and page usability. Pages come
+// Offline browser fixtures for hiding and page usability. Pages come
 // from TestBrowserCompatFixtureFile (browser_fixtures_test.go), filtered by
-// the production HTML filter; every other request is aborted, so nothing
+// the HTML filter. Only generic-prototype adds test-only CSS. Other requests are aborted so nothing
 // reaches the network. Each page runs in a desktop and a touch Chromium
 // profile and is checked for initial and delayed hiding, focus order,
 // usable controls and scrolling. See BROWSER_FIXTURES.md.

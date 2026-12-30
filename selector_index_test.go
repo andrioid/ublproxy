@@ -49,16 +49,35 @@ func referenceHTMLRules(p *proxyHandler, host, clientIP string) *htmlPlan {
 	plan.strip = (baseline != nil && (baseline.HostCount() > 0 || baseline.RuleCount() > 0)) ||
 		(userRS != nil && (userRS.HostCount() > 0 || userRS.RuleCount() > 0))
 	plan.scriptletTag = buildScriptletTag(baseline.ScriptletsForDomainWithExceptions(host, userRS), userRS.ScriptletsForDomain(host))
-	var merged []string
-	if baselineEH != nil || userEH != nil {
-		pageURL := "https://" + host + "/"
-		exc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
-		merged = mergeElementHidingSelectors(baselineEH, userEH, userRS, host, exc)
-		for _, sel := range merged {
+	pageURL := "https://" + host + "/"
+	exc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
+	// Keep an independent per-response merge. Split each layer so the
+	// reference can distinguish site selectors from generic ones.
+	for _, layer := range []struct {
+		base, user *blocklist.ElementHiding
+		rs         *blocklist.RuleSet
+	}{{baselineEH, nil, baseline}, {nil, userEH, userRS}} {
+		for _, sel := range mergeElementHidingSelectors(layer.base, layer.user, userRS, host, exc|blocklist.CosmeticSpecificHide) {
 			plan.addSelector(sel)
 		}
+		merged := mergeElementHidingSelectors(layer.base, layer.user, userRS, host, exc|blocklist.CosmeticGenericHide)
+		site := layer.rs.ElementHidingForSite(host)
+		for i, sel := range site.Specific {
+			if len(merged) == 0 || merged[0] != sel {
+				continue
+			}
+			merged = merged[1:]
+			if site.ExcludeOnly[i] {
+				plan.addSelector(sel)
+			} else {
+				plan.always = append(plan.always, sel)
+			}
+		}
+		if len(merged) > 0 {
+			panic("site selector order differs from reference merge")
+		}
 	}
-	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(merged) > 0}
+	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+plan.selectors > 0}
 	if !plan.strip && !plan.kinds.script && !plan.kinds.style {
 		return nil
 	}
