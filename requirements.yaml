@@ -83,6 +83,7 @@ non_functional:
   interoperability:
     INT-01: HTML compressed with gzip, brotli or zstd is filtered; so that pages from modern CDNs don't bypass filtering.
     INT-02: clients' encoding preferences are forwarded unchanged and responses that can't be filtered pass through as they are; so that ublproxy never makes a response unreadable.
+    INT-03: intercepted HTTPS supports HTTP/2 independently for clients and upstream servers while retaining HTTP/1.1 compatibility and filtering; so that supported connections can multiplex requests without breaking older peers.
   performance:
     PERF-01: matching a request against full public filter lists adds no noticeable delay; so that people never have to choose between good lists and fast browsing.
     PERF-02: one person's rule changes never hold up other people's traffic; so that personal rules stay personal.

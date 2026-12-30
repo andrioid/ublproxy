@@ -591,6 +591,7 @@ func handleTransparentMITM(ctx context.Context, conn net.Conn, br *bufio.Reader,
 
 	tlsConn := tls.Server(replayConn, &tls.Config{
 		Certificates: []tls.Certificate{*tlsCert},
+		NextProtos:   []string{"h2", "http/1.1"},
 	})
 	if err := tlsConn.Handshake(); err != nil {
 		// Client doesn't trust our CA — this is expected for unconfigured clients
@@ -613,7 +614,7 @@ func handleTransparentMITM(ctx context.Context, conn net.Conn, br *bufio.Reader,
 	conn.SetDeadline(time.Time{})
 
 	// Proxy HTTP requests inside the TLS tunnel
-	proxy.proxyTLSRequests(ctx, tlsConn, sni, "443", clientIP, credID)
+	proxy.proxyTLSRequests(ctx, tlsConn, sni, "443", clientIP)
 }
 
 // replayConn wraps a net.Conn with a bufio.Reader that may have buffered
@@ -645,7 +646,11 @@ func (l *singleConnListener) Accept() (net.Conn, error) {
 		l.done = make(chan struct{})
 	})
 	if first {
-		return &notifyCloseConn{Conn: l.conn, done: l.done}, nil
+		tracked := &notifyCloseConn{Conn: l.conn, done: l.done}
+		if tlsConn, ok := l.conn.(*tls.Conn); ok {
+			return &notifyCloseTLSConn{notifyCloseConn: tracked, tlsConn: tlsConn}, nil
+		}
+		return tracked, nil
 	}
 	<-l.done
 	return nil, errors.New("listener closed")
@@ -665,4 +670,16 @@ func (c *notifyCloseConn) Close() error {
 	err := c.Conn.Close()
 	c.closeOnce.Do(func() { close(c.done) })
 	return err
+}
+
+// Go's HTTP server recognizes wrapped TLS connections by ConnectionState.
+// Preserve it so the single-connection listener can select HTTP/2 after ALPN
+// while still notifying Accept when either normal HTTP or an upgrade closes.
+type notifyCloseTLSConn struct {
+	*notifyCloseConn
+	tlsConn *tls.Conn
+}
+
+func (c *notifyCloseTLSConn) ConnectionState() tls.ConnectionState {
+	return c.tlsConn.ConnectionState()
 }

@@ -125,6 +125,73 @@ and Vary gains Accept-Encoding without losing existing tokens or `*`. The HTTP,
 CONNECT and transparent HTTP paths all use this representation metadata.
 Scriptlet selection and matching are independent of this encoding layer.
 
+### Intercepted HTTP protocols
+
+INT-03 covers HTTP/2 on both hops of intercepted HTTPS, in CONNECT and
+transparent mode. Client ALPN and upstream negotiation are independent;
+HTTP/1.1 remains available on either side. The outer explicit proxy connection
+and transparent portal serving are unchanged.
+
+After the existing TLS handshake and trust tracking, `proxyTLSRequests` runs
+`net/http.Server` over a single-connection listener. Its handler binds the
+request URL to the intercepted destination and uses `handleHTTP` for filtering.
+Filtering URLs omit the default HTTPS port (`https://example.com/ad.js`) and
+retain nondefault CONNECT ports (`https://example.com:8443/ad.js`). Both the URL
+and upstream Host remain pinned to the intercepted destination, regardless of
+an absolute-form request authority or HTTP/2 `:authority`. The incoming body's
+ContentLength is preserved when constructing outbound requests, including -1
+for unknown-length uploads. A known-empty body (length zero) becomes
+`http.NoBody`, since an HTTP/2 server can wrap even an empty body and a Go
+client request with a nonnil body and length zero otherwise means unknown
+length. This preserves explicit zero-length POSTs without buffering or
+reclassifying genuinely unknown uploads, even those that end empty.
+
+The listener preserves `ConnectionState` on its wrapped TLS connection so Go's
+server recognizes negotiated HTTP/2. It waits for the connection to close;
+connection teardown waits for registered handlers. The connection context
+cancels upstream requests during transparent shutdown, and normal disconnects
+or HTTP/2 stream resets cancel the associated request context.
+
+Let `net/http` frame downstream responses. An upstream HTTP/2 response can
+have neither Content-Length nor Transfer-Encoding; writing that response with
+`http.Response.Write` to an HTTP/1.1 client can leave the client waiting forever.
+The shared server supplies the appropriate framing and supports keep-alive.
+If an upstream body read or downstream write fails after headers have been
+sent, forwarding panics with `http.ErrAbortHandler`. This lets the server close
+the HTTP/1.1 response or reset the HTTP/2 stream instead of marking a truncated
+body complete. Server-sent events (including media type parameters) and other
+unknown-length responses flush headers and each copied write, following Go's
+ReverseProxy policy. Ordinary known-length downloads retain normal buffering.
+This reproduces one possible explanation for the historical Cloudflare hangs,
+not confirmation of their original cause. Enabling HTTP/2 is not a fix for
+Hacker News returning HTTP 419.
+
+RFC 6455 WebSocket requests retain their Upgrade headers and use Go's
+HTTP/1.1 upgrade transport path, including when an HTTP/2 connection is already
+pooled for that origin. Hijacking must replay buffered client bytes before
+reading the socket. Extended CONNECT WebSockets over HTTP/2 are not implemented.
+
+`http2_test.go` exercises real CONNECT and transparent listeners, with generated
+client trust roots and a verified local TLS upstream. Run the protocol matrix,
+multiplexing, filtering, unknown-length framing, cancellation, lifecycle,
+WebSocket upgrade and certificate rejection regressions with:
+
+```sh
+go test . -run TestInterceptedHTTP2 -count=1 -timeout=90s
+```
+
+The framing regression uses a connection deadline and follows each response
+with another request on the same connection. It covers unmodified HTML,
+filtered HTML and non-HTML responses. These local tests do not establish
+compatibility with every browser, CDN or real transparent firewall deployment.
+`http2_review_test.go` adds the review regressions for canonical anchored URL
+rules, nondefault ports and hostile request authorities, aborted bodies after
+a delivered prefix, live SSE events, and known/unknown upload lengths. Each
+runs through both public proxy modes and every hop-protocol combination. An
+additional check ensures ordinary known-length downloads do not explicitly
+flush on every write.
+HTTP/3 behavior is unchanged.
+
 ### Comparing proxy vs direct
 
 ```sh

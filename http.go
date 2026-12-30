@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -93,6 +94,14 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The incoming body is wrapped by net/http, so NewRequest cannot infer
+	// its length. Preserve known lengths and leave streamed uploads unknown.
+	outReq.ContentLength = r.ContentLength
+	// A wrapped HTTP/2 body can be known-empty. On client requests, a
+	// nonnil Body plus length zero means unknown unless Body is NoBody.
+	if r.ContentLength == 0 {
+		outReq.Body = http.NoBody
+	}
 	copyHeaders(outReq.Header, r.Header)
 	removeHopByHopHeaders(outReq.Header)
 
@@ -131,9 +140,43 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	copyHeaders(w.Header(), resp.Header)
 	removeHopByHopHeaders(w.Header())
 	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
+	copyResponseBody(w, resp)
 
 	logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
+}
+
+// copyResponseBody keeps stream latency low without forcing flushes for
+// ordinary known-length downloads. Like net/http/httputil.ReverseProxy, SSE
+// and unknown-length responses are streams and flush headers and each write.
+func copyResponseBody(w http.ResponseWriter, resp *http.Response) {
+	var destination io.Writer = w
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if mediaType == "text/event-stream" || resp.ContentLength < 0 {
+		controller := http.NewResponseController(w)
+		if err := controller.Flush(); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		destination = &flushingResponseWriter{writer: w, controller: controller}
+	}
+	if _, err := io.Copy(destination, resp.Body); err != nil {
+		// Headers may already be on the wire. Abort instead of letting the
+		// server send a final chunk or END_STREAM that would certify a
+		// truncated upstream body as a complete response (INT-02, INT-03).
+		panic(http.ErrAbortHandler)
+	}
+}
+
+type flushingResponseWriter struct {
+	writer     io.Writer
+	controller *http.ResponseController
+}
+
+func (w *flushingResponseWriter) Write(body []byte) (int, error) {
+	n, err := w.writer.Write(body)
+	if err != nil {
+		return n, err
+	}
+	return n, w.controller.Flush()
 }
 
 // handleHTTPUpgrade handles WebSocket and other protocol upgrade requests
@@ -151,6 +194,14 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// The incoming body is wrapped by net/http, so NewRequest cannot infer
+	// its length. Preserve known lengths and leave streamed uploads unknown.
+	outReq.ContentLength = r.ContentLength
+	// A wrapped HTTP/2 body can be known-empty. On client requests, a
+	// nonnil Body plus length zero means unknown unless Body is NoBody.
+	if r.ContentLength == 0 {
+		outReq.Body = http.NoBody
+	}
 	copyHeaders(outReq.Header, r.Header)
 	removeHopByHopHeaders(outReq.Header)
 
@@ -171,7 +222,7 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 		copyHeaders(w.Header(), resp.Header)
 		removeHopByHopHeaders(w.Header())
 		w.WriteHeader(resp.StatusCode)
-		io.Copy(w, resp.Body)
+		copyResponseBody(w, resp)
 		return
 	}
 
@@ -204,7 +255,7 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	clientBuf.Flush()
 
 	// Bidirectional copy between client and upstream
-	bidirectionalCopy(clientConn, upstreamConn)
+	bidirectionalCopy(withBufferedData(clientConn, clientBuf.Reader), upstreamConn)
 }
 
 // matchContextFromRequest builds a MatchContext from the HTTP request.
