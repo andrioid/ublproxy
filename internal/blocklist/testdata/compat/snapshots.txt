@@ -1,0 +1,4 @@
+# name sha256 retrieved url — see FILTER_COMPATIBILITY.md
+easylist cefc006c900095640c54196b911d6c8d39f87072dae784a133d0ba6943d08529 2026-12-30 https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt
+easyprivacy 5990211960586c15109c9299cfcc1eaffc59579c13967aab2997b5cd0eb640f0 2026-12-30 https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt
+easylist-cookies 1c086b063ec8f556abcd48aea7b938b9c81696f009f1d3d0bf2f41e4e734e0c5 2026-12-30 https://ublockorigin.github.io/uAssets/thirdparties/easylist-cookies.txt

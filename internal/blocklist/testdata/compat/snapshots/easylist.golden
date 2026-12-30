@@ -1,0 +1,22 @@
+lines 87341
+accepted    83984
+ignored     284
+unsupported 3073
+malformed   0
+
+accepted/csp                                 2
+accepted/element-hiding                      24303
+accepted/element-hiding-exception            343
+accepted/hostname                            53081
+accepted/network                             5503
+accepted/network-exception                   752
+ignored/blank                                18
+ignored/comment                              265
+ignored/header                               1
+unsupported/css-injection                    45
+unsupported/extended-cosmetic                301
+unsupported/options-only                     7
+unsupported/popup                            2714
+unsupported/procedural-cosmetic              6
+
+unimplemented scriptlets 0 (name [-> alias target] rules exceptions)

@@ -1,0 +1,30 @@
+lines 29254
+accepted    25658
+ignored     943
+unsupported 2653
+malformed   0
+
+accepted/element-hiding                      23220
+accepted/element-hiding-exception            281
+accepted/hostname                            183
+accepted/network                             1507
+accepted/network-exception                   424
+accepted/scriptlet                           43
+ignored/blank                                4
+ignored/comment                              938
+ignored/header                               1
+unsupported/css-injection                    2
+unsupported/extended-cosmetic                58
+unsupported/procedural-cosmetic              167
+unsupported/scriptlet-unknown                2426
+
+unimplemented scriptlets 9 (name [-> alias target] rules exceptions)
+set-cookie                                   1961 0
+set-local-storage-item                       418 0
+set-session-storage-item                     24 0
+rc -> remove-class                           12 0
+set-cookie-reload                            5 0
+remove-class                                 2 0
+rmnt                                         2 0
+norafif                                      1 0
+prevent-dialog                               1 0

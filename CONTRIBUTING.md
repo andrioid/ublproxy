@@ -417,6 +417,36 @@ node scripts/html-csp-browser.mjs
 
 Results are written to `tmp/html-csp-browser/`.
 
+### Filter list benchmarks
+
+For parser coverage, see the [filter compatibility tests](FILTER_COMPATIBILITY.md).
+For desktop and touch checks of hiding, focus, controls and scrolling, see
+the [browser fixtures](BROWSER_FIXTURES.md).
+
+Run the same offline workload with different local list snapshots or revisions.
+Without `BENCH_FILTER_LISTS` the benchmark generates 5,000 host, 5,000 path
+and 5,000 cosmetic rules, plus a rule to remove `utm_source`. The synthetic
+query checks that `v` survives while `utm_source` is removed. With local lists,
+the supplied rules determine whether the query changes. Separate paths with
+the platform path separator (`:` on Unix, `;` on Windows). Record the input
+hashes alongside your results so another run can use the same bytes.
+
+```bash
+go test . -run '^$' -bench '^BenchmarkFilterLists$' -benchmem -count=5
+BENCH_FILTER_LISTS=tmp/easylist.txt:tmp/easyprivacy.txt \
+  go test . -run '^$' -bench '^BenchmarkFilterLists$' -benchmem -count=5
+```
+
+Each run adds a host block and a late cosmetic match for the browser benchmark
+article. Loading includes parsing in memory and preparing element hiding.
+`retained-B` estimates the live heap change after GC for one prepared ruleset.
+It can vary with other runtime allocations. `B/op` includes temporary allocations.
+Matching covers parameter removal and blocking for a host and a query URL.
+HTML timings use the buffered filter with a warm selector index. The two
+article variants differ by a late element. Additional lists can match either.
+`injected-B` is the net change in uncompressed page bytes. Timings exclude
+disk reads, source tracking, HTTP transport and rendering.
+
 ### Browser benchmark
 
 `scripts/html-browser-bench.mjs` compares page loads in Chromium directly and

@@ -1,0 +1,94 @@
+[Adblock Plus 2.0]
+! Title: ublproxy compatibility corpus
+! Version: 2026.12.30.3
+! Hand-written entries covering each classification. Not copied from any list.
+! Bump the version when entries change. See FILTER_COMPATIBILITY.md.
+
+! --- hosts files
+# hosts-style comment
+127.0.0.1 localhost
+::1 localhost
+0.0.0.0 0.0.0.0
+0.0.0.0 tracker.example
+0.0.0.0 tracker.example # trailing comment
+0.0.0.0 two.example three.example
+
+! --- network filters
+||ads.example^
+||ads.example^$third-party
+/banner/*.gif
+/^https?:\/\/[a-z]+\.ads\.example\//$script
+@@||cdn.example^$script
+@@||cdn.example^$inline-script
+@@||cdn.example^$generichide
+||ads.example^$badfilter
+*$removeparam=utm_source
+@@||shop.example^$removeparam=ref
+||example.com^$csp=script-src 'self'
+||example.com^$permissions=browsing-topics=()
+||example.com^$header=x-ad-server
+||ads.example/tag.js$script,redirect=noopjs
+||ads.example/frame.html$redirect-rule=noopframe
+||ads.example^$popup
+||popunder.example^$popunder
+||example.com^$replace=/ads//
+||example.com^$domain=a.example|~b.example,strict3p
+$third-party
+$removeparam=fbclid
+/a[/
+!+ NOT_OPTIMIZED
+!#include sublist.txt
+
+! --- cosmetic filters
+##.ad-banner
+example.com##.sponsored
+example.com,~sub.example.com###top-ad
+example.com#@#.ad-banner
+#@#.ad-banner
+example.com#@#
+#?#.card:-abp-has(.ad)
+example.com##.card:has(> .label-ad)
+example.com##.card:has-text(Sponsored)
+example.com##.box:upward(2)
+example.com##body:style(overflow: auto !important)
+example.com##.ad:remove()
+example.com##.ad:matches-css(position: fixed)
+example.com#?#.card:-abp-has(.ad)
+example.com#$#body { overflow: auto !important; }
+example.com##^script:has-text(adblock)
+example.com##.ad { color: red }
+example.com##.ad } .x
+example.com#?##id:has-text(Ad)
+example.com##div[class="ad"
+example.com##
+
+! --- scriptlets
+example.com##+js(set, adsEnabled, false)
+example.com##+js(set-constant, adsEnabled, false)
+example.com##+js(aopr, adblockDetector)
+example.com##+js(nowebrtc)
+example.com##+js(set-constant.js, adsEnabled, false)
+example.com##+js(nostif, adblock)
+example.com##+js(trusted-click-element, button.accept)
+example.com##+js(set-cookie, consent, yes)
+example.com##+js(set-constant, onlyOneArgument)
+other.example#@#+js(aopr, adblockDetector)
+other.example#@#+js(nostif, adblock)
+other.example#@#+js()
+example.com##+js(set, unclosed
+
+! --- conditional sections
+!#if env_firefox
+||firefox-only.example^
+!#else
+||not-firefox.example^
+!#endif
+!#if cap_html_filtering
+!#if env_mobile
+||mobile-only.example^
+!#endif
+example.com##^script:has-text(html-filter)
+!#endif
+!#if !ext_ublock
+||not-ublock.example^
+!#endif

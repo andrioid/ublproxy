@@ -199,40 +199,10 @@ func (rs *RuleSet) LoadReader(r io.Reader) error {
 
 // LoadSource preserves directives before applying source-specific exclusions.
 func (rs *RuleSet) LoadSource(r io.Reader, source string, excluded func(SourceEntry) bool) error {
-	scanner := bufio.NewScanner(r)
-
-	// Stack tracks nested !#if state. Each entry is true if the block is active.
-	// An empty stack means all lines are active.
-	var stack []bool
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-
-		if strings.HasPrefix(line, "!#if ") {
-			expr := strings.TrimSpace(line[5:])
-			active := parentActive(stack) && evaluatePreparseExpr(expr)
-			stack = append(stack, active)
-			continue
+	return scanSource(r, func(_ int, line string, state sourceLineState) {
+		if state != sourceLineActive {
+			return
 		}
-		if line == "!#else" {
-			if len(stack) > 0 {
-				// Flip the current level, but only if the parent is active
-				wasActive := stack[len(stack)-1]
-				stack[len(stack)-1] = parentActive(stack[:len(stack)-1]) && !wasActive
-			}
-			continue
-		}
-		if line == "!#endif" {
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-			continue
-		}
-
-		if !parentActive(stack) {
-			continue
-		}
-
 		entry := SourceEntry{Source: source, Text: line}
 		if source != "" && isSourceRule(line) {
 			if rs.sourceCatalog == nil {
@@ -240,7 +210,7 @@ func (rs *RuleSet) LoadSource(r io.Reader, source string, excluded func(SourceEn
 			}
 			rs.sourceCatalog[entry] = true
 			if excluded != nil && excluded(entry) {
-				continue
+				return
 			}
 			key := line
 			if host, ok := extractHostnameRule(line); ok {
@@ -263,6 +233,63 @@ func (rs *RuleSet) LoadSource(r io.Reader, source string, excluded func(SourceEn
 			}
 		}
 		rs.AddLine(line)
+	})
+}
+
+// sourceLineState is what the !#if preprocessor makes of a list line.
+type sourceLineState int
+
+const (
+	sourceLineActive    sourceLineState = iota // passed on to AddLine
+	sourceLineDirective                        // !#if, !#else or !#endif
+	sourceLineInactive                         // inside a false !#if branch
+)
+
+// scanSource applies the !#if / !#else / !#endif preprocessor and reports
+// every trimmed line with its 1-based number. LoadSource and the filter
+// compatibility census (compat_census_test.go) share it so they always agree
+// on which lines are active.
+func scanSource(r io.Reader, visit func(n int, line string, state sourceLineState)) error {
+	scanner := bufio.NewScanner(r)
+
+	// Stack tracks nested !#if state. Each entry is true if the block is active.
+	// An empty stack means all lines are active.
+	var stack []bool
+
+	n := 0
+	for scanner.Scan() {
+		n++
+		line := strings.TrimSpace(scanner.Text())
+
+		if strings.HasPrefix(line, "!#if ") {
+			expr := strings.TrimSpace(line[5:])
+			active := parentActive(stack) && evaluatePreparseExpr(expr)
+			stack = append(stack, active)
+			visit(n, line, sourceLineDirective)
+			continue
+		}
+		if line == "!#else" {
+			if len(stack) > 0 {
+				// Flip the current level, but only if the parent is active
+				wasActive := stack[len(stack)-1]
+				stack[len(stack)-1] = parentActive(stack[:len(stack)-1]) && !wasActive
+			}
+			visit(n, line, sourceLineDirective)
+			continue
+		}
+		if line == "!#endif" {
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			visit(n, line, sourceLineDirective)
+			continue
+		}
+
+		if !parentActive(stack) {
+			visit(n, line, sourceLineInactive)
+			continue
+		}
+		visit(n, line, sourceLineActive)
 	}
 	return scanner.Err()
 }

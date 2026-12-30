@@ -1,0 +1,145 @@
+   1 ignored     header                       [Adblock Plus 2.0]
+   2 ignored     comment                      ! Title: ublproxy compatibility corpus
+   3 ignored     comment                      ! Version: 2026.12.30.3
+   4 ignored     comment                      ! Hand-written entries covering each classification. Not copied from any list.
+   5 ignored     comment                      ! Bump the version when entries change. See FILTER_COMPATIBILITY.md.
+   6 ignored     blank
+   7 ignored     comment                      ! --- hosts files
+   8 ignored     comment                      # hosts-style comment
+   9 ignored     hosts-local                  127.0.0.1 localhost
+  10 ignored     hosts-local                  ::1 localhost
+  11 ignored     hosts-local                  0.0.0.0 0.0.0.0
+  12 accepted    hostname                     0.0.0.0 tracker.example
+  13 accepted    hostname                     0.0.0.0 tracker.example # trailing comment
+  14 malformed   hosts                        0.0.0.0 two.example three.example
+  15 ignored     blank
+  16 ignored     comment                      ! --- network filters
+  17 accepted    hostname                     ||ads.example^
+  18 accepted    network                      ||ads.example^$third-party
+  19 accepted    network                      /banner/*.gif
+  20 accepted    network                      /^https?:\/\/[a-z]+\.ads\.example\//$script
+  21 accepted    network-exception            @@||cdn.example^$script
+  22 accepted    network-exception-broadened  @@||cdn.example^$inline-script
+  23 accepted    network-exception            @@||cdn.example^$generichide
+  24 accepted    badfilter                    ||ads.example^$badfilter
+  25 accepted    removeparam                  *$removeparam=utm_source
+  26 unsupported removeparam-exception-broadened @@||shop.example^$removeparam=ref
+  27 accepted    csp                          ||example.com^$csp=script-src 'self'
+  28 accepted    permissions                  ||example.com^$permissions=browsing-topics=()
+  29 accepted    header                       ||example.com^$header=x-ad-server
+  30 accepted    redirect                     ||ads.example/tag.js$script,redirect=noopjs
+  31 accepted    redirect                     ||ads.example/frame.html$redirect-rule=noopframe
+  32 unsupported popup                        ||ads.example^$popup
+  33 unsupported option                       ||popunder.example^$popunder
+  34 unsupported option                       ||example.com^$replace=/ads//
+  35 unsupported option                       ||example.com^$domain=a.example|~b.example,strict3p
+  36 unsupported options-only                 $third-party
+  37 unsupported options-only                 $removeparam=fbclid
+  38 malformed   network                      /a[/
+  39 ignored     comment                      !+ NOT_OPTIMIZED
+  40 unsupported include                      !#include sublist.txt
+  41 ignored     blank
+  42 ignored     comment                      ! --- cosmetic filters
+  43 accepted    element-hiding               ##.ad-banner
+  44 accepted    element-hiding               example.com##.sponsored
+  45 accepted    element-hiding               example.com,~sub.example.com###top-ad
+  46 accepted    element-hiding-exception     example.com#@#.ad-banner
+  47 unsupported generic-cosmetic-exception   #@#.ad-banner
+  48 malformed   selector                     example.com#@#
+  49 unsupported extended-cosmetic            #?#.card:-abp-has(.ad)
+  50 accepted    element-hiding               example.com##.card:has(> .label-ad)
+  51 unsupported procedural-cosmetic          example.com##.card:has-text(Sponsored)
+  52 unsupported procedural-cosmetic          example.com##.box:upward(2)
+  53 unsupported procedural-cosmetic          example.com##body:style(overflow: auto !important)
+  54 unsupported procedural-cosmetic          example.com##.ad:remove()
+  55 unsupported procedural-cosmetic          example.com##.ad:matches-css(position: fixed)
+  56 unsupported extended-cosmetic            example.com#?#.card:-abp-has(.ad)
+  57 unsupported extended-cosmetic            example.com#$#body { overflow: auto !important; }
+  58 unsupported html-filtering               example.com##^script:has-text(adblock)
+  59 unsupported css-injection                example.com##.ad { color: red }
+  60 malformed   selector                     example.com##.ad } .x
+  61 unsupported extended-cosmetic            example.com#?##id:has-text(Ad)
+  62 malformed   selector                     example.com##div[class="ad"
+  63 malformed   selector                     example.com##
+  64 ignored     blank
+  65 ignored     comment                      ! --- scriptlets
+  66 accepted    scriptlet                    example.com##+js(set, adsEnabled, false)
+  67 accepted    scriptlet                    example.com##+js(set-constant, adsEnabled, false)
+  68 accepted    scriptlet                    example.com##+js(aopr, adblockDetector)
+  69 accepted    scriptlet                    example.com##+js(nowebrtc)
+  70 unsupported scriptlet-unknown            example.com##+js(set-constant.js, adsEnabled, false)
+  71 unsupported scriptlet-unknown            example.com##+js(nostif, adblock)
+  72 unsupported scriptlet-unknown            example.com##+js(trusted-click-element, button.accept)
+  73 unsupported scriptlet-unknown            example.com##+js(set-cookie, consent, yes)
+  74 unsupported scriptlet-arguments          example.com##+js(set-constant, onlyOneArgument)
+  75 accepted    scriptlet-exception          other.example#@#+js(aopr, adblockDetector)
+  76 unsupported scriptlet-exception-unknown  other.example#@#+js(nostif, adblock)
+  77 unsupported scriptlet-exception-all      other.example#@#+js()
+  78 malformed   scriptlet                    example.com##+js(set, unclosed
+  79 ignored     blank
+  80 ignored     comment                      ! --- conditional sections
+  81 ignored     directive                    !#if env_firefox
+  82 ignored     inactive-conditional         ||firefox-only.example^
+  83 ignored     directive                    !#else
+  84 accepted    hostname                     ||not-firefox.example^
+  85 ignored     directive                    !#endif
+  86 ignored     directive                    !#if cap_html_filtering
+  87 ignored     directive                    !#if env_mobile
+  88 ignored     inactive-conditional         ||mobile-only.example^
+  89 ignored     directive                    !#endif
+  90 unsupported html-filtering               example.com##^script:has-text(html-filter)
+  91 ignored     directive                    !#endif
+  92 ignored     directive                    !#if !ext_ublock
+  93 ignored     inactive-conditional         ||not-ublock.example^
+  94 ignored     directive                    !#endif
+
+lines 94
+accepted    27
+ignored     32
+unsupported 28
+malformed   7
+
+accepted/badfilter                           1
+accepted/csp                                 1
+accepted/element-hiding                      4
+accepted/element-hiding-exception            1
+accepted/header                              1
+accepted/hostname                            4
+accepted/network                             3
+accepted/network-exception                   2
+accepted/network-exception-broadened         1
+accepted/permissions                         1
+accepted/redirect                            2
+accepted/removeparam                         1
+accepted/scriptlet                           4
+accepted/scriptlet-exception                 1
+ignored/blank                                5
+ignored/comment                              11
+ignored/directive                            9
+ignored/header                               1
+ignored/hosts-local                          3
+ignored/inactive-conditional                 3
+unsupported/css-injection                    1
+unsupported/extended-cosmetic                4
+unsupported/generic-cosmetic-exception       1
+unsupported/html-filtering                   2
+unsupported/include                          1
+unsupported/option                           3
+unsupported/options-only                     2
+unsupported/popup                            1
+unsupported/procedural-cosmetic              5
+unsupported/removeparam-exception-broadened  1
+unsupported/scriptlet-arguments              1
+unsupported/scriptlet-exception-all          1
+unsupported/scriptlet-exception-unknown      1
+unsupported/scriptlet-unknown                4
+malformed/hosts                              1
+malformed/network                            1
+malformed/scriptlet                          1
+malformed/selector                           4
+
+unimplemented scriptlets 4 (name [-> alias target] rules exceptions)
+nostif                                       1 1
+set-constant.js                              1 0
+set-cookie                                   1 0
+trusted-click-element                        1 0
