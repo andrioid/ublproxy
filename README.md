@@ -36,12 +36,12 @@ graph LR
 
 ### Transparent proxy mode (`--transparent`)
 
-A firewall redirects all traffic from a VLAN to the proxy. No client configuration needed.
+A firewall redirects TCP ports 80 and 443 from a VLAN to the proxy. No client configuration needed.
 
 ```mermaid
 graph LR
     D["Device"] --> FW["Firewall"]
-    FW -->|"redirect<br/>:80 + :443"| P["ublproxy"]
+    FW -->|"redirect<br/>TCP :80 + :443"| P["ublproxy"]
     P --> UP["Internet"]
 ```
 
@@ -97,7 +97,7 @@ WebAuthn passkey authentication gives each user their own set of rules and subsc
 
 ### Transparent proxy mode
 
-Deploy on a VLAN with firewall rules to intercept all traffic automatically — no client-side proxy configuration needed. A captive portal guides new devices through CA certificate installation. Enable with `--transparent`.
+Deploy on a VLAN with firewall rules to intercept TCP HTTP/HTTPS traffic automatically — no client-side proxy configuration needed. A captive portal guides new devices through CA certificate installation. Enable with `--transparent`.
 
 ### DNS resolver
 
@@ -123,6 +123,16 @@ It's important to be aware, that by using this solution, you're essentially decr
 - **Scriptlets on sites with a strict content security policy**: element hiding CSS and scriptlets run on these sites (see [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#sites-with-a-content-security-policy)), but scriptlets that rely on `eval` or Trusted Types sinks can fail where the policy blocks them, as on GitHub or YouTube. Where the site collects policy reports, a scriptlet failing this way can be reported to the site.
 - **No Windows Hello in Chrome/Edge**: Only ES256 passkeys are supported. Chromium on Windows only offers Windows Hello when RS256 is accepted, so Windows users must register with a phone, security key, passkey-capable password manager, or Firefox. See [Quick Start](QUICK_START.md#1-register-an-account).
 
+## HTTP/3 and QUIC
+
+ublproxy intercepts HTTPS over TCP (HTTP/2 support for intercepted HTTPS is separate work and also uses TCP). **HTTP/3 runs over QUIC on UDP**, and ublproxy has no UDP proxy mode and does not terminate or inspect QUIC. Coverage therefore depends on the deployment mode and client behavior:
+
+- **Transparent proxy mode**: The firewall rules redirect TCP ports 80 and 443 only. Without additional firewall handling, UDP 443/QUIC is not redirected to ublproxy and HTTP/3-capable clients can bypass filtering. Optional, opt-in firewall reject rules for UDP 443 are shown in [QUICK_START.md](QUICK_START.md#http3-and-quic). They only cover UDP port 443 (not alternate HTTP/3 ports advertised through Alt-Svc or HTTPS DNS records), also affect unrelated UDP 443 traffic, and work only where the firewall can send an ICMP error. Clients are not guaranteed to fall back to TCP, QUIC-only clients may fail, and fallback behavior or timing is client-dependent; no timing is guaranteed.
+- **Explicit proxy mode**: Browsers and apps that honor the HTTP/HTTPS proxy send intercepted HTTPS over TCP CONNECT, which ublproxy filters. Apps that ignore proxy settings, or send QUIC directly to an origin, are not filtered. ublproxy does not proxy UDP/QUIC in this mode.
+- **DNS resolver only (`--dns-port`)**: Blocking happens at hostname lookup, so it is independent of transport: blocked hostnames are null-routed before TCP or QUIC starts. Allowed hosts receive no URL, cosmetic, or scriptlet filtering from DNS mode. Clients that bypass the configured resolver are outside ublproxy's coverage.
+
+**Local evidence vs. general guidance:** In a local single-host Chromium 157 test on Linux (fresh profile, self-signed origin advertising HTTP/3), direct browsing caused Chromium to send QUIC UDP packets only when the test certificate's public key was explicitly trusted; with an explicit HTTP or HTTPS proxy configured, the same origin was reached via TCP CONNECT and no QUIC UDP packets arrived at the origin. That is evidence for that test setup only, not a guarantee for other browsers, platforms, apps, or networks; normal browser CA trust for QUIC and other clients were not verified. General guidance is based on HTTP/3 using UDP and [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114.html)'s expectation that clients attempt TCP-based HTTP when QUIC/UDP fails, together with the IPv4/IPv6 scope of the firewall examples in [QUICK_START.md](QUICK_START.md#http3-and-quic).
+
 ## Comparison with DNS-based blockers
 
 Solutions like [Pi-hole](https://pi-hole.net/) and [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) block ads at the DNS level by resolving ad-serving domains to a sinkhole address. ublproxy takes a different approach — it operates as an HTTPS proxy, intercepting and modifying traffic at the HTTP layer.
@@ -141,8 +151,8 @@ Solutions like [Pi-hole](https://pi-hole.net/) and [AdGuard Home](https://github
 - **Certificate-pinned apps**: Some apps (banking, security) use certificate pinning and will reject the proxy's MITM certificates. When an app rejects the certificate, the proxy automatically switches that device to passthrough for that host for an hour. The first connection fails, and the app's next attempt works. Apps that drop the connection without a TLS alert need three failures within 10 minutes, or just one within 24 hours of the last switch to passthrough, unless an intercepted connection to that host has succeeded since passthrough ended. Devices are told apart by IP address. While passthrough is active, nothing on that device is filtered for that host. Apps that check the certificate after the handshake aren't detected. You can also manually add passthrough rules (`@@||domain^`).
 - **Higher resource usage**: Decrypting, inspecting, and re-encrypting every HTTPS connection is more resource-intensive than responding to DNS queries.
 - **More complex setup**: Requires proxy configuration (PAC files or transparent mode with firewall rules) on top of CA certificate installation, compared to just changing a DNS server address.
-- **HTTP-only**: Does not block non-HTTP traffic. DNS blockers can block hostnames used by any protocol, provided clients use their resolver; they do not inspect arbitrary TCP/UDP traffic.
-- **Proxy-unaware apps**: Apps that ignore system proxy settings won't be filtered unless transparent mode with firewall rules is configured.
+- **TCP-based HTTP(S) only**: ublproxy does not intercept non-HTTP traffic or HTTP/3 over QUIC — see [HTTP/3 and QUIC](#http3-and-quic). DNS blockers can block hostnames used by any protocol, provided clients use their resolver; they do not inspect arbitrary TCP/UDP traffic.
+- **Proxy-unaware apps**: Apps that ignore system proxy settings—or send QUIC/UDP directly—won't be filtered unless transparent mode with firewall rules is configured.
 
 ### Complementary use
 
