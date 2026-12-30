@@ -166,7 +166,9 @@ only simulates that behaviour. Tradeoffs and limits:
   `<style>` or other raw-text element, comment, doctype, tag, `<template>`,
   SVG or MathML) gets no CSS or head content at its end: appended markup
   would not become an element there, and ublproxy does not add markup to
-  close what the page left open. Nothing is counted as hidden then.
+  close what the page left open. Only pending injections are skipped. CSS
+  and scriptlets already placed in the head remain intact, and skipped
+  selectors do not count as hidden.
 
 A match inside a template still counts, because script may clone it into the
 page. Head content is never placed inside a template. CSP nonces follow

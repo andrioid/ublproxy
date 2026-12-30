@@ -190,3 +190,18 @@ func TestHTMLStreamLateCSSAtBodyEnd(t *testing.T) {
 		}
 	}
 }
+func TestHTMLUnsafeEndPendingHead(t *testing.T) {
+	rules := streamRules("example.com##.early", "example.com##+js(set, adsLoaded, true)")
+	for _, page := range []string{"<html><head><title>article", "<textarea>draft", "<html><head><!-- unfinished", "<div title=\"unfinished"} {
+		_, got := filterPage(t, rules, http.Header{}, page)
+		if got != page {
+			t.Errorf("appended content to %q", page)
+		}
+	}
+	// A later unsafe ending must leave already placed head content intact.
+	_, got := filterPage(t, rules, http.Header{}, "<html><head></head><body><textarea>draft")
+	head, tail, ok := strings.Cut(got, "</head>")
+	if !ok || !strings.Contains(head, "adsLoaded") || !hidesSelector(head, ".early") || tail != "<body><textarea>draft" {
+		t.Error("lost head content or changed unfinished body")
+	}
+}
