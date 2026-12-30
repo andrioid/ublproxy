@@ -419,7 +419,7 @@ Results are written to `tmp/html-csp-browser/`.
 
 ### Filter list benchmarks
 
-For parser coverage, see the [filter compatibility tests](FILTER_COMPATIBILITY.md).
+For parser coverage, see the [filter compatibility tests](FILTER_COMPATIBILITY.md). For exact URL changes and full-list timings, see [query cleanup](FILTER_COMPATIBILITY.md#query-cleanup).
 For desktop and touch checks of hiding, focus, controls and scrolling, see
 the [browser fixtures](BROWSER_FIXTURES.md).
 

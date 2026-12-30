@@ -718,6 +718,23 @@ func (ctx MatchContext) normalized() MatchContext {
 	return ctx
 }
 
+// ForQueryCleanup scopes document domain rules to the destination while
+// resolving party from the initiating page before it is replaced.
+func (ctx MatchContext) ForQueryCleanup(destination string) MatchContext {
+	if ctx.ResourceType != ResourceDocument || destination == "" {
+		return ctx
+	}
+	if ctx.Party == PartyUnknown {
+		if ctx.normalized().isThirdParty(strings.ToLower(destination)) {
+			ctx.Party = PartyThird
+		} else {
+			ctx.Party = PartyFirst
+		}
+	}
+	ctx.PageDomain = destination
+	return ctx
+}
+
 // isThirdParty reports whether the request counts as third-party. An explicit
 // Sec-Fetch-Site signal wins; otherwise compare the request host with the
 // page domain. A missing page domain is treated as third-party, so that
@@ -812,7 +829,7 @@ func (r *Rule) checkOptionsLower(lowerURL string, ctx MatchContext) bool {
 	}
 
 	// $method: filter by HTTP method
-	if ctx.Method != "" {
+	if ctx.Method != "" && (r.options.IncludeMethods != 0 || r.options.ExcludeMethods != 0) {
 		methodLower := strings.ToLower(ctx.Method)
 		if bit, ok := httpMethodBit[methodLower]; ok {
 			if r.options.IncludeMethods != 0 && r.options.IncludeMethods&bit == 0 {

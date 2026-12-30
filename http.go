@@ -64,8 +64,9 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	clientIP := clientIPFromRequest(r)
 	credID := p.credentialForIP(clientIP)
 
-	// Apply $removeparam rules to strip tracking query parameters
-	targetURL := p.applyRemoveParams(clientIP, r.URL.String(), ctx)
+	// Keep the original page context for ordinary blocking.
+	cleanupCtx := ctx.ForQueryCleanup(r.URL.Hostname())
+	targetURL := p.applyRemoveParams(clientIP, r.URL.String(), cleanupCtx)
 	if targetURL != r.URL.String() {
 		parsed, err := url.Parse(targetURL)
 		if err == nil {

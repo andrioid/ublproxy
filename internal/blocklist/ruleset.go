@@ -32,7 +32,7 @@ type RuleSet struct {
 	domainExc        map[string][]*Rule  // domain-anchored exceptions keyed by domain suffix
 	badfilters       map[string]struct{} // normalized targets of $badfilter rules
 	removeParamExc   []*Rule             // exceptions to query removal only
-	removeParamRules []*Rule             // rules with $removeparam option
+	removeParamRules map[string][]*Rule  // literal key, or "" for regex and strip-all
 	cspRules         []*Rule             // rules with $csp= option (inject CSP headers)
 	cspExceptions    []*Rule             // exception rules with $csp or $csp= (disable CSP injection)
 	permRules        []*Rule             // rules with $permissions= option
@@ -153,9 +153,16 @@ func (rs *RuleSet) AddRule(pattern string) error {
 		return fmt.Errorf("unsupported option %q", rule.options.Unsupported)
 	}
 
-	// $removeparam rules go to a separate list
+	// $removeparam rules use a separate index
 	if rule.options.removesParams() {
-		rs.removeParamRules = append(rs.removeParamRules, rule)
+		if rs.removeParamRules == nil {
+			rs.removeParamRules = make(map[string][]*Rule)
+		}
+		key := rule.options.RemoveParam
+		if rule.options.RemoveParamRe != nil {
+			key = ""
+		}
+		rs.removeParamRules[key] = append(rs.removeParamRules[key], rule)
 		return nil
 	}
 
@@ -840,6 +847,38 @@ func (rs *RuleSet) CosmeticFilterExceptions(pageURL string) CosmeticFilter {
 	return result
 }
 
+// signedQuery recognizes common download formats by their raw fields.
+// This only protects the original query from edits. It conveys no trust.
+func signedQuery(query string) bool {
+	if !strings.Contains(query, "Signature=") {
+		return false
+	}
+	var aws, awsSig, google, googleSig, sig, key, policy bool
+	for pair := range strings.SplitSeq(query, "&") {
+		name, value, _ := strings.Cut(pair, "=")
+		if value == "" {
+			continue
+		}
+		switch name {
+		case "X-Amz-Algorithm":
+			aws = true
+		case "X-Amz-Signature":
+			awsSig = true
+		case "X-Goog-Algorithm":
+			google = true
+		case "X-Goog-Signature":
+			googleSig = true
+		case "Signature":
+			sig = true
+		case "Key-Pair-Id":
+			key = true
+		case "Expires", "Policy":
+			policy = true
+		}
+	}
+	return aws && awsSig || google && googleSig || sig && key && policy
+}
+
 // ApplyRemoveParams modifies the URL by stripping query parameters matched by
 // $removeparam rules. Returns the original URL if no parameters were stripped.
 // Safe to call on a nil receiver (returns url unchanged).
@@ -855,7 +894,7 @@ func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContex
 		return rawURL
 	}
 	qIdx := strings.IndexByte(rawURL, '?')
-	if qIdx < 0 {
+	if qIdx < 0 || signedQuery(rawURL[qIdx+1:]) {
 		return rawURL
 	}
 	lowerURL := strings.ToLower(rawURL)
@@ -876,14 +915,17 @@ func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContex
 		}
 		return exempt
 	}
-	var literalParams []string
+	userExceptions := exceptions(personal)
+	networkExceptions := exceptions(rs)
 	var regexParams []*regexp.Regexp
-	// Return true if a surviving directive strips the entire query.
-	collect := func(layer *RuleSet, own, overrides exemptions) bool {
+
+	// Evaluate the unkeyed bucket once per URL. For literal names only
+	// consider rules for keys actually present, keeping their full scope.
+	matches := func(layer *RuleSet, own, overrides exemptions, key string) bool {
 		if layer == nil || overrides[""] {
 			return false
 		}
-		for _, rule := range layer.removeParamRules {
+		for _, rule := range layer.removeParamRules[key] {
 			value := rule.options.RemoveParam
 			if overrides[value] || (!rule.Important() && (own[""] || own[value])) {
 				continue
@@ -891,41 +933,39 @@ func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContex
 			if !rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) || layer.isBadfiltered(rule) {
 				continue
 			}
-			if rule.options.RemoveParamAll {
+			if rule.options.RemoveParamRe == nil {
 				return true
 			}
-			if rule.options.RemoveParamRe != nil {
-				regexParams = append(regexParams, rule.options.RemoveParamRe)
-			} else {
-				literalParams = append(literalParams, value)
-			}
+			regexParams = append(regexParams, rule.options.RemoveParamRe)
 		}
 		return false
 	}
-
-	userExceptions := exceptions(personal)
-	if collect(personal, userExceptions, nil) || collect(rs, exceptions(rs), userExceptions) {
+	remove := func(key string) bool {
+		return matches(personal, userExceptions, nil, key) || matches(rs, networkExceptions, userExceptions, key)
+	}
+	if remove("") {
 		return rawURL[:qIdx]
 	}
-	if len(literalParams) == 0 && len(regexParams) == 0 {
-		return rawURL
-	}
 
-	// Parse and filter query parameters
-	base := rawURL[:qIdx]
-	query := rawURL[qIdx+1:]
-	var kept []string
-	for _, pair := range strings.Split(query, "&") {
+	pairs := strings.Split(rawURL[qIdx+1:], "&")
+	kept := pairs[:0]
+	// A scoped literal may scan the entire URL. Cache hits and misses
+	// across duplicate keys, but still test regexes against each value.
+	literals := make(map[string]bool)
+	for _, pair := range pairs {
 		paramName, value, _ := strings.Cut(pair, "=")
-
-		stripped := false
-		for _, lit := range literalParams {
-			if paramName == lit {
-				stripped = true
-				break
+		if paramName != "" {
+			drop, seen := literals[paramName]
+			if !seen {
+				drop = remove(paramName)
+				literals[paramName] = drop
+			}
+			if drop {
+				continue
 			}
 		}
-		if !stripped && len(regexParams) != 0 {
+		stripped := false
+		if len(regexParams) != 0 {
 			// Like uBO, test key=decoded-value. PathUnescape preserves
 			// literal plus signs. Forward retained pairs byte-for-byte.
 			if decoded, err := url.PathUnescape(value); err == nil {
@@ -939,16 +979,17 @@ func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContex
 				}
 			}
 		}
-
 		if !stripped {
 			kept = append(kept, pair)
 		}
 	}
-
-	if len(kept) == 0 {
-		return base
+	if len(kept) == len(pairs) {
+		return rawURL
 	}
-	return base + "?" + strings.Join(kept, "&")
+	if len(kept) == 0 {
+		return rawURL[:qIdx]
+	}
+	return rawURL[:qIdx+1] + strings.Join(kept, "&")
 }
 
 // MatchRedirect returns the redirect resource name for a URL that is being
