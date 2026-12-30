@@ -220,6 +220,12 @@ mise run dev -- --blocklist https://easylist.to/easylist/easylist.txt --blocklis
 
 ## Testing
 
+Shared-filtering design and API contracts live in
+[NETWORK_FILTERING.md](NETWORK_FILTERING.md). Network regressions cover SQLite
+audit atomicity, public-only fetching, source identity and snapshot publication.
+Keep test/build artifacts under `tmp/`; set `TMPDIR` and `GOCACHE` there when the
+default locations are unavailable.
+
 ```sh
 mise run test
 # or directly:

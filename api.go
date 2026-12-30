@@ -28,6 +28,7 @@ type challengeEntry struct {
 
 // apiHandler handles all /api/* routes on the portal.
 type apiHandler struct {
+	network     *proxyHandler
 	store       *store.Store
 	webauthnCfg webauthn.Config
 	sessions    *sessionMap
@@ -81,6 +82,16 @@ func (a *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Whoami: returns admin status for the current session
 	if path == "/whoami" && r.Method == http.MethodGet {
 		a.handleWhoami(w, sess)
+		return
+	}
+
+	// Rule routes
+	if path == "/network" || strings.HasPrefix(path, "/network/") {
+		if !a.isAdmin(sess) {
+			writeJSON(w, http.StatusForbidden, errorResponse{"admin access required"})
+			return
+		}
+		a.routeNetwork(w, r, path, sess)
 		return
 	}
 

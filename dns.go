@@ -38,12 +38,12 @@ func (s *dnsServer) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	hostname := strings.TrimSuffix(q.Name, ".")
 	clientIP := extractDNSClientIP(w)
 
-	rule, blocked := s.proxy.hostBlockingRule(clientIP, hostname)
+	rule, blocked := s.proxy.hostBlockingDecision(clientIP, hostname)
 
 	if blocked {
 		s.respondBlocked(w, r, q)
 		s.logActivity(ActivityDNSBlocked, hostname, rule, clientIP)
-		slog.Debug("dns blocked", "host", hostname, "client", clientIP, "rule", rule)
+		slog.Debug("dns blocked", "host", hostname, "client", clientIP, "rule", rule.Text)
 		return
 	}
 
@@ -107,7 +107,7 @@ func (s *dnsServer) forwardUpstream(w dns.ResponseWriter, r *dns.Msg) {
 }
 
 // logActivity records a DNS event in the activity log if available.
-func (s *dnsServer) logActivity(activityType, hostname, rule, clientIP string) {
+func (s *dnsServer) logActivity(activityType, hostname string, rule ruleDecision, clientIP string) {
 	if s.activity == nil {
 		return
 	}
@@ -115,7 +115,7 @@ func (s *dnsServer) logActivity(activityType, hostname, rule, clientIP string) {
 	s.activity.Add(ActivityEntry{
 		Type: activityType,
 		Host: hostname,
-		Rule: rule,
+		Rule: rule.Text, Scope: rule.Scope, Sources: rule.Sources, Revision: rule.Revision,
 		IP:   clientIP,
 		User: shortUserID(credID),
 	})

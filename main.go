@@ -156,6 +156,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	sm := newSessionMap()
 	api := newAPIHandler(db, webauthnCfg, sm)
 	api.onRulesChanged = handler.invalidateUserRules
+	api.network = handler
 	api.activityLog = activityLog
 	handler.api = api
 	handler.sessions = sm

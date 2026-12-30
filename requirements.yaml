@@ -76,9 +76,19 @@ functional:
     As an operator, I can:
       ADM-06: become admin by registering the first account; so that a new installation needs no separate admin setup.
       ADM-07: see what filtering changed on a page and why it was skipped; so that failures don't go unnoticed.
+  network_filtering:
+    As an admin, I can:
+      NET-01: manage shared network-wide rules and subscriptions while retaining my personal settings and every user's personal precedence; so that guests receive useful defaults without imposing mandatory policies.
+      NET-02: inspect and refresh network-wide subscriptions, distinguish deployment sources from portal subscriptions and edit only portal-managed sources; so that I can maintain shared filtering without overriding the operator's deployment configuration.
+      NET-03: disable individual list entries by source and original rule text across refreshes and restarts, see entries no longer present and restore disabled entries; so that I can fix a troublesome filter without disabling an entire list.
+      NET-04: review an indefinite history of shared changes and manual refresh outcomes with actor, time and previous and new settings but no downloaded list bodies; so that administrators can understand changes and manually restore settings.
+      NET-05: save shared changes without overwriting another administrator's edits or exposing partially rebuilt filtering, with settings and history recorded together; so that concurrent administration and failed refreshes preserve a coherent last-good configuration.
+      NET-06: choose suggested network subscriptions during first-administrator onboarding on a new installation, including choosing none or deferring; so that network lists are enabled only by explicit choice and upgrades do not repeat first-run setup.
+      NET-08: review an activity-derived rule with explicit personal or network scope, sensitive query values omitted and broader effects explained before applying it, or disable a verified source entry; so that troubleshooting does not silently widen filtering or change another person's rules.
 
 non_functional:
   security:
+    NET-07: portal-managed network subscriptions fetch only public HTTP(S) destinations, including redirects and connection-time resolution, and reject embedded credentials, while deployment sources retain LAN compatibility; so that portal subscription management cannot access private network services.
     SEC-01: upstream servers' certificates are verified on every connection ublproxy decrypts; so that devices trusting ublproxy never unknowingly reach an impostor.
     SEC-02: session tokens are never sent over an unencrypted connection; so that others on the network can't take over an account.
     SEC-03: session tokens are out of reach of scripts on visited pages; so that a website can't act as the user.
@@ -128,6 +138,7 @@ references:
   REL-03: [BRW-02, RULE-08]
 
 docs:
+  NETWORK_FILTERING.md: shared network settings, source identity, fetch safety, history and API contracts — read before changing administrator filtering.
   README.md: what ublproxy is, its known limitations and how it compares to DNS blockers — read first.
   QUICK_START.md: setup, modes, rule precedence, passthrough timings and options — read before changing behaviour that users configure.
   ADBLOCK_SYNTAX.md: which filter syntax is supported, how request types are detected and what is out of scope — read before changing filtering.

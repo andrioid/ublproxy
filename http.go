@@ -66,9 +66,9 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if rule, blocked := p.blockingRule(clientIP, r.URL.String(), ctx); blocked {
+	if rule, blocked := p.blockingDecision(clientIP, r.URL.String(), ctx); blocked {
 		p.logActivity(ActivityBlocked, r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
-		logBlocked(r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
+		logBlocked(r.URL.Hostname(), r.URL.String(), rule.Text, clientIP, credID)
 		// Serve neutered resource if a $redirect directive matches
 		if name, ok := p.matchRedirect(clientIP, r.URL.String(), ctx); ok {
 			if serveRedirectResource(w, name) {
@@ -114,10 +114,10 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	// Block based on response headers ($header= rules)
-	if rule, blocked := p.headerBlockingRule(clientIP, r.URL.String(), ctx, resp.Header); blocked {
+	if rule, blocked := p.headerBlockingDecision(clientIP, r.URL.String(), ctx, resp.Header); blocked {
 		resp.Body.Close()
 		p.logActivity(ActivityBlocked, r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
-		logBlocked(r.URL.Hostname(), r.URL.String(), rule, clientIP, credID)
+		logBlocked(r.URL.Hostname(), r.URL.String(), rule.Text, clientIP, credID)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

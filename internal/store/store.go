@@ -48,7 +48,15 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) migrate() error {
+	// NET-06: an upgrade is not a new installation, even without accounts.
+	var existing int
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'credentials'").Scan(&existing); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	if err := s.migrateNetwork(existing == 0); err != nil {
 		return err
 	}
 	// Existing databases need a cache revision independent of timestamp

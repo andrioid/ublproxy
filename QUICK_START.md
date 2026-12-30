@@ -212,6 +212,11 @@ The mobile PAC file routes traffic through the plain HTTP proxy on port 8080. Ad
 
 ## Custom rules
 
+Administrators can maintain shared network rules and subscriptions independently
+of their personal settings. Deployment lists retain operator ownership. See
+[shared network filtering](NETWORK_FILTERING.md) for precedence, revision conflicts,
+source-entry exclusions, history and network API endpoints.
+
 Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
 
 Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.

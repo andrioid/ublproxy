@@ -19,6 +19,9 @@ type WarnFunc func(msg string)
 // Exception rules (@@) override blocking rules when they match.
 // Element hiding rules (##) provide CSS selectors to hide page elements.
 type RuleSet struct {
+	SourceRevision   int64
+	sourceEntries    map[string][]SourceEntry
+	sourceCatalog    map[SourceEntry]bool
 	hosts            map[string]struct{}
 	rules            []*Rule             // generic rules (no domain anchor)
 	domainRules      map[string][]*Rule  // domain-anchored rules keyed by domain suffix
@@ -185,6 +188,11 @@ func (rs *RuleSet) AddRule(pattern string) error {
 // LoadReader reads rules line-by-line from any io.Reader.
 // Handles !#if / !#else / !#endif pre-parsing directives for conditional blocks.
 func (rs *RuleSet) LoadReader(r io.Reader) error {
+	return rs.LoadSource(r, "", nil)
+}
+
+// LoadSource preserves directives before applying source-specific exclusions.
+func (rs *RuleSet) LoadSource(r io.Reader, source string, excluded func(SourceEntry) bool) error {
 	scanner := bufio.NewScanner(r)
 
 	// Stack tracks nested !#if state. Each entry is true if the block is active.
@@ -219,6 +227,35 @@ func (rs *RuleSet) LoadReader(r io.Reader) error {
 			continue
 		}
 
+		entry := SourceEntry{Source: source, Text: line}
+		if source != "" && isSourceRule(line) {
+			if rs.sourceCatalog == nil {
+				rs.sourceCatalog = make(map[SourceEntry]bool)
+			}
+			rs.sourceCatalog[entry] = true
+			if excluded != nil && excluded(entry) {
+				continue
+			}
+			key := line
+			if host, ok := extractHostnameRule(line); ok {
+				key = "||" + strings.ToLower(host) + "^"
+			}
+			if host, ok := parseHostsFileLine(line); ok {
+				key = "||" + strings.ToLower(host) + "^"
+			}
+			if rs.sourceEntries == nil {
+				rs.sourceEntries = make(map[string][]SourceEntry)
+			}
+			found := false
+			for _, old := range rs.sourceEntries[key] {
+				if old == entry {
+					found = true
+				}
+			}
+			if !found {
+				rs.sourceEntries[key] = append(rs.sourceEntries[key], entry)
+			}
+		}
 		rs.AddLine(line)
 	}
 	return scanner.Err()
