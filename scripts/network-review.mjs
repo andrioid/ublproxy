@@ -3,8 +3,9 @@
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import {resolve} from 'node:path';
-const scratch=resolve('tmp/.network-browser');await mkdir(scratch,{recursive:true});process.env.TMPDIR=scratch;
+// A relative scratch path also keeps Chromium's Unix socket names below
+// sockaddr_un's path limit in deeply nested worktrees. Data still stays in tmp/.
+const scratch='tmp/.network-browser';await mkdir(scratch,{recursive:true});process.env.TMPDIR=scratch;
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const out='tmp/network-review';await mkdir(out,{recursive:true});
 const nav=(await readFile('static/nav.gohtml','utf8')).replace('{{ define "nav" }}','').replace('{{ end }}','');
@@ -79,6 +80,7 @@ try{
  for(const width of [1280,390,320]){
   await page.setViewportSize({width,height:960});
   await visit('/network');await page.locator('#network-sources .item').first().waitFor();
+  assert.match(await page.locator('#network-suggestions .suggestion').filter({has:page.locator('input:disabled')}).first().textContent(),/✓ Added/);
   await capture(`${width}-admin-network`);
   await page.locator('#network-find-entries').click();await page.locator('#network-entries code').waitFor();
   assert.match(await page.locator('#network-entries').textContent(),/0.0.0.0 ads.example.test/);

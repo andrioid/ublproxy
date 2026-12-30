@@ -32,9 +32,8 @@ the API reports saved and applied revisions separately. Personal cached rules
 are not invalidated by network refreshes.
 
 The Network page has an explicit Reload settings action to inspect completion
-without discarding a local rule draft. Its shared controls use the portal's dark
-theme; technical values remain monospace while prose and controls inherit the
-shared typography. It adds no colored left-edge card accents.
+without discarding a local rule draft. The shared visual contract is defined
+in [PORTAL.md](PORTAL.md#brand-design).
 
 List-entry identity is the source string plus original rule text with leading
 and trailing whitespace removed. Line order is not identity. Identical entries
@@ -125,7 +124,8 @@ sources after an interrupted build.
 API fixtures at 1280, 390 and 320 CSS pixels. It checks page overflow, explicit
 scope, draft review, preserved failed edits, first-run non-selection and ordinary
 user denial. Screenshots, accessibility trees and a summary stay under
-`tmp/network-review/`. Use the same `PLAYWRIGHT_MODULE` and
+`tmp/network-review/`; browser profiles also stay under a short relative `tmp/`
+path to avoid Unix socket-length limits in nested worktrees. Use the same `PLAYWRIGHT_MODULE` and
 `CHROMIUM_EXECUTABLE` overrides described in PORTAL.md. These fixtures never
 contact subscription hosts or use real browsing data. Physical phones, other
 browser engines and screen-reader testing remain manual review gaps.

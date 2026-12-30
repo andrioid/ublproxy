@@ -2,8 +2,8 @@
  'use strict';
  var U=window.ublproxy, state=null, revision=null, busy=false, editing=null, entryCursor='', historyCursor=0;
  function el(id){return document.getElementById(id);}
- function node(tag,text,className){var n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(className)n.className=className;return n;}
- function button(text,action,label){var b=node('button',text,'btn btn-secondary');b.setAttribute('aria-label',label||text);b.addEventListener('click',async function(){b.disabled=true;try{await action();}finally{b.disabled=false;}});return b;}
+ function node(tag,text,className){var n=document.createElement(tag); if(text!==undefined){if(U.setTechnicalText&&(tag==='code'||className==='item-text'||className==='item-url'))U.setTechnicalText(n,text);else n.textContent=text;} if(className)n.className=className;return n;}
+ function button(text,action,label){var b=node('button',text,'btn btn-secondary');b.setAttribute('aria-label',label||text);b.addEventListener('click',async function(){b.disabled=true;try{var result=action();if(result&&typeof result.then==='function'){var row=b.closest('.item'),feedback=row&&row.querySelector('.network-row-msg');if(row&&!feedback){feedback=node('div',undefined,'msg network-row-msg');feedback.setAttribute('role','status');row.appendChild(feedback);}if(feedback)U.showMsg(feedback,'Saving…','info');var saved=await result;if(feedback)U.showMsg(feedback,saved===false?'Change could not be confirmed. Reload settings before retrying.':'Saved.',saved===false?'error':'success');}}finally{b.disabled=false;}});return b;}
  function empty(list,text){list.innerHTML='';list.appendChild(node('li',text,'help-text'));}
  function message(text,type){U.showMsg(el('network-msg'),text,type||'info');}
  async function api(path,method,body){
@@ -41,7 +41,7 @@
   var seen={};
   (state.sources||[]).forEach(function(s){seen[s.source]=true;});
   (state.subscriptions||[]).forEach(function(s){seen[s.url]=true;});
-  el('network-suggestions').querySelectorAll('input').forEach(function(input){input.disabled=!!seen[input.dataset.url];if(input.disabled)input.checked=false;input.setAttribute('aria-label',input.dataset.name+(input.disabled?' · already added':' · select for network'));});
+  el('network-suggestions').querySelectorAll('input').forEach(function(input){input.disabled=!!seen[input.dataset.url];if(input.disabled)input.checked=false;input.setAttribute('aria-label',input.dataset.name+(input.disabled?' · already added':' · select for network'));input.closest('.suggestion').querySelector('.network-list-state').textContent=input.disabled?'✓ Added':'Available';});
   var sources=el('network-sources');sources.innerHTML='';
   if(!(state.sources||[]).length)empty(sources,'No network sources. Add a subscription or configure a deployment source.');
   (state.sources||[]).forEach(function(source){
