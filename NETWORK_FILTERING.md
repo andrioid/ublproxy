@@ -192,7 +192,7 @@ Type/method options do not excuse a broadly matching URL pattern; the effective
 single-site exemption below still applies. These checks do not change the
 subscription matcher or its parsing semantics.
 
-The literal request patterns `.` and `*.*`, and their `@@` exception forms,
+The literal request patterns `.`, `*.*`, `*.` and `.*`, and their `@@` exception forms,
 explicitly require confirmation even though dot-free URLs prevent them matching
 every probe. The effective single-site exemption still applies. These are exact
 additional spellings, not a lower probe threshold: ordinary `.com` and `.js`
@@ -200,14 +200,21 @@ patterns retain their prior handling.
 
 Obvious whole-page cosmetic hiding also requires confirmation, including
 `##body`, `##html`, `##*`, `##:root`, `##body *` and `##body > *`,
-case/whitespace variants, and top-level selector lists containing such an arm
+bare universal child/descendant chains rooted at `html`, `body`, `:root` or `*`
+(for example `##html>*`, `##:root *`, `##*>*` or `##html > * > *`),
+case/spacing variants, and top-level selector lists containing such an arm
 (for example `##html,body` or `##.ad, body`). The existing
 positive domain list supplies the same one-effective-site exemption; exclusions
-alone, suffix-only scopes and multiple effective sites do not. Creation, edits,+widening and enabling paused rules all use the same server checks. Refusals save
+alone, suffix-only scopes and multiple effective sites do not. Creation, edits,
+widening and enabling paused rules all use the same server checks. Refusals save
 neither settings nor history. Its warning explains that whole pages/elements can
 disappear and controls become unusable. Ordinary selectors such as `##div`,
 `##.ad`, `##body .ad`, `##body > .ad`, conditional `##*:not(.x)` and quoted
-attribute values retain their handling. Cosmetic
+attribute values retain their handling. CSS functions, including `##:is(html,body)`
+and `##body :is(*)`, are outside detection; a separate plain broad arm in the same
+selector list still triggers confirmation. Only a bare root followed by bare
+universal child/descendant steps is recognized, not classes, attributes,
+pseudo-classes or targeted descendant steps. Cosmetic
 exceptions (`#@#`) unhide rather than hide and retain their existing handling.
 Detection recognizes obvious unqualified root/universal selectors; it is not a
 complete CSS evaluator for arbitrary functional or conditional selectors.

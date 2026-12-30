@@ -24,7 +24,10 @@ synthetic URLs per protocol. They cannot completely classify arbitrary regex;
 a rule without a warning may still be broad. See
 [the validation limits](NETWORK_FILTERING.md#custom-rule-validation-and-confirmation).
 These checks do not change subscription parser semantics.
-The request patterns `.` and `*.*` explicitly require that review, including
+Bare universal child/descendant chains rooted at `html`, `body`, `:root` or `*`
+are included, with spacing variants and selector-list arms. CSS functions,
+conditional selectors and targeted descendants stay outside detection.
+The request patterns `.`, `*.*`, `*.` and `.*` explicitly require that review, including
 their `@@` forms; ordinary `.com` and `.js` patterns keep their existing handling.
 
 ## Network Filter Patterns

@@ -70,10 +70,10 @@ func ValidateEntry(line string) (bool, error) {
 			return false, errors.New("domain anchor cannot match a supported hostname")
 		}
 	}
-	// These two explicitly approved spellings need confirmation even though
+	// These explicitly approved dot spellings need confirmation even though
 	// dot-free hosts/paths prevent them passing every URL probe. Keep the
 	// existing probe threshold and other literal handling unchanged.
-	broad := strings.Trim(pattern, "*") == "" || pattern == "." || pattern == "*.*"
+	broad := strings.Trim(pattern, "*") == "" || pattern == "." || pattern == "*.*" || pattern == "*." || pattern == ".*"
 	switch strings.ToLower(strings.Trim(pattern, "|*")) {
 	case "", "^", "://", "http", "https", "http:", "https:", "http://", "https://", "ws://", "wss://", "//":
 		broad = true
@@ -95,8 +95,8 @@ func ValidateEntry(line string) (bool, error) {
 	return broad, nil
 }
 
-// IsWholePageHiding identifies obvious root/universal selectors and all-body
-// descendants, including top-level selector-list arms. It is not a full CSS
+// IsWholePageHiding identifies obvious roots and their bare universal child/
+// descendant chains, including top-level selector-list arms. It is not a full CSS
 // evaluator; quoted attributes, functions and targeted descendants stay unchanged.
 // Cosmetic exceptions unhide elements and retain their existing handling.
 func IsWholePageHiding(line string) bool {
@@ -106,13 +106,27 @@ func IsWholePageHiding(line string) bool {
 	}
 	selector := rule.Selector
 	root := func(part string) bool {
-		part = strings.ToLower(strings.Join(strings.Fields(part), " "))
-		part = strings.ReplaceAll(strings.ReplaceAll(part, " >", ">"), "> ", ">")
-		switch part {
-		case "body", "html", "*", ":root", "body *", "body>*":
-			return true
+		parts := strings.Fields(strings.ToLower(strings.ReplaceAll(part, ">", " > ")))
+		if len(parts) == 0 {
+			return false
 		}
-		return false
+		switch parts[0] {
+		case "body", "html", "*", ":root":
+		default:
+			return false
+		}
+		for i := 1; i < len(parts); i++ {
+			if parts[i] == ">" {
+				i++
+				if i == len(parts) {
+					return false
+				}
+			}
+			if parts[i] != "*" {
+				return false
+			}
+		}
+		return true
 	}
 	start, depth := 0, 0
 	var quote byte

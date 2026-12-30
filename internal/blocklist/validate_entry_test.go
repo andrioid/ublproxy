@@ -44,7 +44,7 @@ func TestCustomEntryValidationAndBroadScope(t *testing.T) {
 
 // NET-10: spelling alone cannot identify protocol-wide or universal patterns.
 func TestCustomEntryProtocolWidePatterns(t *testing.T) {
-	for _, pattern := range []string{`/https?/`, `/^https?:\/\//`, `/.{0,}/`, `/(.*)/`, `/.?/`, ":", "*/*", "|h", ".", "*.*", `/^wss?:\/\//`, `/^https:\/\/[^/]+/`} {
+	for _, pattern := range []string{`/https?/`, `/^https?:\/\//`, `/.{0,}/`, `/(.*)/`, `/.?/`, ":", "*/*", "|h", ".", "*.*", "*.", ".*", `/^wss?:\/\//`, `/^https:\/\/[^/]+/`} {
 		for _, prefix := range []string{"", "@@"} {
 			line := prefix + pattern
 			t.Run(line, func(t *testing.T) {
@@ -61,7 +61,7 @@ func TestCustomEntryProtocolWidePatterns(t *testing.T) {
 			})
 		}
 	}
-	for _, pattern := range []string{".com", ".js", ".*", "*.", "||ads.example.com^", "banner.js", "/ads/", "/banner[0-9]+/", `/^https?:\/\/ads\.example\.com/`, "|https://example.com/"} {
+	for _, pattern := range []string{".com", ".js", "||ads.example.com^", "banner.js", "/ads/", "/banner[0-9]+/", `/^https?:\/\/ads\.example\.com/`, "|https://example.com/"} {
 		for _, prefix := range []string{"", "@@"} {
 			broad, err := ValidateEntry(prefix + pattern)
 			if err != nil || broad {
@@ -73,7 +73,7 @@ func TestCustomEntryProtocolWidePatterns(t *testing.T) {
 
 // NET-10: obvious whole-page hiding shares the one-effective-site exemption.
 func TestCustomWholePageCosmeticConfirmation(t *testing.T) {
-	for _, selector := range []string{"body", "html", "*", ":root", "html,body", "body *", "body > *", "body>*", "body   >   *", " HTML ", ".ad, body", "body, .ad", "[data-label=',body,'], html"} {
+	for _, selector := range []string{"body", "html", "*", ":root", "html,body", "body *", "body > *", "body>*", "body   >   *", "html *", "html>*", ":root *", ":root > *", "* *", "*>*", "html > * > *", "* * *", ".ad, :root >*", " HTML ", ".ad, body", "body, .ad", "[data-label=',body,'], html"} {
 		for _, sites := range []string{"", "~example.com", "example.com,example.org", "co.uk", "example.test"} {
 			line := sites + "##" + selector
 			broad, err := ValidateEntry(line)
@@ -87,7 +87,7 @@ func TestCustomWholePageCosmeticConfirmation(t *testing.T) {
 			}
 		}
 	}
-	for _, line := range []string{"##div", "##*:not(.x)", "##.ad", "##body .ad", "##body > .ad", "##body > .advert", "##body.ad", "##html[data-theme=dark] .ad", "##[data-label=',body,']", "##:is(.ad, .banner)", "example.com#@#body", "##+js(nowebrtc)"} {
+	for _, line := range []string{"##div", "##*:not(.x)", "##.ad", "##body .ad", "##body > .ad", "##body > .advert", "##body.ad", "##html[data-theme=dark] .ad", "##[data-label=',body,']", "##:is(.ad, .banner)", "##:is(html,body)", "##body :is(*)", "##html:not(.x) > *", "##body > *:not(.x)", "##* > .ad", "example.com#@#body", "##+js(nowebrtc)"} {
 		if broad, err := ValidateEntry(line); err != nil || broad {
 			t.Errorf("ordinary cosmetic entry changed: %s broad=%v err=%v", line, broad, err)
 		}
