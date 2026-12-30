@@ -88,3 +88,133 @@ For the EasyList snapshot, the 8,039 distinct host probes derived from domain pr
 ## Scope
 
 These are controlled fixtures, not live sites. They do not cover real devices, browser extensions, DNS-only filtering, TLS through the proxy or streaming responses. Those belong to the browser benchmark (`scripts/html-browser-bench.mjs`) or to the representative site checks in #51. The touch profile is emulated Chromium, not a phone.
+
+## Website replay study, 30 December 2026
+
+**Keep site-specific hiding enabled.** Across 80 paired replays of 20 public
+pages, the change in [#60](https://github.com/andrioid/ublproxy/pull/60)
+preserved the observed pointer, keyboard focus, scroll and menu outcomes.
+WIRED was the one page where the site's own JavaScript created elements
+matching the newly included selectors during observation. The study supports
+the scoped change. It gives little evidence for how often users will encounter
+a delayed popup, and the generic CSS experiment remains test-only.
+
+### What changed on WIRED
+
+The original markup had no elements with the `ad-container` class. Page
+scripts created three such containers. All three produced layout boxes before
+the change and none did afterwards. In a separate check, disabling just the
+new `.ad-container` rule on the same loaded page increased document height by
+120 CSS pixels on desktop and 96 on touch. Restoring it restored the previous
+height in both list configurations. The containers held no links, buttons or
+inputs. This measured empty space in an offline replay with ad requests
+blocked. It does not show how a live ad would render.
+
+One touch replay with the cookie list showed five more links and five more
+headings on the new version. Toggling the rule on the same page kept link
+and heading counts stable. Treat the cross-load difference as inconclusive.
+
+### Page usability
+
+Each column counts outcomes per proxy version across both list configurations.
+The counts and the individual outcomes agreed before and after the change.
+
+| Check | Desktop | Touch |
+| --- | ---: | ---: |
+| Nonempty page text | 40/40 | 40/40 |
+| Link received the click or tap | 40/40 | 36/40 |
+| One Tab press focused a control or link | 40/40 | 40/40 |
+| Window moved after wheel or swipe | 36/40 | 34/40 |
+| At least one uncaught page error | 22/40 | 22/40 |
+| Observed CSP violation events | 0 | 0 |
+
+- The pointer check picked the first visible link with a reachable center
+  in the viewport. It intercepted the click before navigation. Speedtest and
+  Good Food lacked a qualifying touch link in the image-free filtered runs.
+  After adding its logo image, the Good Food home link was reachable in
+  the original, CSS-only, stripped-only and fully filtered versions.
+- CNN and OpenStreetMap did not scroll the window in either layout. Mozilla
+  did not scroll on touch. The same outcomes occurred without filtering.
+  A fixed-height view or inner scroll area can also explain this result.
+- Separate replays on 11 pages tried the first visible collapsed button
+  marked with `aria-expanded`. Of 44 paired checks, 14 expanded, 10 received
+  input without reporting expansion, six could not be activated and 14 had
+  no visible candidate. BBC and CNET expanded on both layouts. WIRED, MDN
+  and OpenStreetMap expanded on touch. All eight expansions with an
+  `aria-controls` target exposed a visible panel. No expansion result changed.
+- Uncaught error messages were identical in each pair. The limited asset
+  set caused fetch failures. Two pages also exposed a pre-existing issue
+  with external script removal. See [#61](https://github.com/andrioid/ublproxy/issues/61).
+  With EasyList and EasyPrivacy, WIRED reported zero errors on original and
+  CSS-only HTML and 19 when blocked script tags were replaced by comments.
+  Good Food went from one to 16. The additional messages were React
+  [#418](https://react.dev/errors/418) and [#423](https://react.dev/errors/423).
+  Neither variant could fetch the blocked scripts. The CSS-only control
+  kept the original script elements.
+
+### Additional selector probes and size
+
+After collecting page observations, the runner appended temporary elements
+for newly included simple class or ID selectors with no existing match,
+one at a time. It checked computed display and removed each probe. These
+are artificial elements. Counts include repeated selectors across pages
+and the two configurations overlap.
+
+| Lists | Pages with probes | Desktop hidden before → after | Touch hidden before → after | Median HTML change | Largest increase |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EasyList + EasyPrivacy | 14 | 1 → 46 of 46 | 0 → 46 of 46 | +55.5 B | +363 B |
+| Same plus EasyList Cookie | 17 | 2 → 77 of 77 | 1 → 77 of 77 | +137.5 B | +713 B |
+
+Size changes compare decoded HTML bodies, including style wrappers.
+Recompressing each body with Go's default gzip gave median differences of
++8 and +18 bytes respectively. These are local size estimates. The study
+did not measure over-the-wire latency, cache hit rates or origin load.
+
+### Sample and procedure
+
+The sample deliberately favors sites with domain-specific filters. It also
+includes reference and utility pages as controls. The following are the
+final page locations after redirects. A slash denotes the home page.
+
+| Category | Captured locations |
+| --- | --- |
+| News | `www.theguardian.com/international`, `www.bbc.com/news`, `edition.cnn.com/`, `www.independent.co.uk/` |
+| Technology | `www.theverge.com/`, `www.tomshardware.com/`, `www.howtogeek.com/`, `global.techradar.com/da-dk`, `www.cnet.com/`, `www.wired.com/`, `news.ycombinator.com/` |
+| Sports, shopping and food | `www.espn.com/`, `www.ikea.com/us/en/`, `www.bbcgoodfood.com/` |
+| Reference and tools | `www.wikihow.com/Main-Page`, `en.wikipedia.org/wiki/Web_browser`, `developer.mozilla.org/en-US/`, `www.speedtest.net/`, `www.openstreetmap.org/`, `www.mozilla.org/en-US/` |
+
+Twenty other requests returned an access restriction, challenge or non-200
+response. They were excluded from the denominator. The excluded sites were
+Reuters, Ars Technica, PCMag, Forbes, IMDb, AccuWeather, Weather.com,
+Allrecipes, eBay, Stack Overflow, Reddit, The New York Times, Daily Mail,
+USA Today, Etsy, Booking.com, Skyscanner, Timeanddate, W3Schools and Britannica.
+
+To repeat the comparison with fresh captures:
+
+1. Fetch signed-out HTTPS documents once. Keep the final URL, decoded HTML,
+   content type and CSP headers. Cache linked static CSS and JS from the site
+   and selected asset hosts, up to 80 files per page, prioritizing CSS.
+   This run saved 430 page resources (429 distinct URLs). Keep captures in `tmp/`.
+   Page content and build assets change, so fresh results will vary.
+2. Use the [pinned snapshots](internal/blocklist/testdata/compat/snapshots.txt)
+   in the combinations above. Run each document through the guest
+   `applyElementHiding` path at `a015e73` and with `html_stream.go` from
+   `4b7c4d6` substituted using a Go test overlay. Use the final hostname
+   and pass the resulting CSP headers to the browser. The previous path
+   ignores the new selector scope metadata.
+3. Replay each pair in fresh Chromium contexts using the desktop and touch
+   profiles above, with default device scale for the study. This run used
+   Chromium 161.0.8219.4. Serve the captured document at its original URL
+   and fulfill only cached script and stylesheet GETs. Block service
+   workers, WebSockets and all other requests. Also replay the unfiltered
+   documents once per layout as controls.
+4. Sample text, controls and selector matches 600 ms after load. Test the
+   pointer and keyboard, then check window movement 250 ms after scroll
+   input. Record the synthetic probes separately. For expandable controls,
+   use fresh contexts and read the state 500 ms after activation.
+
+The captures share one HTML response across layouts. They do not cover
+mobile-specific server responses, physical devices, Firefox, WebKit,
+authenticated flows, live third-party scripts or complete network filtering.
+Offline replay isolates changes to the HTML filter. The deterministic
+fixtures above remain the repeatable regression checks.
