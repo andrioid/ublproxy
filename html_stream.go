@@ -173,6 +173,19 @@ func (plan *htmlPlan) indexToken(tokens *map[string]int, token string, selector 
 	plan.tokenSelectors[n] = append(plan.tokenSelectors[n], selector)
 }
 
+// bodyless reports whether a response cannot have content, whatever its
+// Content-Type says (RFC 9110 sections 6.4.1 and 15.3.6). Editing one would
+// give it a body and new metadata; for a 304, metadata that replaces the
+// browser's stored header (RFC 9111 section 4.3.4).
+func bodyless(resp *http.Response) bool {
+	switch {
+	case resp.StatusCode >= 100 && resp.StatusCode < 200, resp.StatusCode == http.StatusNoContent,
+		resp.StatusCode == http.StatusResetContent, resp.StatusCode == http.StatusNotModified:
+		return true
+	}
+	return resp.Request != nil && resp.Request.Method == http.MethodHead
+}
+
 // htmlFilteringMayApply reports whether some rule could edit an HTML page on
 // host for this client, without looking at any response.
 func (p *proxyHandler) htmlFilteringMayApply(host, clientIP string) bool {
@@ -181,6 +194,9 @@ func (p *proxyHandler) htmlFilteringMayApply(host, clientIP string) bool {
 
 // planHTML returns nil when the response must be forwarded as it is.
 func (p *proxyHandler) planHTML(resp *http.Response, host, clientIP string) *htmlPlan {
+	if bodyless(resp) {
+		return nil
+	}
 	// INT-02: range offsets refer to the upstream representation's exact bytes.
 	_, hasContentRange := resp.Header["Content-Range"]
 	if resp.StatusCode == http.StatusPartialContent || hasContentRange {

@@ -237,9 +237,27 @@ HTTP):
   refetched; they would replace the site's own policies. A full response
   that gets added policies loses `ETag` and `Last-Modified`, so the browser
   cannot revalidate that modified copy back into use after the rule changes
-  or is removed (`modifierPolicies.applyTo`). Copies cached by earlier
+  or is removed (`modifierPolicies.applyTo`). That includes validators sent
+  as trailers: they leave the `Trailer` declaration before the header is
+  forwarded and are dropped again after the body (`dropValidators`), also
+  when the origin did not declare them. Copies cached by earlier
   versions, which did add policies to 304s, stay stale until the browser
   fetches the page in full.
+- Responses that cannot have content (1xx, 204, 205, 304 and responses to
+  `HEAD`, RFC 9110) are never treated as HTML pages, whatever their
+  `Content-Type` (`bodyless`): editing one would give it a body, a nonce in
+  its policy and new metadata, and a 304's header replaces the browser's
+  stored one.
+- Revalidation memo (offline experiment, closed): a short-lived keyed digest
+  of unchanged results, which would answer a repeated revalidation with a 304
+  instead of the one-time refetch, was benchmarked on synthetic loopback
+  fixtures only (warm median 1.022 ms to 0.072 ms, 2 origin `GET`s to 1,
+  65,559 body bytes saved each way). It was rejected and is not
+  implemented: with the same strong `ETag` and identical HTML, a hit missed a
+  `Content-Security-Policy` the origin had just added and sends only on a full
+  200, and shared hits can reveal other users' recent activity through
+  timing. The figures say nothing about real lists, rule publication or
+  network latency. The single refetch stays.
 
 ### Intercepted HTTP protocols
 
@@ -332,11 +350,14 @@ CONNECT and transparent TLS with every HTTP/1.1–HTTP/2 hop combination from
 - request headers the origin receives: no invented `User-Agent`,
   `Forwarded` or `X-Forwarded-*`, one generic `Via` entry, `TE: trailers`
   kept and nominated only on HTTP/1.1, `Connection`-nominated fields removed
-- request trailers, response trailers (and none stale after an edit), a
+- request trailers, response trailers (and none stale after an edit, nor
+  validator trailers after an added policy), a
   `Content-Type` the origin omitted (an added `Date` is required by RFC 9110),
   `Connection`-nominated response fields and `103 Early Hints` with `Via`
 - revalidation of a page that was cached unfiltered after a rule starts to
   apply, the refetch guards and outcomes, and refetch failures
+- bodyless responses labelled `text/html` (an ineligible 304, the 304 after
+  a failed refetch, 204, 205 and `HEAD`) under a rule whose edit is certain
 
 Header order and capitalisation, TLS handshakes and HTTP/2 settings are known
 to differ and are not compared: ublproxy does not imitate client fingerprints.

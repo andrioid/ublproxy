@@ -158,8 +158,12 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Inject $csp and $permissions response headers, never into a 304.
 	p.allowedHosts.Add(r.URL.Hostname())
-	if resp.StatusCode != http.StatusNotModified {
-		policies.applyTo(resp)
+	policyModified := resp.StatusCode != http.StatusNotModified && policies.applyTo(resp)
+	forwardTrailers := func() {
+		if policyModified {
+			dropValidators(resp.Trailer)
+		}
+		writeResponseTrailers(w, resp)
 	}
 
 	// Filter HTML responses as they stream (skip HEAD — no body to modify).
@@ -176,7 +180,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				// Digests and the like describe the original representation.
 				dropRepresentationFields(resp.Trailer)
-				writeResponseTrailers(w, resp)
+				forwardTrailers()
 				logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
 				return
 			}
@@ -185,7 +189,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	writeResponseHeader(w, resp)
 	copyResponseBody(w, resp)
-	writeResponseTrailers(w, resp)
+	forwardTrailers()
 
 	logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
 }

@@ -336,9 +336,13 @@ func (p *proxyHandler) modifierPoliciesFor(clientIP, rawURL string, ctx blocklis
 // in use after the rule changes or is removed. Never call it on a 304, whose
 // header replaces the stored one (RFC 9111 section 4.3.4) and would put
 // proxy-only values in place of the site's own policies.
-func (m modifierPolicies) applyTo(resp *http.Response) {
+// Validators the origin declared as trailers leave the declaration here,
+// before the header is forwarded; the caller must call dropValidators on
+// the trailers again after the body, when their values (and any the origin
+// did not declare) arrive. It reports whether it changed the response.
+func (m modifierPolicies) applyTo(resp *http.Response) bool {
 	if !m.any() {
-		return
+		return false
 	}
 	for _, v := range m.csp {
 		resp.Header.Add("Content-Security-Policy", v)
@@ -346,8 +350,14 @@ func (m modifierPolicies) applyTo(resp *http.Response) {
 	for _, v := range m.permissions {
 		resp.Header.Add("Permissions-Policy", v)
 	}
-	resp.Header.Del("ETag")
-	resp.Header.Del("Last-Modified")
+	dropValidators(resp.Header)
+	dropValidators(resp.Trailer)
+	return true
+}
+
+func dropValidators(h http.Header) {
+	h.Del("ETag")
+	h.Del("Last-Modified")
 }
 
 // applyModifierHeaders injects $csp and $permissions values into a full

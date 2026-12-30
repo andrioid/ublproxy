@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"net/url"
 	"os"
 	"reflect"
 	"sort"
@@ -62,7 +63,9 @@ type exchange struct {
 	early []int // informational (1xx) status codes before the final response
 	// earlyVia is each informational response's Via value.
 	earlyVia []string
-	err      error
+	// declaredTrailers are the trailer names announced in the header.
+	declaredTrailers []string
+	err              error
 }
 
 // dialProxyHost opens an intercepted TLS connection for host, through CONNECT
@@ -151,6 +154,10 @@ func roundTrip(t *testing.T, conn *tls.Conn, req *http.Request) exchange {
 	if ex.err != nil {
 		return ex
 	}
+	for name := range ex.resp.Trailer {
+		ex.declaredTrailers = append(ex.declaredTrailers, name)
+	}
+	sort.Strings(ex.declaredTrailers)
 	ex.body, ex.err = io.ReadAll(ex.resp.Body)
 	ex.resp.Body.Close()
 	return ex
@@ -1425,6 +1432,145 @@ func TestTransparencyRevalidationPolicyModifiers(t *testing.T) {
 				}
 				policies(t, got, []string{sitePolicy}, []string{sitePermissions})
 			})
+		})
+	}
+}
+
+// #46 review: a response that cannot have a body (RFC 9110 sections 6.4.1,
+// 15.3.5 and 15.4.5) is not an HTML page, whatever its Content-Type says.
+// A rule whose edit is certain at the start of a page must not give it a
+// body, a nonce in its policy or new representation metadata; a 304 in
+// particular updates the browser's stored header (RFC 9111 section 4.3.4).
+// The 304s cover an ineligible conditional request and the fallback after a
+// refetch fails; 204, 205 and HEAD are the other bodyless responses an
+// origin may label text/html.
+func TestTransparencyBodylessHTMLResponses(t *testing.T) {
+	const sitePolicy = "default-src 'self'"
+	cases := []struct {
+		name, method, path string
+		conditional, rng   bool
+		status             int
+	}{
+		{"ineligible 304", http.MethodGet, "/304", true, true, http.StatusNotModified},
+		{"304 after failed refetch", http.MethodGet, "/304", true, false, http.StatusNotModified},
+		{"204", http.MethodGet, "/204", false, false, http.StatusNoContent},
+		{"205", http.MethodGet, "/205", false, false, http.StatusResetContent},
+		{"HEAD", http.MethodHead, "/page", false, false, http.StatusOK},
+	}
+	for _, tc := range transparencyMatrix() {
+		t.Run(tc.subtestN, func(t *testing.T) {
+			t.Parallel()
+			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h := w.Header()
+				h.Set("Date", "Wed, 30 Dec 2026 10:00:00 GMT")
+				h.Set("Content-Type", "text/html; charset=utf-8")
+				h.Set("ETag", `"v1"`)
+				h.Set("Last-Modified", "Mon, 28 Dec 2026 10:00:00 GMT")
+				h.Set("Content-Security-Policy", sitePolicy)
+				h.Set("Cache-Control", "no-cache")
+				switch r.URL.Path {
+				case "/304":
+					if r.Header.Get("If-None-Match") != `"v1"` {
+						// The refetch fails before any response.
+						panic(http.ErrAbortHandler)
+					}
+					h.Set("Connection", "close")
+					w.WriteHeader(http.StatusNotModified)
+				case "/204":
+					w.WriteHeader(http.StatusNoContent)
+				case "/205":
+					w.WriteHeader(http.StatusResetContent)
+				default:
+					h.Set("Content-Length", "44")
+					io.WriteString(w, `<html><head></head><body>page</body></html>`)
+				}
+			}), streamRules(`##div[id^="gpt-slot"]`))
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					build := func() *http.Request {
+						req := browserRequest(t, "example.com", c.path)
+						req.Method = c.method
+						if c.conditional {
+							req.Header.Set("If-None-Match", `"v1"`)
+						}
+						if c.rng {
+							req.Header.Set("Range", "bytes=0-5")
+						}
+						return req
+					}
+					direct, proxied := compareDirectAndProxied(t, env, tc, build)
+					if proxied.resp.StatusCode != c.status || direct.resp.StatusCode != c.status {
+						t.Fatalf("status direct %d, proxied %d, want %d", direct.resp.StatusCode, proxied.resp.StatusCode, c.status)
+					}
+					if len(proxied.body) != 0 {
+						t.Errorf("bodyless response got a body: %q", proxied.body)
+					}
+					if diffs := headerDiff(direct.resp.Header, proxied.resp.Header); len(diffs) > 0 {
+						t.Errorf("header changed:\n%s", strings.Join(diffs, "\n"))
+					}
+				})
+			}
+		})
+	}
+}
+
+// #46 review: a response that gets an added $csp or $permissions policy
+// loses its validators (see TestTransparencyRevalidationPolicyModifiers),
+// and that includes validators the origin sends as trailers. They must
+// leave the Trailer declaration before the header is forwarded and be
+// dropped again after the body, when trailer values arrive, including
+// ones the origin did not declare. Other trailers and unmodified responses
+// are forwarded as before.
+func TestTransparencyPolicyModifiedTrailers(t *testing.T) {
+	rules := map[string][]string{
+		"none":        nil,
+		"csp":         {"||example.com^$csp=script-src 'none'"},
+		"permissions": {"||example.com^$permissions=camera=()"},
+	}
+	for _, tc := range transparencyMatrix() {
+		t.Run(tc.subtestN, func(t *testing.T) {
+			t.Parallel()
+			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h := w.Header()
+				h.Set("Content-Type", r.URL.Query().Get("type"))
+				h.Set("Trailer", "ETag, X-Sum")
+				io.WriteString(w, `<html><head></head><body>page</body></html>`)
+				w.(http.Flusher).Flush()
+				h.Set("ETag", `"v1"`)
+				h.Set("X-Sum", "abc")
+				// Undeclared; only HTTP/2 can carry it.
+				h.Set(http.TrailerPrefix+"Last-Modified", "Mon, 28 Dec 2026 10:00:00 GMT")
+			}), blocklist.NewRuleSet())
+			for _, name := range []string{"none", "csp", "permissions"} {
+				for _, mediaType := range []string{"text/html", "application/json"} {
+					t.Run(name+"/"+mediaType, func(t *testing.T) {
+						env.proxy.baselineRules.Store(streamRules(rules[name]...))
+						req := browserRequest(t, "example.com", "/?type="+url.QueryEscape(mediaType))
+						req.Header.Set("TE", "trailers")
+						got := roundTrip(t, dialProxyHost(t, env, "example.com", tc.downH2), req)
+						if got.err != nil {
+							t.Fatal(got.err)
+						}
+						declared := strings.Join(got.declaredTrailers, ",")
+						tr := got.resp.Trailer
+						if tr.Get("X-Sum") != "abc" {
+							t.Errorf("unrelated trailer lost: %v", tr)
+						}
+						if name == "none" {
+							if tr.Get("ETag") != `"v1"` || !strings.Contains(strings.ToLower(declared), "etag") {
+								t.Errorf("unmodified response lost its ETag trailer: declared %q, trailer %v", declared, tr)
+							}
+							return
+						}
+						if strings.Contains(strings.ToLower(declared), "etag") || strings.Contains(strings.ToLower(declared), "last-modified") {
+							t.Errorf("policy-modified response declares validator trailers: %q", declared)
+						}
+						if tr.Get("ETag") != "" || tr.Get("Last-Modified") != "" {
+							t.Errorf("policy-modified response carries validator trailers: %v", tr)
+						}
+					})
+				}
+			}
 		})
 	}
 }
