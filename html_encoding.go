@@ -2,15 +2,10 @@ package main
 
 import (
 	"bytes"
-	"compress/gzip"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/andybalholm/brotli"
-	"github.com/klauspost/compress/zstd"
 )
 
 type replayBody struct {
@@ -24,52 +19,24 @@ type recordingReader struct {
 	source   io.Reader
 	consumed bytes.Buffer
 	err      error
+	stopped  bool
+}
+
+// stop discards the recording once the original can no longer be sent.
+func (r *recordingReader) stop() {
+	r.stopped = true
+	r.consumed = bytes.Buffer{}
 }
 
 func (r *recordingReader) Read(p []byte) (int, error) {
 	n, err := r.source.Read(p)
-	r.consumed.Write(p[:n])
+	if !r.stopped {
+		r.consumed.Write(p[:n])
+	}
 	if err != nil && err != io.EOF {
 		r.err = err
 	}
 	return n, err
-}
-
-// readHTML preserves the wire bytes, including decoder read-ahead. If any
-// later stage fails, callers can stream the original prefix and unread tail.
-// Closing the replay body still closes the upstream connection's body.
-func readHTML(resp *http.Response) (body []byte, err error) {
-	original := resp.Body
-	wire := &recordingReader{source: original}
-	defer func() {
-		if err == nil && wire.err != nil {
-			body, err = nil, wire.err
-		}
-		resp.Body = &replayBody{Reader: io.MultiReader(bytes.NewReader(wire.consumed.Bytes()), original), Closer: original}
-	}()
-	switch strings.ToLower(strings.TrimSpace(strings.Join(resp.Header.Values("Content-Encoding"), ","))) {
-	case "", "identity":
-		return io.ReadAll(wire)
-	case "gzip":
-		r, err := gzip.NewReader(wire)
-		if err != nil {
-			return nil, err
-		}
-		defer r.Close()
-		return io.ReadAll(r)
-	case "br":
-		return io.ReadAll(brotli.NewReader(wire))
-	case "zstd":
-		r, err := zstd.NewReader(wire)
-		if err != nil {
-			return nil, err
-		}
-		defer r.Close()
-		return io.ReadAll(r)
-	default:
-		// Stacked or unknown codings must be forwarded exactly as received.
-		return nil, fmt.Errorf("unsupported Content-Encoding")
-	}
 }
 
 // outputEncoding prefers an acceptable original coding. Otherwise choose the
@@ -142,35 +109,6 @@ func outputEncoding(resp *http.Response) (string, bool) {
 		return "", false
 	}
 	return "", true
-}
-
-// encodeHTML uses fast settings suitable for a router, with no new dependencies.
-func encodeHTML(body []byte, encoding string) ([]byte, error) {
-	if encoding == "" {
-		return body, nil
-	}
-	var buf bytes.Buffer
-	var w io.WriteCloser
-	var err error
-	switch encoding {
-	case "gzip":
-		w, err = gzip.NewWriterLevel(&buf, gzip.BestSpeed)
-	case "br":
-		w = brotli.NewWriterLevel(&buf, 1)
-	case "zstd":
-		w, err = zstd.NewWriter(&buf, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err = w.Write(body); err != nil {
-		w.Close()
-		return nil, err
-	}
-	if err = w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
 }
 
 func setHTMLRepresentation(resp *http.Response, body []byte, encoding string) {

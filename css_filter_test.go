@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func TestExtractHTMLTokens(t *testing.T) {
@@ -190,4 +193,96 @@ func TestBuildElementHidingCSSEmpty(t *testing.T) {
 	if css != "" {
 		t.Errorf("expected empty string for nil selectors, got %q", css)
 	}
+}
+
+// extractHTMLTokens does a fast pass over the HTML to collect all class
+// names and id attribute values. It uses the tokenizer (not a full DOM
+// parse) so it's O(n) in document size with minimal allocation.
+func extractHTMLTokens(src []byte) htmlTokens {
+	tokens := htmlTokens{
+		classes: make(map[string]bool),
+		ids:     make(map[string]bool),
+	}
+
+	tokenizer := html.NewTokenizer(bytes.NewReader(src))
+	for {
+		tt := tokenizer.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+
+		for {
+			key, val, more := tokenizer.TagAttr()
+			k := string(key)
+			if k == "class" {
+				for _, c := range strings.Fields(string(val)) {
+					tokens.classes[c] = true
+				}
+			} else if k == "id" {
+				v := strings.TrimSpace(string(val))
+				if v != "" {
+					tokens.ids[v] = true
+				}
+			}
+			if !more {
+				break
+			}
+		}
+	}
+
+	return tokens
+}
+
+// filterSelectors returns the selectors the streaming filter would inject for
+// a whole page: those it cannot pre-check plus those whose classes or id the
+// page contains.
+func filterSelectors(selectors []string, htmlBody []byte) []string {
+	plan := &htmlPlan{byClass: map[string][]int{}, byID: map[string][]int{}}
+	var matched []string
+	for _, sel := range selectors {
+		simple, ok := splitSelector(sel)
+		if !ok {
+			matched = append(matched, sel)
+			continue
+		}
+		i := len(plan.simple)
+		plan.simple = append(plan.simple, simple)
+		if simple.id != "" {
+			plan.byID[simple.id] = append(plan.byID[simple.id], i)
+		}
+		for _, c := range simple.classes {
+			plan.byClass[c] = append(plan.byClass[c], i)
+		}
+	}
+	f := newTestHTMLFilter(plan, htmlBody)
+	for !f.step() {
+	}
+	return append(matched, f.pending...)
+}
+
+// newTestHTMLFilter runs the production token filter over a whole page,
+// without committing, so tests can inspect its decisions.
+func newTestHTMLFilter(plan *htmlPlan, page []byte) *htmlFilter {
+	f := &htmlFilter{plan: plan, tz: html.NewTokenizer(bytes.NewReader(page)), seenClass: map[string]bool{}, seenID: map[string]bool{}}
+	f.remaining = make([]int, len(plan.simple))
+	for i, s := range plan.simple {
+		f.remaining[i] = len(s.classes)
+		if s.id != "" {
+			f.remaining[i] = 1
+		}
+	}
+	return f
+}
+
+// stripBlockedResources runs only the production stripping on a page.
+func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
+	plan := &htmlPlan{p: sc.proxy, host: sc.host, clientIP: sc.clientIP, strip: true, byClass: map[string][]int{}, byID: map[string][]int{}}
+	f := newTestHTMLFilter(plan, src)
+	f.sc = sc
+	for !f.step() {
+	}
+	return f.out.Bytes(), f.stripped
 }

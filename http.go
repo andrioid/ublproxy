@@ -117,6 +117,20 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
+	// The browser's copy may predate a rule that now applies to the page,
+	// so a 304 could keep it unfiltered. Fetch the page once without the
+	// client's validators; if filtering then leaves it unchanged, the
+	// origin's 304 still stands and is what the client gets.
+	var notModified *http.Response
+	if resp.StatusCode == http.StatusNotModified && revalidationRefetchEligible(r) && p.htmlFilteringMayApply(r.URL.Hostname(), clientIP) {
+		if fresh, err := p.transport.RoundTrip(unconditionalRequest(outReq)); err == nil {
+			defer fresh.Body.Close()
+			notModified, resp = resp, fresh
+		} else {
+			logError("http/refetch", err, clientIP, credID)
+		}
+	}
+
 	// Block based on response headers ($header= rules)
 	if rule, blocked := p.headerBlockingDecision(clientIP, r.URL.String(), ctx, resp.Header); blocked {
 		resp.Body.Close()
@@ -130,15 +144,27 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	p.allowedHosts.Add(r.URL.Hostname())
 	p.applyModifierHeaders(resp, clientIP, r.URL.String(), ctx)
 
-	// Replace ad elements in HTML responses (skip HEAD — no body to modify).
+	// Filter HTML responses as they stream (skip HEAD — no body to modify).
 	if r.Method != http.MethodHead {
-		if modified, stats := p.applyElementHiding(resp, r.URL.Hostname(), clientIP); stats.Modified {
-			writeResponseHeader(w, resp)
-			w.Write(modified)
-			writeResponseTrailers(w, resp)
-			logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
-			return
+		if plan := p.planHTML(resp, r.URL.Hostname(), clientIP); plan != nil {
+			out := responseOutput{w: w, controller: http.NewResponseController(w)}
+			handled, _, err := p.filterHTML(plan, resp, out, false)
+			if handled {
+				if err != nil {
+					// Headers are on the wire: abort rather than end a
+					// truncated page cleanly (INT-02, INT-03).
+					logError("http/html-stream", err, clientIP, credID)
+					panic(http.ErrAbortHandler)
+				}
+				writeResponseTrailers(w, resp)
+				logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
+				return
+			}
 		}
+	}
+	if notModified != nil && resp.StatusCode == http.StatusOK {
+		// Filtering would not change the page: the client's copy is current.
+		resp = notModified
 	}
 
 	writeResponseHeader(w, resp)
@@ -260,6 +286,40 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	bidirectionalCopy(withBufferedData(clientConn, clientBuf.Reader), upstreamConn)
 }
 
+// revalidationRefetchEligible limits the 304 refetch to safe, bodiless
+// document navigations whose only preconditions are cache validators.
+// Ranges and state-protecting preconditions keep their exact semantics.
+func revalidationRefetchEligible(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+		return false
+	}
+	for _, name := range []string{"Range", "If-Range", "If-Match", "If-Unmodified-Since"} {
+		if _, ok := r.Header[name]; ok {
+			return false
+		}
+	}
+	if r.Header.Get("If-None-Match") == "" && r.Header.Get("If-Modified-Since") == "" {
+		return false
+	}
+	switch strings.ToLower(r.Header.Get("Sec-Fetch-Dest")) {
+	case "document", "iframe", "frame":
+		return true
+	case "":
+		return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+	}
+	return false
+}
+
+// unconditionalRequest repeats req once without cache validators.
+func unconditionalRequest(req *http.Request) *http.Request {
+	again := req.Clone(req.Context())
+	again.Header.Del("If-None-Match")
+	again.Header.Del("If-Modified-Since")
+	again.Body = http.NoBody
+	again.ContentLength = 0
+	return again
+}
+
 // matchContextFromRequest builds a MatchContext from the HTTP request.
 // Resource type comes from ping headers, Sec-Fetch-Dest, Accept, or the URL
 // extension. Party comes from Sec-Fetch-Site when present. The page domain
@@ -334,7 +394,7 @@ func appendVia(h http.Header, major, minor int) {
 	h.Add("Via", version+" "+viaPseudonym)
 }
 
-// prepareOutboundHeaders copies the client's end-to-end request headers and
+// prepareOutboundHeaders (INT-04) copies the client's end-to-end request headers and
 // adds nothing a direct request would not carry, apart from Via.
 func prepareOutboundHeaders(dst http.Header, r *http.Request) {
 	copyHeaders(dst, r.Header)
@@ -375,7 +435,7 @@ func withInformationalForwarding(req *http.Request, w http.ResponseWriter) *http
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 }
 
-// writeResponseHeader forwards an upstream response's header section.
+// writeResponseHeader forwards an upstream response's header section (INT-04).
 func writeResponseHeader(w http.ResponseWriter, resp *http.Response) {
 	h := w.Header()
 	copyHeaders(h, resp.Header)

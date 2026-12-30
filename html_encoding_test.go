@@ -298,9 +298,16 @@ func TestHTMLRepresentationAcrossPaths(t *testing.T) {
 					got, err := io.ReadAll(resp.Body)
 					resp.Body.Close()
 					if err != nil {
+						// #46 streams edited pages. Corruption a decoder
+						// only notices after an edit was committed aborts
+						// the response; it never ends cleanly altered.
+						if corrupt && resp.Header.Get("ETag") == "" {
+							continue
+						}
 						t.Fatalf("%s read: %v", path, err)
 					}
-					if resp.ContentLength != int64(len(got)) {
+					// Edited pages stream with an unknown length (#46).
+					if resp.ContentLength >= 0 && resp.ContentLength != int64(len(got)) {
 						t.Errorf("%s length %d want %d", path, resp.ContentLength, len(got))
 					}
 					if resp.Header.Get("Content-Encoding") != encoding {

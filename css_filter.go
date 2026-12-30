@@ -1,11 +1,6 @@
 package main
 
-import (
-	"bytes"
-	"strings"
-
-	"golang.org/x/net/html"
-)
+import "strings"
 
 // htmlTokens holds the classes and IDs found in an HTML document.
 // Used to pre-filter CSS selectors before injection — only selectors
@@ -13,47 +8,6 @@ import (
 type htmlTokens struct {
 	classes map[string]bool
 	ids     map[string]bool
-}
-
-// extractHTMLTokens does a fast pass over the HTML to collect all class
-// names and id attribute values. It uses the tokenizer (not a full DOM
-// parse) so it's O(n) in document size with minimal allocation.
-func extractHTMLTokens(src []byte) htmlTokens {
-	tokens := htmlTokens{
-		classes: make(map[string]bool),
-		ids:     make(map[string]bool),
-	}
-
-	tokenizer := html.NewTokenizer(bytes.NewReader(src))
-	for {
-		tt := tokenizer.Next()
-		if tt == html.ErrorToken {
-			break
-		}
-		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
-			continue
-		}
-
-		for {
-			key, val, more := tokenizer.TagAttr()
-			k := string(key)
-			if k == "class" {
-				for _, c := range strings.Fields(string(val)) {
-					tokens.classes[c] = true
-				}
-			} else if k == "id" {
-				v := strings.TrimSpace(string(val))
-				if v != "" {
-					tokens.ids[v] = true
-				}
-			}
-			if !more {
-				break
-			}
-		}
-	}
-
-	return tokens
 }
 
 // selectorMatchesTokens returns true if the CSS selector could match
@@ -109,18 +63,4 @@ func selectorMatchesTokens(selector string, tokens htmlTokens) bool {
 		}
 	}
 	return true
-}
-
-// filterSelectors returns only the selectors that could match something
-// in the given HTML document. This avoids injecting tens of thousands of
-// CSS selectors that don't match any element on the page.
-func filterSelectors(selectors []string, htmlBody []byte) []string {
-	tokens := extractHTMLTokens(htmlBody)
-	var matched []string
-	for _, sel := range selectors {
-		if selectorMatchesTokens(sel, tokens) {
-			matched = append(matched, sel)
-		}
-	}
-	return matched
 }

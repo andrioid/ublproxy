@@ -2,10 +2,9 @@ package main
 
 import (
 	"bytes"
-	"io"
-	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -88,121 +87,24 @@ func (sc srcBlockContext) resolveSrc(src string) string {
 // content that happens to match generic selectors.
 // Being signed in never changes a page by itself (SEC-09): only rules decide
 // what is injected, so guests and users with the same rules get the same HTML.
-// Returns the modified body and true, or nil and false if unmodified.
-// Handles gzip, brotli, and zstd compressed responses transparently.
+// It is the buffered form of filterHTML, which handleHTTP streams: the same
+// decisions, with the whole edited body returned at once. Returns the
+// modified body, or nil with resp (and its body) unchanged when the page
+// was not edited. Handles gzip, brotli, and zstd compressed responses.
 func (p *proxyHandler) applyElementHiding(resp *http.Response, host, clientIP string) ([]byte, elementHidingStats) {
-	// INT-02: range offsets refer to the upstream representation's exact bytes.
-	// Skip before reading: injection or recompression would invalidate them.
-	_, hasContentRange := resp.Header["Content-Range"]
-	if resp.StatusCode == http.StatusPartialContent || hasContentRange {
+	plan := p.planHTML(resp, host, clientIP)
+	if plan == nil {
 		return nil, elementHidingStats{}
 	}
-
-	contentType := resp.Header.Get("Content-Type")
-	if !strings.Contains(contentType, "text/html") {
+	var out bufferOutput
+	handled, stats, err := p.filterHTML(plan, resp, &out, true)
+	if !handled || err != nil {
 		return nil, elementHidingStats{}
 	}
-
-	baseline := p.getBaselineRules()
-	credID := p.credentialForIP(clientIP)
-	userRS := p.getUserRules(credID)
-
-	// Merge element hiding from baseline and user rules
-	var baselineEH, userEH *blocklist.ElementHiding
-	if baseline != nil {
-		baselineEH = baseline.ElementHidingForDomain(host)
-	}
-	if userRS != nil {
-		userEH = userRS.ElementHidingForDomain(host)
-	}
-
-	hasURLRules := (baseline != nil && (baseline.HostCount() > 0 || baseline.RuleCount() > 0)) ||
-		(userRS != nil && (userRS.HostCount() > 0 || userRS.RuleCount() > 0))
-
-	// Collect scriptlet rules for this domain from both rulesets
-	scriptletTag := buildScriptletTag(
-		baseline.ScriptletsForDomainWithExceptions(host, userRS),
-		userRS.ScriptletsForDomain(host),
-	)
-
-	// Nothing to do if there are no rules
-	if baselineEH == nil && userEH == nil && !hasURLRules && scriptletTag == "" {
-		return nil, elementHidingStats{}
-	}
-
-	encoding, acceptable := outputEncoding(resp)
-	if !acceptable {
-		return nil, elementHidingStats{}
-	}
-	body, err := readHTML(resp)
-	if err != nil {
-		slog.Warn("elemhide/skip", "reason", "decompression failed", "host", host, "err", err)
-		return nil, elementHidingStats{}
-	}
-
-	var stats elementHidingStats
-	stats.Modified = true
-
-	// SEC-07: only pages with a policy get a nonce, so other pages keep the
-	// exact markup they always had.
-	var nonce string
-	if hasPolicyHeaders(resp.Header) || hasMetaPolicy(body) {
-		nonce = newNonce()
-	}
-	var injected injectedKinds
-
-	// For src-based resource stripping, use the layered shouldBlock
-	// approach via a proxy-aware srcBlockContext.
-	sc := srcBlockContext{scheme: "https", host: host, proxy: p, clientIP: clientIP}
-	modified, strippedCount := stripBlockedResources(body, sc)
-	stats.Stripped = strippedCount
-
-	// Check cosmetic filter exceptions ($elemhide, $generichide, $specifichide)
-	pageURL := "https://" + host + "/"
-	cosmeticExc := baseline.CosmeticFilterExceptions(pageURL) |
-		userRS.CosmeticFilterExceptions(pageURL)
-
-	// Merge baseline + user element hiding selectors, then filter to only
-	// those that match classes/IDs actually present in the HTML. This avoids
-	// injecting tens of thousands of global selectors that don't apply.
-	allSelectors := mergeElementHidingSelectors(baselineEH, userEH, userRS, host, cosmeticExc)
-	selectors := filterSelectors(allSelectors, modified)
-	css := buildElementHidingCSS(selectors)
-	if css != "" {
-		safeCSS := styleCloseRe.ReplaceAllString(css, `<\/style`)
-		styleTag := []byte(withNonce("<style>"+safeCSS+"</style>", nonce))
-		modified = injectStyleTag(modified, styleTag)
-		injected.style = true
-		stats.Hidden = len(selectors)
-		rule := truncateRule(strings.Join(selectors, ", "), 80)
-		p.logActivity(ActivityElementHidden, host, "", rule, clientIP, credID)
-		logElementHidden(host, rule, clientIP, credID)
-	}
-
-	// Inject scriptlets before </head> for earliest execution
-	if scriptletTag != "" {
-		modified = injectBeforeClose(modified, []byte(withNonce(scriptletTag, nonce)), []byte("</head>"), []byte("</body>"), []byte("</html>"))
-		injected.script = true
-	}
-
-	relaxPolicy := nonce != "" && (injected.script || injected.style)
-	if relaxPolicy {
-		modified = allowNonceInMetaPolicies(modified, nonce, injected)
-	}
-
-	modified, err = encodeHTML(modified, encoding)
-	if err != nil {
-		slog.Warn("elemhide/skip", "reason", "compression failed", "host", host, "err", err)
-		return nil, elementHidingStats{}
-	}
-	if relaxPolicy {
-		allowNonceInHeaders(resp.Header, nonce, injected)
-		slog.Debug("csp/relaxed", "host", host)
-	}
-	setHTMLRepresentation(resp, modified, encoding)
-	slog.Debug("elemhide/applied", "host", host, "hidden", stats.Hidden, "stripped", stats.Stripped, "ip", clientIP)
-
-	return modified, stats
+	body := out.Bytes()
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return body, stats
 }
 
 // mergeElementHidingSelectors collects element hiding selectors from baseline
@@ -301,94 +203,6 @@ func buildScriptletTag(baselineScriptlets, userScriptlets []*blocklist.Scriptlet
 	return "<script>" + b.String() + "</script>"
 }
 
-// injectBeforeClose inserts content before the first found closing tag,
-// or appends if none is found. Tags are tried in order.
-func injectBeforeClose(htmlDoc, content []byte, tags ...[]byte) []byte {
-	for _, tag := range tags {
-		if idx := indexCaseInsensitive(htmlDoc, tag); idx >= 0 {
-			return insertAt(htmlDoc, content, idx)
-		}
-	}
-	return append(htmlDoc, content...)
-}
-
-// stripBlockedResources uses the HTML tokenizer to walk through the HTML and
-// strip elements (script, iframe, object, embed) whose external resource URL
-// resolves to a blocked address. Other elements are passed through unchanged —
-// element hiding for those is handled by CSS injection only.
-func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
-	if sc.proxy == nil {
-		return src, 0
-	}
-
-	var buf bytes.Buffer
-	buf.Grow(len(src))
-
-	tokenizer := html.NewTokenizer(bytes.NewReader(src))
-	stripped := 0
-
-	for {
-		tt := tokenizer.Next()
-
-		switch tt {
-		case html.ErrorToken:
-			if tokenizer.Err() == io.EOF {
-				return buf.Bytes(), stripped
-			}
-			buf.Write(tokenizer.Raw())
-			return buf.Bytes(), stripped
-
-		case html.StartTagToken:
-			tn, hasAttr := tokenizer.TagName()
-			tagNameLower := strings.ToLower(string(tn))
-
-			// Save raw bytes before consuming attributes. TagAttr()
-			// causes Raw() to return reconstructed HTML with lowercased
-			// attribute names, which breaks React hydration.
-			rawBytes := copyBytes(tokenizer.Raw())
-
-			urlAttr, blockable := srcBlockableTags[tagNameLower]
-			if !blockable || !hasAttr {
-				buf.Write(rawBytes)
-				continue
-			}
-
-			attrs := collectAttrs(tokenizer, hasAttr)
-			urlVal, ok := attrs[urlAttr]
-			if !ok || urlVal == "" {
-				buf.Write(rawBytes)
-				continue
-			}
-
-			resolved := sc.resolveSrc(urlVal)
-			ctx := blocklist.MatchContext{
-				PageDomain:   sc.host,
-				ResourceType: srcTagResourceType[tagNameLower],
-			}
-			if !sc.proxy.shouldBlock(sc.clientIP, resolved, ctx) {
-				buf.Write(rawBytes)
-				continue
-			}
-
-			// An empty comment takes the element's place. Without one, the
-			// text on either side would become neighbours and could combine
-			// into markup or other text ("<" + "img onerror=...", "&am" +
-			// "p;"), in contexts only a full parser tracks (SEC-05). It names
-			// nothing, so the page learns only that the element is gone,
-			// which it can see anyway (SEC-09). The debug log has the URL.
-			slog.Debug("elemhide/stripped", "host", sc.host, "tag", tagNameLower, "url", resolved)
-			buf.WriteString("<!---->")
-			stripped++
-			if !voidElements[tagNameLower] {
-				skipUntilClose(tokenizer, tagNameLower)
-			}
-
-		default:
-			buf.Write(tokenizer.Raw())
-		}
-	}
-}
-
 // copyBytes returns a copy of b. The tokenizer's Raw() returns a slice into
 // an internal buffer that is overwritten on the next call, so we must copy.
 func copyBytes(b []byte) []byte {
@@ -438,27 +252,6 @@ func skipUntilClose(tokenizer *html.Tokenizer, tagName string) {
 			}
 		}
 	}
-}
-
-// injectStyleTag inserts the style tag before </head>, </body>, or at
-// the end if neither is found. Uses case-insensitive search without
-// allocating a full lowercase copy of the HTML.
-func injectStyleTag(htmlDoc, styleTag []byte) []byte {
-	if idx := indexCaseInsensitive(htmlDoc, []byte("</head>")); idx >= 0 {
-		return insertAt(htmlDoc, styleTag, idx)
-	}
-	if idx := indexCaseInsensitive(htmlDoc, []byte("</body>")); idx >= 0 {
-		return insertAt(htmlDoc, styleTag, idx)
-	}
-	return append(htmlDoc, styleTag...)
-}
-
-func insertAt(original, insert []byte, pos int) []byte {
-	result := make([]byte, len(original)+len(insert))
-	copy(result, original[:pos])
-	copy(result[pos:], insert)
-	copy(result[pos+len(insert):], original[pos:])
-	return result
 }
 
 // indexCaseInsensitive finds needle in haystack without allocating a
