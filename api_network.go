@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -63,6 +64,51 @@ func (a *apiHandler) routeNetwork(w http.ResponseWriter, r *http.Request, path s
 		first, _ := a.store.IsFirstCredential(sess.CredentialID)
 		response.OfferSubscriptions = first && (state.Onboarding == "pending" || state.Onboarding == "deferred")
 		writeJSON(w, 200, response)
+		return
+	}
+	if path == "/network/entries" && r.Method == http.MethodGet {
+		if a.network == nil {
+			writeJSON(w, 503, errorResponse{"network filtering unavailable"})
+			return
+		}
+		snapshot := a.network.networkSnapshot.Load()
+		if snapshot == nil || snapshot.revision != state.Revision {
+			writeJSON(w, 409, errorResponse{"network snapshot pending; reload before browsing entries"})
+			return
+		}
+		source, query, after := r.URL.Query().Get("source"), strings.ToLower(r.URL.Query().Get("query")), r.URL.Query().Get("after")
+		if strings.HasPrefix(source, "custom:") {
+			writeJSON(w, 400, errorResponse{"edit custom rules through network rules"})
+			return
+		}
+		type entryResponse struct {
+			blocklist.SourceEntry
+			Disabled bool `json:"disabled"`
+		}
+		entries := []entryResponse{}
+		for _, entry := range snapshot.rules.AllSourceEntries() {
+			if entry.Source != source || entry.Text <= after || !strings.Contains(strings.ToLower(entry.Text), query) {
+				continue
+			}
+			disabled := false
+			for _, e := range state.Exclusions {
+				if e.Source == entry.Source && e.Rule == entry.Text {
+					disabled = true
+					break
+				}
+			}
+			entries = append(entries, entryResponse{SourceEntry: entry, Disabled: disabled})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Text < entries[j].Text })
+		next := ""
+		if len(entries) > 100 {
+			entries = entries[:100]
+			next = entries[99].Text
+		}
+		writeJSON(w, 200, struct {
+			Entries []entryResponse `json:"entries"`
+			Next    string          `json:"next"`
+		}{entries, next})
 		return
 	}
 	if path == "/network/subscriptions/refresh" && r.Method == http.MethodPost {

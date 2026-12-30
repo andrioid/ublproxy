@@ -42,9 +42,8 @@ type proxyHandler struct {
 	// host (e.g. cert pinning) and auto-switches them to passthrough.
 	handshakeTracker *handshakeTracker
 
-	// baselineRules are the always-active rules loaded from --blocklist
-	// sources and --default-subscription lists. These apply to all traffic
-	// regardless of user.
+	// baselineRules preserves the seed baseline for handlers without a shared
+	// network snapshot. Production rebuilds publish the snapshot atomically.
 	baselineRules atomic.Pointer[blocklist.RuleSet]
 
 	// userRules caches per-user RuleSets keyed by credential ID. Each
@@ -61,10 +60,10 @@ type proxyHandler struct {
 	// startup (from CLI --blocklist flags).
 	blocklistSources []string
 
-	// reloadMu serializes baseline rule reloads to prevent concurrent rebuilds.
-	reloadMu          sync.Mutex
+	// Network builders publish only their current complete generation.
 	networkMu         sync.Mutex
 	networkGeneration uint64
+	networkBuilds     sync.WaitGroup
 	networkSnapshot   atomic.Pointer[networkSnapshot]
 	networkClient     *http.Client
 }
@@ -391,12 +390,14 @@ const blocklistCacheTTL = 24 * time.Hour
 // reloadBaseline rebuilds the baseline RuleSet from --blocklist sources
 // (static files/URLs). Default subscriptions are per-user (provisioned on
 // auth) and loaded via getUserRules, not included here.
-func (p *proxyHandler) reloadBaseline() {
+func (p *proxyHandler) reloadBaseline() { p.rebuildNetwork(false) }
+
+func (p *proxyHandler) rebuildNetwork(cacheOnly bool) {
 	p.networkMu.Lock()
 	p.networkGeneration++
 	generation := p.networkGeneration
 	p.networkMu.Unlock()
-	p.buildNetwork(generation)
+	p.buildNetwork(generation, cacheOnly)
 }
 
 // loadBlocklistSource loads a blocklist from a file path or URL into the

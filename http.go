@@ -123,6 +123,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Inject $csp and $permissions response headers
+	p.logActivity(ActivityAllowed, r.URL.Hostname(), r.URL.String(), "", clientIP, credID)
 	p.applyModifierHeaders(resp, clientIP, r.URL.String(), ctx)
 
 	// Replace ad elements in HTML responses (skip HEAD — no body to modify).

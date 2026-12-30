@@ -23,12 +23,13 @@ func TestNetworkAtomicHistoryAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { s.Close() }()
 	state, err := s.NetworkState()
 	if err != nil || state.Onboarding != "pending" {
 		t.Fatalf("fresh state=%+v err=%v", state, err)
 	}
 	state.Rules = append(state.Rules, NetworkRule{ID: "one", Rule: "||ads.example^", Enabled: true})
+	state.Exclusions = []NetworkExclusion{{Source: "https://example.com/list", Rule: "0.0.0.0 ads.example # original"}}
 	if err := s.SaveNetworkState("actor", 0, state, "rule.create"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestNetworkAtomicHistoryAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err = s.NetworkState()
-	if err != nil || state.Revision != 1 || len(state.Rules) != 1 || state.Onboarding != "pending" {
+	if err != nil || state.Revision != 1 || len(state.Rules) != 1 || len(state.Exclusions) != 1 || state.Exclusions[0].Rule != "0.0.0.0 ads.example # original" || state.Onboarding != "pending" {
 		t.Fatalf("reopened=%+v err=%v", state, err)
 	}
 	// Any pre-existing installation, even one without accounts, gets no offer.
@@ -132,9 +133,16 @@ func TestNetworkRefreshAtomicAudit(t *testing.T) {
 	if string(cached.Content) != "new" {
 		t.Fatal("refresh not published")
 	}
+	statuses, err := s.NetworkRefreshStatuses()
+	if err != nil || statuses["https://example.com/list"].Status != "refreshed" {
+		t.Fatalf("statuses=%+v err=%v", statuses, err)
+	}
 	history, _ := s.NetworkHistory(0, 100)
 	if len(history) != 1 {
 		t.Fatalf("history=%+v", history)
+	}
+	if history[0].Before == "null" {
+		t.Fatal("refresh history omitted previous cache metadata")
 	}
 	newer := s.BeginBlocklistRefresh(key)
 	defer s.EndBlocklistRefresh(key, newer)

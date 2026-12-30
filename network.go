@@ -13,14 +13,15 @@ import (
 )
 
 type networkSource struct {
-	Source         string   `json:"source"`
-	Origin         string   `json:"origin"`
-	SubscriptionID string   `json:"subscriptionId,omitempty"`
-	Enabled        bool     `json:"enabled"`
-	Status         string   `json:"status"`
-	Error          string   `json:"error,omitempty"`
-	FetchedAt      string   `json:"fetchedAt,omitempty"`
-	Missing        []string `json:"missing,omitempty"`
+	Source         string                       `json:"source"`
+	Origin         string                       `json:"origin"`
+	SubscriptionID string                       `json:"subscriptionId,omitempty"`
+	Enabled        bool                         `json:"enabled"`
+	Status         string                       `json:"status"`
+	Error          string                       `json:"error,omitempty"`
+	FetchedAt      string                       `json:"fetchedAt,omitempty"`
+	Missing        []string                     `json:"missing,omitempty"`
+	LastRefresh    *store.NetworkRefreshOutcome `json:"lastRefresh,omitempty"`
 }
 
 type networkResponse struct {
@@ -74,17 +75,18 @@ func (p *proxyHandler) retainNetworkExclusions(state store.NetworkState) []store
 	return result
 }
 
-// invalidateNetwork never holds traffic while downloading. Existing requests
-// use one immutable snapshot; status identifies the saved and applied revisions.
+// invalidateNetwork never holds traffic while downloading. Each filtering decision
+// uses a complete immutable snapshot; status identifies the saved and applied revisions.
 func (p *proxyHandler) invalidateNetwork() {
 	p.networkMu.Lock()
 	p.networkGeneration++
 	generation := p.networkGeneration
 	p.networkMu.Unlock()
-	go p.buildNetwork(generation)
+	p.networkBuilds.Add(1)
+	go func() { defer p.networkBuilds.Done(); p.buildNetwork(generation, false) }()
 }
 
-func (p *proxyHandler) buildNetwork(generation uint64) {
+func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 	state := store.NetworkState{}
 	if p.store != nil {
 		var err error
@@ -125,7 +127,7 @@ func (p *proxyHandler) buildNetwork(generation uint64) {
 			source.FetchedAt = old.FetchedAt
 			continue
 		}
-		content, fetched, err := p.networkSourceContent(source.Source, source.Origin == "portal")
+		content, fetched, err := p.networkSourceContent(source.Source, source.Origin == "portal", cacheOnly)
 		source.FetchedAt = fetched
 		source.Status = "ready"
 		if err != nil {
@@ -181,7 +183,7 @@ func (p *proxyHandler) buildNetwork(generation uint64) {
 	p.networkSnapshot.Store(snapshot)
 }
 
-func (p *proxyHandler) networkSourceContent(source string, publicOnly bool) ([]byte, string, error) {
+func (p *proxyHandler) networkSourceContent(source string, publicOnly, cacheOnly bool) ([]byte, string, error) {
 	if !remoteSource(source) {
 		content, err := os.ReadFile(source)
 		if err == nil {
@@ -205,9 +207,12 @@ func (p *proxyHandler) networkSourceContent(source string, publicOnly bool) ([]b
 		if err != nil {
 			return nil, "", err
 		}
-		if cached != nil && time.Since(cached.FetchedAt) < blocklistCacheTTL && validateBlocklist(cached.Content) == nil {
+		if cached != nil && (cacheOnly || time.Since(cached.FetchedAt) < blocklistCacheTTL) && validateBlocklist(cached.Content) == nil {
 			return cached.Content, cached.FetchedAt.UTC().Format(time.RFC3339), nil
 		}
+	}
+	if cacheOnly {
+		return nil, "", fmt.Errorf("no usable cached copy")
 	}
 	content, err := p.downloadNetworkSource(source, publicOnly)
 	if err == nil && p.store != nil {
@@ -257,14 +262,31 @@ func (p *proxyHandler) verifiedNetworkEntry(revision int64, entry blocklist.Sour
 func (p *proxyHandler) networkStatus(state store.NetworkState) ([]networkSource, int64, string) {
 	snapshot := p.networkSnapshot.Load()
 	if snapshot == nil {
-		return p.networkSources(state), -1, "waiting for network rules"
+		return p.withNetworkRefreshStatuses(p.networkSources(state)), -1, "waiting for network rules"
 	}
 	// Show saved origin/enabled values while a rebuild is pending; never claim an
 	// older snapshot has applied a newer edit.
 	if snapshot.revision != state.Revision {
-		return p.networkSources(state), snapshot.revision, "network settings are pending"
+		return p.withNetworkRefreshStatuses(p.networkSources(state)), snapshot.revision, "network settings are pending"
 	}
-	return snapshot.sources, snapshot.revision, ""
+	return p.withNetworkRefreshStatuses(snapshot.sources), snapshot.revision, ""
+}
+
+func (p *proxyHandler) withNetworkRefreshStatuses(sources []networkSource) []networkSource {
+	result := append([]networkSource(nil), sources...)
+	if p.store == nil {
+		return result
+	}
+	statuses, err := p.store.NetworkRefreshStatuses()
+	if err != nil {
+		return result
+	}
+	for i := range result {
+		if outcome, ok := statuses[result[i].Source]; ok {
+			result[i].LastRefresh = &outcome
+		}
+	}
+	return result
 }
 
 func (a *apiHandler) handleNetworkRefresh(w http.ResponseWriter, r *http.Request, sess *store.Session, state store.NetworkState) {
@@ -338,6 +360,6 @@ func (a *apiHandler) handleNetworkRefresh(w http.ResponseWriter, r *http.Request
 			result.Status = "superseded"
 		}
 	}
-	a.network.reloadBaseline()
+	a.network.rebuildNetwork(true)
 	writeJSON(w, code, result)
 }

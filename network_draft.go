@@ -12,13 +12,14 @@ import (
 )
 
 type activityDraft struct {
-	Scope       string `json:"scope"`
-	Action      string `json:"action"`
-	Rule        string `json:"rule"`
-	Source      string `json:"source,omitempty"`
-	Effect      string `json:"effect"`
-	Passthrough bool   `json:"passthrough"`
-	Revision    int64  `json:"revision"`
+	CustomRuleID string `json:"customRuleId,omitempty"`
+	Scope        string `json:"scope"`
+	Action       string `json:"action"`
+	Rule         string `json:"rule"`
+	Source       string `json:"source,omitempty"`
+	Effect       string `json:"effect"`
+	Passthrough  bool   `json:"passthrough"`
+	Revision     int64  `json:"revision"`
 }
 
 func (a *apiHandler) handleNetworkDraft(w http.ResponseWriter, r *http.Request, sess *store.Session) {
@@ -56,13 +57,29 @@ func (a *apiHandler) handleNetworkDraft(w http.ResponseWriter, r *http.Request, 
 				found = true
 			}
 		}
-		if !found || !a.network.verifiedNetworkEntry(state.Revision, ref) {
+		verified := a.network.verifiedNetworkEntry(state.Revision, ref)
+		if strings.HasPrefix(ref.Source, "custom:") {
+			snapshot := a.network.networkSnapshot.Load()
+			if snapshot != nil && snapshot.revision == state.Revision && snapshot.rules.ContainsSourceEntry(ref) {
+				for _, rule := range state.Rules {
+					if ref.Source == "custom:"+rule.ID && rule.Enabled {
+						draft.CustomRuleID = rule.ID
+						verified = true
+						break
+					}
+				}
+			}
+		}
+		if !found || !verified {
 			writeJSON(w, 409, errorResponse{"source entry changed or is unavailable"})
 			return
 		}
 		draft.Source = ref.Source
 		draft.Rule = ref.Text
 		draft.Effect = "Disables every identical entry in this source for the network. Another source or personal rule may still apply. Review before saving."
+		if draft.CustomRuleID != "" {
+			draft.Effect = "Pauses this custom network rule. Other list entries and personal rules may still apply. Review before saving."
+		}
 		writeJSON(w, 200, draft)
 		return
 	}

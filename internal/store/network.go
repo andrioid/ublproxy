@@ -49,6 +49,7 @@ type NetworkChange struct {
 func (s *Store) migrateNetwork(fresh bool) error {
 	_, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS network_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, content TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS network_refresh_status (url TEXT PRIMARY KEY, outcome TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS network_history (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, time TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), action TEXT NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS network_history_no_update BEFORE UPDATE ON network_history BEGIN SELECT RAISE(ABORT, 'history is append only'); END;
 CREATE TRIGGER IF NOT EXISTS network_history_no_delete BEFORE DELETE ON network_history BEGIN SELECT RAISE(ABORT, 'history is append only'); END;`)
@@ -118,20 +119,6 @@ func (s *Store) SaveNetworkState(actor string, expected int64, state NetworkStat
 func appendNetworkChange(tx *sql.Tx, actor, action, before, after string) error {
 	_, err := tx.Exec("INSERT INTO network_history (actor,action,before_value,after_value) VALUES (?,?,?,?)", actor, action, before, after)
 	return err
-}
-
-// RecordNetworkRefresh stores outcomes, not contents. It does not change settings
-// revisions: an in-flight refresh must not make an unrelated editor stale.
-func (s *Store) RecordNetworkRefresh(actor, outcome string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := appendNetworkChange(tx, actor, "subscriptions.refresh", "null", outcome); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *Store) NetworkHistory(before int64, limit int) ([]NetworkChange, error) {

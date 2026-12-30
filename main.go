@@ -145,6 +145,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	}
 	defer db.Close()
 	handler.store = db
+	defer handler.networkBuilds.Wait()
 
 	portalOrigin := fmt.Sprintf("https://%s:%d", hostname, httpsPort)
 	webauthnCfg := webauthn.Config{

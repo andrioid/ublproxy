@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"ublproxy/internal/blocklist"
 
@@ -137,6 +138,13 @@ func TestNetworkSnapshotAndExclusions(t *testing.T) {
 	if !p.shouldBlockHost("guest", "ads.example") || !p.shouldBlockHost("guest", "custom.example") {
 		t.Fatal("network settings not applied")
 	}
+	// Browsing a source must expose original text, with bounded results.
+	request := httptest.NewRequest("GET", "/api/network/entries?source="+source, nil)
+	response := httptest.NewRecorder()
+	a.routeNetwork(response, request, "/network/entries", &store.Session{CredentialID: "administrator"})
+	if response.Code != 200 || !strings.Contains(response.Body.String(), "0.0.0.0 ads.example # list") {
+		t.Fatalf("source entries=%d %s", response.Code, response.Body.String())
+	}
 	p.sessions.Set("personal", sessionEntry{CredentialID: "personal"})
 	p.userRules.Store("personal", decisionRules("@@||custom.example^"))
 	if p.shouldBlock("personal", "https://custom.example/a", blocklist.MatchContext{}) {
@@ -223,6 +231,44 @@ func TestNetworkActivityDraftReview(t *testing.T) {
 	}
 }
 
+func TestNetworkActivityCanPauseCustomRule(t *testing.T) {
+	a, admin, _ := networkTestAPI(t)
+	p := newTestProxyHandler()
+	p.store = a.store
+	a.network = p
+	p.activityLog = NewActivityLog(10)
+	a.activityLog = p.activityLog
+	state, _ := a.store.NetworkState()
+	state.Rules = []store.NetworkRule{{ID: "custom", Rule: "||ads.example^", Enabled: true}}
+	if err := a.store.SaveNetworkState("administrator", state.Revision, state, "rule.create"); err != nil {
+		t.Fatal(err)
+	}
+	p.reloadBaseline()
+	p.handleHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://ads.example/ad.js", nil))
+	r := doRequest(t, a, "POST", "/api/network/draft", map[string]any{"entryId": 1, "scope": "network", "action": "disable", "source": "custom:custom", "text": "||ads.example^"}, admin)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"customRuleId":"custom"`) {
+		t.Fatalf("custom draft=%d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestNetworkAllowedRequestHasActivityActionTarget(t *testing.T) {
+	env := startTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("content")) }), nil)
+	env.handler.activityLog = NewActivityLog(10)
+	response, err := env.httpClient(t).Get(env.httpURL + "/content?token=secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, response.Body)
+	response.Body.Close()
+	entries := env.handler.activityLog.Recent(10)
+	for _, entry := range entries {
+		if entry.Type == ActivityAllowed && strings.Contains(entry.URL, "/content") && entry.ID != 0 {
+			return
+		}
+	}
+	t.Fatalf("no allowed activity action target: %+v", entries)
+}
+
 type networkTransport func(*http.Request) (*http.Response, error)
 
 func (f networkTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -267,5 +313,116 @@ func TestNetworkSlowRebuildCannotReviveSubscription(t *testing.T) {
 	}
 	if got, _ := p.userRules.Load("owner"); got != personal {
 		t.Fatal("personal snapshot invalidated")
+	}
+}
+
+// NET-04, NET-05: a manual failure is audited and must not silently retry
+// outside the audited refresh while rebuilding from its last-good cache.
+func TestNetworkRefreshDoesNotRetryFailedDownload(t *testing.T) {
+	a, admin, _ := networkTestAPI(t)
+	p := newTestProxyHandler()
+	p.store = a.store
+	a.network = p
+	state, _ := a.store.NetworkState()
+	state.Subscriptions = []store.NetworkSubscription{{ID: "failing", URL: "https://lists.example/list", Enabled: true}}
+	if err := a.store.SaveNetworkState("administrator", state.Revision, state, "subscription.create"); err != nil {
+		t.Fatal(err)
+	}
+	p.networkSnapshot.Store(&networkSnapshot{rules: decisionRules("||last-good.example^"), revision: 1, content: map[string][]byte{"https://lists.example/list": []byte("||last-good.example^")}})
+	var requests atomic.Int32
+	p.networkClient = &http.Client{Transport: networkTransport(func(*http.Request) (*http.Response, error) {
+		requests.Add(1)
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("offline"))}, nil
+	})}
+	r := doRequest(t, a, "POST", "/api/network/subscriptions/refresh", map[string]any{"revision": 1}, admin)
+	if r.Code != 502 || requests.Load() != 1 {
+		t.Fatalf("status=%d requests=%d body=%s", r.Code, requests.Load(), r.Body.String())
+	}
+	if !p.shouldBlockHost("guest", "last-good.example") {
+		t.Fatal("cached fallback lost")
+	}
+	status := doRequest(t, a, "GET", "/api/network", nil, admin)
+	if !strings.Contains(status.Body.String(), `"lastRefresh"`) || !strings.Contains(status.Body.String(), `"status":"failed"`) {
+		t.Fatalf("manual failure status lost: %s", status.Body.String())
+	}
+}
+
+// NET-02, NET-03: a paused reference still owns its exclusions. Removing the
+// last reference clears them atomically, while the history remains restorable.
+func TestNetworkSourceRemovalAndMissingEntries(t *testing.T) {
+	a, admin, _ := networkTestAPI(t)
+	p := newTestProxyHandler()
+	p.store = a.store
+	a.network = p
+	t.Cleanup(p.networkBuilds.Wait)
+	url := "https://lists.example/list"
+	if err := a.store.SetCachedBlocklist("network-public:"+url, []byte("||current.example^")); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := a.store.NetworkState()
+	state.Subscriptions = []store.NetworkSubscription{{ID: "source", URL: url, Enabled: true}}
+	state.Exclusions = []store.NetworkExclusion{{Source: url, Rule: "||missing.example^"}}
+	if err := a.store.SaveNetworkState("administrator", state.Revision, state, "entry.disable"); err != nil {
+		t.Fatal(err)
+	}
+	p.reloadBaseline()
+	r := doRequest(t, a, "GET", "/api/network", nil, admin)
+	if !strings.Contains(r.Body.String(), `"missing":["||missing.example^"]`) {
+		t.Fatalf("missing status=%s", r.Body.String())
+	}
+	r = doRequest(t, a, "PATCH", "/api/network/subscriptions/source", map[string]any{"revision": 1, "enabled": false}, admin)
+	if r.Code != 200 {
+		t.Fatalf("pause=%d %s", r.Code, r.Body.String())
+	}
+	p.networkBuilds.Wait()
+	state, _ = a.store.NetworkState()
+	if len(state.Exclusions) != 1 {
+		t.Fatal("pause cleared exclusion")
+	}
+	r = doRequest(t, a, "DELETE", "/api/network/subscriptions/source", map[string]any{"revision": 2}, admin)
+	if r.Code != 200 {
+		t.Fatalf("remove=%d %s", r.Code, r.Body.String())
+	}
+	p.networkBuilds.Wait()
+	state, _ = a.store.NetworkState()
+	history, _ := a.store.NetworkHistory(0, 100)
+	if len(state.Exclusions) != 0 || len(history) != 3 || !strings.Contains(history[0].Before, "missing.example") {
+		t.Fatalf("state=%+v history=%+v", state, history)
+	}
+}
+
+func TestNetworkExclusionRetainedUntilLastSourceCopyRemoved(t *testing.T) {
+	a, admin, _ := networkTestAPI(t)
+	p := newTestProxyHandler()
+	p.store = a.store
+	a.network = p
+	t.Cleanup(p.networkBuilds.Wait)
+	url := "https://lists.example/list"
+	p.blocklistSources = []string{url}
+	if err := a.store.SetCachedBlocklist(url, []byte("||ads.example^")); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := a.store.NetworkState()
+	state.Subscriptions = []store.NetworkSubscription{{ID: "duplicate", URL: url, Enabled: true}}
+	state.Exclusions = []store.NetworkExclusion{{Source: url, Rule: "||ads.example^"}}
+	if err := a.store.SaveNetworkState("administrator", state.Revision, state, "entry.disable"); err != nil {
+		t.Fatal(err)
+	}
+	p.reloadBaseline()
+	r := doRequest(t, a, "DELETE", "/api/network/subscriptions/duplicate", map[string]any{"revision": 1}, admin)
+	if r.Code != 200 {
+		t.Fatalf("delete duplicate=%d %s", r.Code, r.Body.String())
+	}
+	p.networkBuilds.Wait()
+	state, _ = a.store.NetworkState()
+	if len(state.Exclusions) != 1 || p.shouldBlockHost("guest", "ads.example") {
+		t.Fatal("remaining deployment reference lost its exclusion")
+	}
+	p.blocklistSources = nil
+	p.reloadBaseline()
+	state, _ = a.store.NetworkState()
+	history, _ := a.store.NetworkHistory(0, 100)
+	if len(state.Exclusions) != 0 || history[0].Actor != "deployment" {
+		t.Fatalf("last source removal state=%+v history=%+v", state, history)
 	}
 }

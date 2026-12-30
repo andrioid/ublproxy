@@ -48,10 +48,26 @@
       <ul class="item-list" id="activity-list"></ul>
       <div class="empty-state hidden" id="activity-empty">No activity yet. Browse the web through the proxy to see events here.</div>
     </div>
+    <section class="card network-editor hidden" id="activity-editor" aria-labelledby="activity-editor-title">
+      <h2 id="activity-editor-title">Review filtering change</h2>
+      <p class="help-text" id="activity-editor-target"></p>
+      <div class="form-row">
+        <label class="field">Change scope<select class="form-input" id="activity-editor-scope"><option value="">Choose scope…</option><option value="personal">Personal · your settings only</option><option value="network">Network · all devices</option></select></label>
+        <label class="field">Action<select class="form-input" id="activity-editor-action"><option value="allow">Allow request</option><option value="block">Block request</option><option value="disable">Disable matching source entry</option></select></label>
+      </div>
+      <label class="field">Matching source (for disable)<select class="form-input" id="activity-editor-source"></select></label>
+      <div class="network-actions"><button class="btn btn-secondary" id="activity-editor-preview">Prepare draft</button><button class="btn btn-secondary" id="activity-editor-close">Cancel</button></div>
+      <div class="hidden" id="activity-editor-draft">
+        <label class="field">Exact rule text<textarea class="form-input" id="activity-editor-rule"></textarea></label>
+        <p class="help-text" id="activity-editor-effect"></p><button class="btn btn-primary" id="activity-editor-apply">Apply reviewed change</button>
+      </div>
+      <div class="msg" id="activity-editor-msg" role="status"></div>
+    </section>
   </div>
 </main>
 
 <script src="/static/shared.js"></script>
+<script src="/static/activity-editor.js"></script>
 <script>
 (function() {
   'use strict';
@@ -131,6 +147,10 @@
       meta.className = 'activity-meta';
       meta.textContent = entry.ip + (entry.user ? ' \u00b7 ' + entry.user : '');
       detail.appendChild(meta);
+
+      var actions=document.createElement('div');actions.className='network-actions';
+      var edit=document.createElement('button');edit.className='btn btn-secondary btn-sm';edit.textContent='Review filtering change';edit.setAttribute('aria-label','Review filtering change for '+(entry.host||entry.url));
+      edit.addEventListener('click',function(){window.ublproxyActivityEditor.open(entry);});actions.appendChild(edit);detail.appendChild(actions);
 
       li.appendChild(time);
       li.appendChild(badge);

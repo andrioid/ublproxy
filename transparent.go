@@ -324,6 +324,7 @@ func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Inject $csp and $permissions response headers
+	h.proxy.logActivity(ActivityAllowed, host, targetURL, "", clientIP, credID)
 	h.proxy.applyModifierHeaders(resp, clientIP, targetURL, ctx)
 
 	if r.Method != http.MethodHead {

@@ -77,6 +77,13 @@ Subscribe to community-maintained blocklists like EasyList, EasyPrivacy, and uBl
 
 Add your own blocking and element-hiding rules in the portal using adblock filter syntax, then reload the page.
 
+Administrators can manage shared network rules and subscriptions from **Network**
+in the portal, including exceptions, disabled list entries and an administrative
+change history. Guests receive these defaults; signed-in users retain personal
+precedence. Deployment lists stay operator-controlled. New installations offer
+suggested lists to the first administrator without selecting any automatically.
+See [shared network filtering](NETWORK_FILTERING.md) for safety and timing details.
+
 ### Invisible to websites
 
 Signing in never changes the pages you visit by itself: a signed-in user and a guest with the same rules get the same filtering, apart from the random per-response nonce on pages with a content security policy. Filtered pages carry nothing that names ublproxy, its portal address or your account. A site that guesses the portal's address can't read the portal or setup service either: only ublproxy's own setup page may read its certificate check, and portal files can't be loaded as scripts, images or styles by other sites. Sites can still notice the effects of filtering, such as missing ads, the way they notice any ad blocker.

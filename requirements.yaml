@@ -128,6 +128,13 @@ deferred:
     "[deferred] ADM-08": people sharing or inheriting an IP address don't share a session; so that nobody gets another person's rules or access.
 
 references:
+  NET-01: [RULE-04, RULE-07, RULE-09]
+  NET-02: [REL-01, REL-02]
+  NET-03: [NET-02, NET-04]
+  NET-05: [RULE-05, PERF-02, REL-02]
+  NET-06: [ADM-06, NET-02]
+  NET-07: [SEC-01, SEC-04]
+  NET-08: [ADM-04, ADM-05, RULE-06, SEC-04]
   FLT-02: [SEC-07, SEC-08]
   FLT-03: [SEC-05, SEC-07, SEC-08]
   BRW-04: [FLT-04, FLT-05]

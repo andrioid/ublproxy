@@ -217,7 +217,22 @@ of their personal settings. Deployment lists retain operator ownership. See
 [shared network filtering](NETWORK_FILTERING.md) for precedence, revision conflicts,
 source-entry exclusions, history and network API endpoints.
 
-Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then baseline blocks from `--blocklist` flags. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
+Open **Network** as an administrator to add, edit or pause shared rules, choose
+public subscriptions, refresh remote deployment lists, search source entries to
+disable, and review previous/new settings in history. Deployment sources have
+an origin label and cannot be removed or paused from the portal. Use deployment
+configuration for LAN lists. Shared edits show saved and applied revisions;
+reload settings to check completion. A failed or conflicting save preserves the
+draft and asks you to reload before retrying.
+
+On a new installation the first administrator can enable selected suggested
+lists, choose none, or decide later. Existing installations are not prompted.
+In **Activity**, use **Review filtering change**, choose personal or network scope,
+prepare a draft, then review its exact text and effects before applying it.
+URL drafts omit query values and can match other requests to the same path.
+Host exceptions can turn off HTTPS inspection for the host and its subdomains.
+
+Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then network baseline blocks from deployment sources and portal-managed network settings. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
 
 Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.
 
@@ -229,7 +244,7 @@ graph TB
     UE -->|Yes| ALLOW["Allow"]
     UE -->|No| UB{"User block<br/>rule?"}
     UB -->|Yes| BLOCK["Block"]
-    UB -->|No| BB{"Baseline block<br/>(--blocklist)?"}
+    UB -->|No| BB{"Network baseline block<br/>(deployment + portal)?"}
     BB -->|Yes| BLOCK
     BB -->|No| ALLOW
 

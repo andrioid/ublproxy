@@ -4,6 +4,17 @@ References: [Adblock Plus filter cheatsheet](https://adblockplus.org/filter-chea
 
 Implementation: `internal/blocklist/`
 
+Administrators can suppress individual entries through the Network portal
+without changing a subscribed list. Identity is the source and original text
+with leading/trailing whitespace removed; identical entries within that source
+are suppressed together. Another source can still supply the same filter.
+Hosts-file entries retain their original text for this purpose rather than the
+synthetic hostname pattern shown by the matcher. Conditional directives are
+evaluated before suppression, and the mechanism covers cosmetic/scriptlet
+entries as well as network filters. It does not redefine `$badfilter` syntax or
+the existing personal and `$important` precedence. See
+[NETWORK_FILTERING.md](NETWORK_FILTERING.md) for refresh and removal behavior.
+
 ## Network Filter Patterns
 
 | Feature | Example | Status | Notes |

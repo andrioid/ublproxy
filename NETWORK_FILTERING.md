@@ -31,6 +31,11 @@ rebuilds. Until publication succeeds, traffic retains the previous snapshot;
 the API reports saved and applied revisions separately. Personal cached rules
 are not invalidated by network refreshes.
 
+The Network page has an explicit Reload settings action to inspect completion
+without discarding a local rule draft. Its shared controls use the portal's dark
+theme; technical values remain monospace while prose and controls inherit the
+shared typography. It adds no colored left-edge card accents.
+
 List-entry identity is the source string plus original rule text with leading
 and trailing whitespace removed. Line order is not identity. Identical entries
 within the same source are all disabled together; another source can still
@@ -58,6 +63,12 @@ origins visible. Downloads retain the existing five-second timeout, 50 MiB body
 limit, full scanner validation, last-good fallback and generation/revision
 protection. Unsupported individual filter syntax remains tolerated.
 
+Manual refresh records include previous cache timestamps/revisions and new
+outcomes. The latest manual outcome is persisted separately for each source and
+shown alongside the applied source status, so a failed refresh remains visible
+after reloading or restarting. Rebuilding after a manual refresh uses its cached
+results and does not issue an unrecorded second download.
+
 ## API
 
 Every endpoint below requires a bearer session belonging to a current admin.
@@ -65,6 +76,10 @@ Personal `/api/rules` and `/api/subscriptions` endpoints retain their meaning.
 
 - `GET /api/network`: saved configuration, source origins/status, applied
   revision and whether to offer first-run subscription selection.
+- `GET /api/network/entries?source=...&query=...&after=...`: up to 100 original
+  entries from the applied source catalog; `next` is a text cursor. Paused or
+  unavailable sources cannot be searched until loaded. Disabled entries remain
+  in the catalog so they can be restored.
 - `POST /api/network/rules`: `revision`, `rule`, optional `domain`, `enabled`.
 - `PATCH /api/network/rules/{id}`: `revision`, edited fields.
 - `DELETE /api/network/rules/{id}`: `revision`.
@@ -89,3 +104,28 @@ and URL credentials. Host-only events produce broader whole-host drafts. The
 review explains subdomains, query widening and passthrough effects. Activity
 carries provenance captured by the deciding rule snapshot; truncated summaries
 or fabricated display patterns are never valid disable targets.
+
+Verified custom network rules are paused by their stable ID through the normal
+rule edit endpoint. A source exclusion cannot target a custom rule or another
+person's personal rule. Allowed HTTP and DNS decisions also enter the existing
+in-memory activity buffer so they can initiate reviewed blocking drafts.
+
+## Verification
+
+Go regressions cover source identity, rules, permissions, first-run migration,
+history atomicity and immutability, public fetch destinations, source removal,
+and stale network rebuilds. Portal tests execute shipped handlers with synthetic
+DOM/fetch boundaries. Run `node --test static/*.test.mjs` and the strict
+requirements checker alongside `go test ./...` and `go test -race ./...`.
+If Go temporary output is inside the module, use a hidden directory such as
+`TMPDIR="$PWD/tmp/.go-tmp"` so package discovery cannot include leftover compiler
+sources after an interrupted build.
+
+`scripts/network-review.mjs` runs Chromium against synthetic local templates and
+API fixtures at 1280, 390 and 320 CSS pixels. It checks page overflow, explicit
+scope, draft review, preserved failed edits, first-run non-selection and ordinary
+user denial. Screenshots, accessibility trees and a summary stay under
+`tmp/network-review/`. Use the same `PLAYWRIGHT_MODULE` and
+`CHROMIUM_EXECUTABLE` overrides described in PORTAL.md. These fixtures never
+contact subscription hosts or use real browsing data. Physical phones, other
+browser engines and screen-reader testing remain manual review gaps.
