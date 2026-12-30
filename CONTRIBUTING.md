@@ -181,10 +181,15 @@ mask: the baseline's own `#@#` rules and the client's personal ones for
 baseline selectors, the personal rule set's own for personal selectors.
 Domain-specific selectors are still indexed per response. Order and
 duplicates are those of `mergeElementHidingSelectors`, which tests compare
-against. Cost: loading a rule set takes longer (about 4.5 ms for 20,000
-selectors) and each one, personal ones included, retains its index (about
-760 KiB for 20,000). Per response, filtering no longer grows with the list's
-size, apart from one counter per selector for the page being filtered.
+against. Each distinct exception is found through its token's selectors,
+unless those lists together outgrow the rule set's selectors (exceptions on
+selectors that share a class), when one pass over the selectors checks
+each against the exceptions instead, so masking costs at most one pass.
+Cost: loading a rule set takes longer and each one, personal ones included,
+retains its index: for the browser benchmark's `filter-simple` list (10,001
+cosmetic selectors), about 4.3 ms and 763 KiB. Per response, filtering no
+longer grows with the list's size, apart from one counter per selector for
+the page being filtered.
 
 Errors before commit forward the original response, so corrupt bytes pass
 through as received and an upstream failure is reproduced. After commit, an
@@ -415,10 +420,12 @@ certificates, trusted by SPKI, so Chromium caches as it would normally.
   `ETag`, one that filtering edits and one it leaves unchanged (so the
   browser keeps the origin's validator and the 304 refetch runs). Every page
   embeds a blocked image.
-- Profiles: `filter-simple` has URL rules and simple class/id selectors,
-  which select the no-match, early and late paths; `filter-list` adds complex
-  generic selectors, as real lists have, which make every page's edit
-  certain at its start. Filler rules are synthetic and never match.
+- Profiles: `filter-simple` has 20,001 URL rules (20,000 generated tracker
+  hosts and the page's ad host) and 10,001 simple cosmetic selectors (5,000
+  class, 5,000 id and the page's late ad class), which select the no-match,
+  early and late paths; `filter-list` adds 300 complex generic selectors, as
+  real lists have, which make every page's edit certain at its start.
+  Filler rules are synthetic and never match.
 - Each trial loads cold in a fresh context, then warm in the same context.
   The script fails if a cold load touches the cache, a warm load misses it
   for cacheable resources, the visible content differs, or the origin's

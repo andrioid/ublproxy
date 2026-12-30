@@ -100,12 +100,13 @@ func (idx *selectorIndex) selectorsFor(token int32) []int32 {
 	return idx.tokenSel[idx.tokenStart[token]:idx.tokenStart[token+1]]
 }
 
-// positions calls f with each position of sel among the simple selectors,
-// and reports whether sel is one that cannot be pre-checked instead.
-func (idx *selectorIndex) positions(sel string, f func(int32)) (complex bool) {
-	simple, ok := splitSelector(sel)
-	if !ok {
-		return true
+// tokenFor returns the token whose list holds every position of sel among
+// the simple selectors, or reports that sel is one that cannot be
+// pre-checked. ok is false when no selector needs that token.
+func (idx *selectorIndex) tokenFor(sel string) (n int32, ok, complex bool) {
+	simple, simpleOK := splitSelector(sel)
+	if !simpleOK {
+		return 0, false, true
 	}
 	tokens, token := idx.classTok, ""
 	if simple.id != "" {
@@ -113,16 +114,8 @@ func (idx *selectorIndex) positions(sel string, f func(int32)) (complex bool) {
 	} else if len(simple.classes) > 0 {
 		token = simple.classes[0]
 	}
-	n, ok := tokens[token]
-	if !ok {
-		return false
-	}
-	for _, i := range idx.selectorsFor(n) {
-		if idx.simple[i].text == sel {
-			f(i)
-		}
-	}
-	return false
+	n, ok = tokens[token]
+	return n, ok, false
 }
 
 // planSegment is one list of a plan's selectors. Plans keep the order the
@@ -130,29 +123,64 @@ func (idx *selectorIndex) positions(sel string, f func(int32)) (complex bool) {
 // baseline specific, personal generic, personal specific.
 type planSegment struct {
 	idx *selectorIndex
-	// excluded are the simple selectors this response's exceptions remove.
-	excluded map[int32]bool
+	// excluded are the simple selectors this response's exceptions remove,
+	// each once: distinct exceptions have distinct positions.
+	excluded []int32
 	owned    bool // idx was built for this response and may still grow
 }
 
 // addDerived adds a rule set's generic selectors, less the ones excepted
-// on this response's site by either rule set.
+// on this response's site by either rule set. Each distinct exception is
+// looked up through its token's list, unless those lists together are
+// longer than the rule set's selectors (exceptions on selectors that share
+// a class): then one pass over the selectors checks each against the
+// exceptions instead. Either way the work is at most one pass.
 func (plan *htmlPlan) addDerived(idx *selectorIndex, exceptions ...[]string) {
 	seg := planSegment{idx: idx}
-	var alwaysOut map[string]bool
+	var excepted map[string]bool
 	for _, sels := range exceptions {
 		for _, sel := range sels {
-			complex := idx.positions(sel, func(i int32) {
-				if seg.excluded == nil {
-					seg.excluded = map[int32]bool{}
+			if excepted == nil {
+				excepted = map[string]bool{}
+			}
+			excepted[sel] = true
+		}
+	}
+	exclude := func(i int32) { seg.excluded = append(seg.excluded, i) }
+	type lookup struct {
+		sel   string
+		token int32
+	}
+	var lookups []lookup
+	var alwaysOut map[string]bool
+	work := 0
+	for sel := range excepted {
+		n, ok, complex := idx.tokenFor(sel)
+		switch {
+		case complex:
+			if alwaysOut == nil {
+				alwaysOut = map[string]bool{}
+			}
+			alwaysOut[sel] = true
+		case ok:
+			lookups = append(lookups, lookup{sel, n})
+			work += len(idx.selectorsFor(n))
+		}
+	}
+	if work <= len(idx.simple) {
+		for _, l := range lookups {
+			for _, i := range idx.selectorsFor(l.token) {
+				plan.maskWork++
+				if idx.simple[i].text == l.sel {
+					exclude(i)
 				}
-				seg.excluded[i] = true
-			})
-			if complex {
-				if alwaysOut == nil {
-					alwaysOut = map[string]bool{}
-				}
-				alwaysOut[sel] = true
+			}
+		}
+	} else {
+		for i, sel := range idx.simple {
+			plan.maskWork++
+			if excepted[sel.text] {
+				exclude(int32(i))
 			}
 		}
 	}

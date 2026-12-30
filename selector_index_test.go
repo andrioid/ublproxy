@@ -21,8 +21,8 @@ import (
 // request. These tests hold that to the per-response merge it replaces
 // (mergeElementHidingSelectors, then one index per page).
 
-// manySelectorRules is the fastpage fixture's shape: n simple class and id
-// selectors that never match, plus extra lines.
+// manySelectorRules has n class and n id selectors (2n in all) that never
+// match, plus extra lines: the shape of the benchmark's filter lists.
 func manySelectorRules(n int, extra ...string) *blocklist.RuleSet {
 	rs := blocklist.NewRuleSet()
 	for i := range n {
@@ -159,11 +159,13 @@ func TestHTMLPlanMatchesPerResponseMerge(t *testing.T) {
 
 // Per-response cost no longer grows with the rule set's selectors.
 func TestHTMLRulesAllocationsIndependentOfListSize(t *testing.T) {
-	p := selectorProxy(manySelectorRules(10000, `##div[id^="gpt-slot"]`), []string{"example.com#@#.promo-00001", "##.mine"})
+	baseline := manySelectorRules(10000, `##div[id^="gpt-slot"]`)
+	selectors := len(baseline.GenericElementHideSelectors())
+	p := selectorProxy(baseline, []string{"example.com#@#.promo-00001", "##.mine"})
 	for _, ip := range []string{"guest", "owner"} {
 		p.htmlRules("example.com", ip) // derive anything per rule set first
 		if n := testing.AllocsPerRun(20, func() { p.htmlRules("example.com", ip) }); n > 200 {
-			t.Errorf("%s: htmlRules allocates %.0f times per response with 20,000 selectors", ip, n)
+			t.Errorf("%s: htmlRules allocates %.0f times per response with %d selectors", ip, n, selectors)
 		}
 	}
 }
@@ -348,5 +350,82 @@ func TestRuleSetSelectorsShared(t *testing.T) {
 	}
 	if user := p.getUserRules("owner"); ruleSelectors(user) == idx {
 		t.Error("personal rules share the baseline's index")
+	}
+}
+
+// sharedTokenRules has n compound selectors that all need class "shared"
+// (listed first, so every selector is under that token, or last), some
+// listed twice, with every excepted-th one excepted on example.com (each
+// exception listed twice). The personal rules except some of the same
+// selectors again plus others.
+func sharedTokenRules(n, excepted int, sharedFirst bool) (baseline *blocklist.RuleSet, personal []string) {
+	format := ".c%05d.shared"
+	if sharedFirst {
+		format = ".shared.c%05d"
+	}
+	var lines []string
+	for i := range n {
+		sel := fmt.Sprintf(format, i)
+		lines = append(lines, "##"+sel)
+		if i%10 == 0 {
+			lines = append(lines, "##"+sel)
+		}
+		if i%excepted == 0 {
+			lines = append(lines, "example.com#@#"+sel, "example.com#@#"+sel)
+		}
+		if i%(2*excepted) == 0 || i%7 == 3 {
+			personal = append(personal, "example.com#@#"+sel)
+		}
+	}
+	return decisionRules(lines...), personal
+}
+
+// #46 review: exceptions on selectors that share a token must not cost a
+// scan of that token's whole list each. Applying them costs at most about
+// one pass over the rule set's selectors, counted in comparisons.
+func TestExceptionMaskWorkIsLinear(t *testing.T) {
+	for _, n := range []int{1000, 2000, 4000} {
+		baseline, personal := sharedTokenRules(n, 2, true)
+		p := selectorProxy(baseline, personal)
+		simple := len(ruleSelectors(baseline).simple)
+		for _, ip := range []string{"guest", "owner"} {
+			plan := p.htmlRules("example.com", ip)
+			if plan.maskWork > 2*simple {
+				t.Errorf("%d selectors, %s: masking took %d comparisons, want at most %d", n, ip, plan.maskWork, 2*simple)
+			}
+		}
+	}
+}
+
+// Both ways of applying exceptions (by token, or one pass over the list)
+// give the per-response merge's selectors, order and duplicates.
+func TestExceptionMaskSharedTokens(t *testing.T) {
+	var page strings.Builder
+	page.WriteString("<html><head></head><body>")
+	for i := 299; i >= 0; i -= 3 {
+		fmt.Fprintf(&page, `<p class="c%05d shared c%05d">x</p>`, i, (i+150)%300)
+	}
+	page.WriteString("</body></html>")
+	for _, tc := range []struct {
+		excepted    int
+		sharedFirst bool
+		onePass     bool // the exceptions' token lists outgrow the selectors
+	}{{2, true, true}, {100, true, true}, {2, false, false}, {100, false, false}} {
+		baseline, personal := sharedTokenRules(300, tc.excepted, tc.sharedFirst)
+		p := selectorProxy(baseline, personal)
+		simple := len(ruleSelectors(baseline).simple)
+		for _, host := range []string{"example.com", "other.com"} {
+			for _, ip := range []string{"guest", "owner"} {
+				want := filterWithPlan(t, p, referenceHTMLRules(p, host, ip), page.String())
+				if got := filtered(t, p, host, ip, page.String()); got != want {
+					t.Errorf("%+v, %s %s:\n got %q\nwant %q", tc, host, ip, got, want)
+				}
+				if host == "example.com" {
+					if work := p.htmlRules(host, ip).maskWork; (work == simple) != tc.onePass {
+						t.Errorf("%+v, %s: %d comparisons for %d selectors; one pass expected: %v", tc, ip, work, simple, tc.onePass)
+					}
+				}
+			}
+		}
 	}
 }

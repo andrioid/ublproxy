@@ -67,6 +67,7 @@ type htmlPlan struct {
 	always       []string
 	segments     []planSegment
 	selectors    int // simple selectors the segments still apply
+	maskWork     int // selector comparisons spent applying exceptions
 	scriptletTag string
 	headerPolicy bool
 	kinds        injectedKinds // what may be injected, for CSP nonces
@@ -582,7 +583,7 @@ func newHTMLFilter(plan *htmlPlan) *htmlFilter {
 		for i, s := range seg.idx.simple {
 			r[i] = s.need
 		}
-		for i := range seg.excluded {
+		for _, i := range seg.excluded {
 			r[i] = -1 // never reaches 0
 		}
 	}

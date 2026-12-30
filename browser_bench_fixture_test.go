@@ -90,3 +90,14 @@ func TestBrowserBenchFixture(t *testing.T) {
 		}
 	})
 }
+
+// The documented profile sizes (CONTRIBUTING.md, Browser benchmark) are
+// the ones benchRules builds.
+func TestBrowserBenchProfileSizes(t *testing.T) {
+	for profile, want := range map[string][2]int{"filter-simple": {20001, 10001}, "filter-list": {20001, 10301}} {
+		rs := benchRules(profile)
+		if got := [2]int{rs.HostCount(), len(rs.GenericElementHideSelectors())}; got != want {
+			t.Errorf("%s: %d URL host rules and %d cosmetic selectors, documented %d and %d", profile, got[0], got[1], want[0], want[1])
+		}
+	}
+}
