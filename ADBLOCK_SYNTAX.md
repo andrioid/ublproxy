@@ -16,7 +16,8 @@ the existing personal and `$important` precedence. See
 [NETWORK_FILTERING.md](NETWORK_FILTERING.md) for refresh and removal behavior.
 Custom network entries must produce an applicable filter; invalid/ignored entries
 are refused rather than silently saved. Obvious broad patterns and whole-page
-cosmetic hiding (`##body`, `##html`, `##*`, `##:root`) require informed
+cosmetic hiding (`##body`, `##html`, `##*`, `##:root`, `##html,body`,
+`##body *`, `##body > *`) require informed
 confirmation unless effectively limited to one registrable site. These API checks
 combine obvious spellings with finite compiled-matcher probes across diverse
 synthetic URLs per protocol. They cannot completely classify arbitrary regex;

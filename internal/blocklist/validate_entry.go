@@ -95,9 +95,9 @@ func ValidateEntry(line string) (bool, error) {
 	return broad, nil
 }
 
-// IsWholePageHiding identifies obvious unqualified root/universal selectors,
-// including top-level selector-list arms. It is not a full CSS evaluator;
-// quoted attributes, nested functions and scoped descendants are not roots.
+// IsWholePageHiding identifies obvious root/universal selectors and all-body
+// descendants, including top-level selector-list arms. It is not a full CSS
+// evaluator; quoted attributes, functions and targeted descendants stay unchanged.
 // Cosmetic exceptions unhide elements and retain their existing handling.
 func IsWholePageHiding(line string) bool {
 	rule := parseElementHideRule(strings.TrimSpace(line))
@@ -106,8 +106,10 @@ func IsWholePageHiding(line string) bool {
 	}
 	selector := rule.Selector
 	root := func(part string) bool {
-		switch strings.ToLower(strings.TrimSpace(part)) {
-		case "body", "html", "*", ":root":
+		part = strings.ToLower(strings.Join(strings.Fields(part), " "))
+		part = strings.ReplaceAll(strings.ReplaceAll(part, " >", ">"), "> ", ">")
+		switch part {
+		case "body", "html", "*", ":root", "body *", "body>*":
 			return true
 		}
 		return false

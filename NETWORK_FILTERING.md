@@ -199,13 +199,15 @@ additional spellings, not a lower probe threshold: ordinary `.com` and `.js`
 patterns retain their prior handling.
 
 Obvious whole-page cosmetic hiding also requires confirmation, including
-`##body`, `##html`, `##*` and `##:root`, case/whitespace variants, and top-level
-selector lists containing such an arm (for example `##.ad, body`). The existing
+`##body`, `##html`, `##*`, `##:root`, `##body *` and `##body > *`,
+case/whitespace variants, and top-level selector lists containing such an arm
+(for example `##html,body` or `##.ad, body`). The existing
 positive domain list supplies the same one-effective-site exemption; exclusions
 alone, suffix-only scopes and multiple effective sites do not. Creation, edits,+widening and enabling paused rules all use the same server checks. Refusals save
 neither settings nor history. Its warning explains that whole pages/elements can
-disappear and controls become unusable. Ordinary selectors such as `##.ad`,
-`##body .ad` and quoted attribute values retain their handling. Cosmetic
+disappear and controls become unusable. Ordinary selectors such as `##div`,
+`##.ad`, `##body .ad`, `##body > .ad`, conditional `##*:not(.x)` and quoted
+attribute values retain their handling. Cosmetic
 exceptions (`#@#`) unhide rather than hide and retain their existing handling.
 Detection recognizes obvious unqualified root/universal selectors; it is not a
 complete CSS evaluator for arbitrary functional or conditional selectors.

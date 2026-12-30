@@ -73,7 +73,7 @@ func TestCustomEntryProtocolWidePatterns(t *testing.T) {
 
 // NET-10: obvious whole-page hiding shares the one-effective-site exemption.
 func TestCustomWholePageCosmeticConfirmation(t *testing.T) {
-	for _, selector := range []string{"body", "html", "*", ":root", " HTML ", ".ad, body", "body, .ad", "[data-label=',body,'], html"} {
+	for _, selector := range []string{"body", "html", "*", ":root", "html,body", "body *", "body > *", "body>*", "body   >   *", " HTML ", ".ad, body", "body, .ad", "[data-label=',body,'], html"} {
 		for _, sites := range []string{"", "~example.com", "example.com,example.org", "co.uk", "example.test"} {
 			line := sites + "##" + selector
 			broad, err := ValidateEntry(line)
@@ -87,7 +87,7 @@ func TestCustomWholePageCosmeticConfirmation(t *testing.T) {
 			}
 		}
 	}
-	for _, line := range []string{"##.ad", "##body .ad", "##body > .advert", "##body.ad", "##html[data-theme=dark] .ad", "##[data-label=',body,']", "##:is(.ad, .banner)", "example.com#@#body", "##+js(nowebrtc)"} {
+	for _, line := range []string{"##div", "##*:not(.x)", "##.ad", "##body .ad", "##body > .ad", "##body > .advert", "##body.ad", "##html[data-theme=dark] .ad", "##[data-label=',body,']", "##:is(.ad, .banner)", "example.com#@#body", "##+js(nowebrtc)"} {
 		if broad, err := ValidateEntry(line); err != nil || broad {
 			t.Errorf("ordinary cosmetic entry changed: %s broad=%v err=%v", line, broad, err)
 		}

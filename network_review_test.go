@@ -318,7 +318,7 @@ func TestNetworkProtocolWideRuleConfirmation(t *testing.T) {
 // NET-10: cosmetic warnings describe page visibility, not request blocking or
 // TLS passthrough. Every refused mutation leaves both settings and audit intact.
 func TestNetworkWholePageHidingConfirmation(t *testing.T) {
-	for _, line := range []string{"##body", "##html", "##*", "##:root", "##.ad, body"} {
+	for _, line := range []string{"##body", "##html", "##*", "##:root", "##html,body", "##body *", "##body > *", "##.ad, body"} {
 		t.Run(line, func(t *testing.T) {
 			a, admin, _ := networkTestAPI(t)
 			reject := func(method, path string, body map[string]any) {
@@ -369,7 +369,7 @@ func TestNetworkWholePageHidingConfirmation(t *testing.T) {
 }
 
 func TestNetworkOrdinaryDotAndCosmeticRulesNeedNoConfirmation(t *testing.T) {
-	for _, line := range []string{".com", ".js", "@@.com", "@@.js", "##.ad", "##body .ad", "##body.ad", "##[data-label=',body,']"} {
+	for _, line := range []string{".com", ".js", "@@.com", "@@.js", "##div", "##*:not(.x)", "##body > .ad", "##.ad", "##body .ad", "##body.ad", "##[data-label=',body,']"} {
 		t.Run(line, func(t *testing.T) {
 			a, admin, _ := networkTestAPI(t)
 			r := doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 0, "rule": line}, admin)
