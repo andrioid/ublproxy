@@ -145,13 +145,33 @@ three paths applies:
 The head includes site-specific selectors even if their classes or IDs first
 appear after load. Simple generic selectors go there if they match before
 commit. See the [browser fixtures and CSS budget experiment](BROWSER_FIXTURES.md#generic-css-experiment). The head injection point is the first `</head>`, `<body>`, `</body>`,
-`</html>` or the end of the page. A selector that first matches after the head
-was sent gets its own `<style>` just before the first element that carries its
-class or id, so that element is hidden before it renders. Inside SVG or MathML
-the style waits until the foreign element closes, and inside `<template>` until
-the template closes: template content is inert, so CSS there would hide
-nothing. A match inside a template still counts, because script may clone it
-into the page. Head content is never placed inside a template. CSP nonces follow
+`</html>` or the end of the page. Selectors that first match after the head
+was sent share one `<style>` at the end of the body (#61): just before the
+first `</body>` or `</html>` outside `<template>`, SVG and MathML, or at the
+end of the page. On two captured React pages, a `<style>` inside the
+server-rendered tree caused hydration errors and the same CSS at the end of
+the body did not. That is evidence for those pages, not a guarantee for other
+frameworks or versions; the `hydration` [browser fixture](BROWSER_FIXTURES.md)
+only simulates that behaviour. Tradeoffs and limits:
+
+- An element matched late renders until the end of the body arrives: on a
+  slow or long-streaming page a late generic ad can show, and shift the
+  layout, for that long. Site-specific CSS is in the head from the start and
+  is unaffected.
+- The style goes inside any element the page leaves open before `</body>`,
+  such as a `<p>` whose optional closing tag is omitted.
+- It becomes the body's last child, so site CSS or script relying on
+  `body > :last-child` or `document.body.lastElementChild` sees it.
+- A page that ends inside markup (an unclosed `<textarea>`, `<script>`,
+  `<style>` or other raw-text element, comment, doctype, tag, `<template>`,
+  SVG or MathML) gets no CSS or head content at its end: appended markup
+  would not become an element there, and ublproxy does not add markup to
+  close what the page left open. Only pending injections are skipped. CSS
+  and scriptlets already placed in the head remain intact, and skipped
+  selectors do not count as hidden.
+
+A match inside a template still counts, because script may clone it into the
+page. Head content is never placed inside a template. CSP nonces follow
 the kinds ublproxy may still inject once the header is committed (see
 [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#sites-with-a-content-security-policy)).
 Meta policies are rewritten as they stream; one that arrives after commit
