@@ -133,22 +133,39 @@ three paths applies:
    edited header is committed: validators, digests and `Content-Length` are
    removed, `Vary` gains `Accept-Encoding`, and the body streams with an
    unknown length. Output is flushed whenever the filter would otherwise
-   wait for the origin.
+   wait for the origin. A stripped embed commits at its start tag, without
+   waiting for its content or closing tag.
 3. **Undecided**: only later content can decide. The page is held. If it
    ends unedited, the exact original bytes and header are forwarded,
-   validators and compression included (INT-02, INT-04). There is no size
-   bound: committing to an edited form past a size would break exact
-   preservation, and the alternatives are an open decision.
+   validators and compression included (INT-02, INT-04). There is no hard
+   size ceiling yet (deferred by the #46 memory decision): committing to an
+   edited form past a size would break exact preservation, and there is no
+   disk spooling.
 
 CSS for simple selectors that match before commit goes before `</head>`, as
 before. The head injection point is the first `</head>`, `<body>`, `</body>`,
 `</html>` or the end of the page. A selector that first matches after the head
 was sent gets its own `<style>` just before the first element that carries its
 class or id, so that element is hidden before it renders. Inside SVG or MathML
-the style waits until the foreign element closes. CSP nonces follow the kinds
-ublproxy may still inject once the header is committed (see
+the style waits until the foreign element closes, and inside `<template>` until
+the template closes: template content is inert, so CSS there would hide
+nothing. A match inside a template still counts, because script may clone it
+into the page. Head content is never placed inside a template. CSP nonces follow
+the kinds ublproxy may still inject once the header is committed (see
 [ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#sites-with-a-content-security-policy)).
-Meta policies are rewritten as they stream.
+Meta policies are rewritten as they stream; one that arrives after commit
+gets a nonce then, because a `<meta>` policy only governs what follows it.
+
+Memory: a held page costs its wire bytes (kept for exact replay) plus its
+filtered output, so about twice the decoded page for identity responses.
+Residual memory therefore grows with the size of undecided pages and with
+how many are in flight. Both holds use `chunkBuffer` (`chunk_buffer.go`),
+which grows without copying, and edits to held output (head content, meta
+nonces) are applied as it is written out rather than in place. A committed
+stream holds at most `drainSize` of output between flushes. Per-tag work
+allocates nothing that grows with the page. Only class and id values that
+some selector names are tracked, as token numbers, so long or numerous
+unrelated values cost nothing. Encoders of completed responses are reused.
 
 Errors before commit forward the original response, so corrupt bytes pass
 through as received and an upstream failure is reproduced. After commit, an
@@ -171,12 +188,17 @@ HTTP):
 
 - Hop-by-hop fields, including those a `Connection` header names, are
   removed both ways (RFC 9110 section 7.6.1). `TE: trailers` is kept for gRPC
-  and similar clients.
+  and similar clients. To an HTTP/1.1 origin it is nominated in `Connection`
+  (RFC 9110 section 10.1.4). An HTTP/2 origin gets no `Connection` header (RFC
+  9113 section 8.2.2), so the nomination is added once net/http has chosen
+  the connection (`withUpstreamTrace`).
 - A missing `User-Agent` stays missing, and so does a missing `Content-Type`:
   net/http would otherwise add its own product name or a sniffed type.
-- Trailers are announced and copied. 1xx responses such as `103 Early
-  Hints` are forwarded, except 100 and 101, which net/http and the upgrade
-  path handle.
+- Request and response trailers are forwarded. An edited page drops the
+  trailers that describe the original bytes (`representationFields`:
+  digests and validators), as its header does. 1xx responses such as `103
+  Early Hints` are forwarded with this hop's `Via` entry, except 100 and
+  101, which net/http and the upgrade path handle.
 - `Via` gains one entry after any existing chain: the protocol version
   received, then the generic pseudonym `proxy` (RFC 9110 section 7.6.3). It
   names no product, account, portal or machine (SEC-09). An added `Date` is
@@ -185,12 +207,19 @@ HTTP):
   browser may hold a validator for a page it cached before a rule applied,
   so a 304 for a bodiless document `GET` (`Sec-Fetch-Dest` document, iframe
   or frame, or `text/html` in `Accept` without `Sec-Fetch-Dest`) is followed
-  by one unconditional fetch when some rule could edit the page. If
-  filtering then changes the page, the client gets the filtered 200;
-  otherwise it gets the origin's 304. There is never a second refetch.
-  Ranges, `If-Range`, `If-Match`, `If-Unmodified-Since`, unsafe or
+  by one unconditional fetch when some rule could edit the page. The proxy
+  cannot tell whether the browser's copy was filtered, so whatever that
+  refetch returns goes to the client through normal handling (filtering and
+  header modifiers included), even when the body and validators are
+  unchanged, weak, missing or different. Errors such as 503 are forwarded
+  as they are, with no further retry. Only a refetch that fails before any
+  response arrives leaves the origin's 304 in place, with a warning
+  (`http/refetch`) that names no URL, client or error text; that cached copy
+  may predate a rule change. A refetch whose body fails is aborted like any
+  other response, never replaced by the 304. There is never a second
+  refetch. Ranges, `If-Range`, `If-Match`, `If-Unmodified-Since`, unsafe or
   body-bearing requests and sub-resources are never refetched.
-  Cost: with lists loaded, a document revalidation usually costs a full
+  Cost: with lists loaded, every document revalidation costs a full
   download instead of a 304. Limit: a page the browser still considers
   fresh is reused without contacting the proxy, so a new rule reaches it
   only when it expires or is reloaded.
@@ -283,19 +312,38 @@ CONNECT and transparent TLS with every HTTP/1.1–HTTP/2 hop combination from
 - unmodified HTML with lists loaded: exact bytes, compression, validators,
   `Vary` and both CSP headers
 - time to first byte for slowly arriving unmodified HTML
-- request headers the origin receives: no invented `User-Agent`, `Via`,
-  `Forwarded` or `X-Forwarded-*`, `TE: trailers` kept, `Connection`-nominated
-  fields removed
-- response trailers, a `Content-Type` the origin omitted (an added `Date` is
-  required by RFC 9110),
-  `Connection`-nominated response fields and `103 Early Hints`
+- request headers the origin receives: no invented `User-Agent`,
+  `Forwarded` or `X-Forwarded-*`, one generic `Via` entry, `TE: trailers`
+  kept and nominated only on HTTP/1.1, `Connection`-nominated fields removed
+- request trailers, response trailers (and none stale after an edit), a
+  `Content-Type` the origin omitted (an added `Date` is required by RFC 9110),
+  `Connection`-nominated response fields and `103 Early Hints` with `Via`
 - revalidation of a page that was cached unfiltered after a rule starts to
-  apply
+  apply, the refetch guards and outcomes, and refetch failures
 
 Header order and capitalisation, TLS handshakes and HTTP/2 settings are known
 to differ and are not compared: ublproxy does not imitate client fingerprints.
 `html_stream_test.go` covers the three streaming paths, edits after commit,
-a large unchanged page, errors and cancellation, across the same matrix.
+a large unchanged page, errors and cancellation, across the same matrix. It
+also covers CSP nonces (late `<meta>` policies, the reserved style nonce),
+`<template>` content, commit at a stripped element's start tag, compound
+selector presence, and allocation regressions for per-tag work and held
+buffers.
+
+`scripts/html-csp-browser.mjs` checks in Chromium what actually applies:
+injected scriptlets and CSS under header and late `<meta>` policies, CSS
+around `<template>`, and that the site's own inline code stays blocked.
+Fixtures come from `TestHTMLBrowserFixtures` (the production filter), and
+every request is intercepted, so it runs offline. It needs Playwright and a
+Chromium build:
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
+CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell \
+node scripts/html-csp-browser.mjs
+```
+
+Results are written to `tmp/html-csp-browser/`.
 
 ### Writing timing-sensitive tests
 
@@ -314,6 +362,8 @@ Tests are event-driven: a passing test never waits for a timer.
 - **Timeouts only bound failure.** Connection deadlines and `select` guards
   (`streamGuard`) are there so a broken build fails instead of hanging.
   Successful runs never reach them, so do not tune them to make a test pass.
+  When a test expects an error, check that it is not the test's own deadline
+  (`errBodyTimeout`): a hang must not pass as the expected failure.
 - **No sleeps on the success path.** If a test needs to know that a
   goroutine reached a point, have it signal a channel.
 - Slow matrix subtests call `t.Parallel()`. Keep per-test state on the
@@ -511,6 +561,7 @@ graph TB
 | `activity.go` | In-memory activity log ring buffer |
 | `elemhide_inject.go` | Element hiding selector merging, CSS and scriptlet tags, and the buffered `applyElementHiding` |
 | `html_stream.go` | Streaming HTML filter: plans edits, holds undecided pages, strips embeds, injects CSS and scriptlets, re-encodes |
+| `chunk_buffer.go` | Buffer that grows without copying, for held pages and their replay |
 | `html_encoding.go` | Output encoding negotiation, wire-byte recording and representation headers |
 | `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |
