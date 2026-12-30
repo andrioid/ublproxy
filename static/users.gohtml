@@ -6,13 +6,14 @@
 <title>Users - ublproxy</title>
 <link rel="stylesheet" href="/static/shared.css">
 </head>
-<body>
+<body class="portal-ui">
 {{ template "nav" }}
 
 <main class="main">
+  {{ template "session-error" }}
   <div id="unauth-view" class="hidden">
     <div class="card auth-card">
-      <p class="page-subtitle">You need to <a href="/" style="color:var(--color-primary)">sign in</a> to manage users.</p>
+      <p class="page-subtitle">You need to <a href="/">sign in</a> to manage users.</p>
     </div>
   </div>
 
@@ -24,15 +25,30 @@
 
   <div id="auth-view" class="hidden">
     <div class="page-header">
+      <p class="eyebrow">Network administration</p>
       <h1 class="page-title">Users <span class="card-count" id="users-count"></span></h1>
       <p class="page-subtitle">Registered passkey credentials.</p>
     </div>
 
     <div class="card">
+      <div class="msg" id="load-msg" role="status">Loading…</div>
+      <button class="btn btn-secondary btn-sm hidden" id="load-retry">Retry loading</button>
+      <div class="msg" id="users-msg" role="status"></div>
       <ul class="item-list" id="users-list"></ul>
       <div class="empty-state hidden" id="users-empty">No users registered yet.</div>
     </div>
   </div>
+  <dialog id="role-dialog" aria-labelledby="role-dialog-title" aria-describedby="role-dialog-description">
+    <form method="dialog">
+      <h2 id="role-dialog-title">Change admin access</h2>
+      <p class="help-text" id="role-dialog-description">Admins can view network activity and manage other users. This changes access for credential:</p>
+      <code class="code-block" id="role-dialog-target"></code>
+      <div class="card-actions">
+        <button class="btn btn-secondary" value="cancel" autofocus>Cancel</button>
+        <button class="btn btn-primary" id="role-dialog-confirm" value="confirm">Confirm change</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 
 <script src="/static/shared.js"></script>
@@ -43,7 +59,12 @@
 
   var usersList = document.getElementById('users-list');
   var usersEmpty = document.getElementById('users-empty');
+  var usersMsg = document.getElementById('users-msg');
   var usersCount = document.getElementById('users-count');
+
+  var loadMsg = document.getElementById('load-msg');
+  var loadRetry = document.getElementById('load-retry');
+  loadRetry.addEventListener('click', loadUsers);
 
   async function loadUsers() {
     try {
@@ -53,10 +74,15 @@
         U.show(document.getElementById('forbidden-view'));
         return;
       }
-      if (!resp.ok) return;
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
       var users = await resp.json();
       renderUsers(users);
-    } catch (_) {}
+      U.clearMsg(loadMsg);
+      U.hide(loadRetry);
+    } catch (err) {
+      U.showMsg(loadMsg, 'Could not load or refresh data. Displayed entries may be stale. ' + err.message, 'error');
+      U.show(loadRetry);
+    }
   }
 
   function renderUsers(users) {
@@ -71,15 +97,14 @@
 
     users.forEach(function(user) {
       var li = document.createElement('li');
-      li.className = 'item';
+      li.className = 'item user-item';
 
       var info = document.createElement('div');
       info.className = 'item-info';
 
       var nameRow = document.createElement('div');
       nameRow.className = 'item-name';
-      var shortId = user.id.length > 12 ? user.id.slice(0, 12) + '\u2026' : user.id;
-      nameRow.textContent = shortId;
+      U.setTechnicalText(nameRow, user.id);
       nameRow.title = user.id;
       info.appendChild(nameRow);
 
@@ -94,36 +119,54 @@
       if (user.is_admin) {
         var badge = document.createElement('span');
         badge.className = 'badge badge-passthrough';
-        badge.textContent = 'Admin';
-        badge.style.marginLeft = 'auto';
-        badge.style.marginRight = '0.5rem';
-        li.appendChild(badge);
+        badge.textContent = user.id === U.currentUser() ? 'Admin · you' : 'Admin';
+        info.insertBefore(badge, detailRow);
+      }
+      if (user.id === U.currentUser()) {
+        usersList.appendChild(li);
+        return;
       }
 
       var btn = document.createElement('button');
       btn.className = 'btn btn-sm ' + (user.is_admin ? 'btn-danger' : 'btn-secondary');
-      btn.textContent = user.is_admin ? 'Revoke Admin' : 'Make Admin';
-      btn.addEventListener('click', function() { toggleAdmin(user.id, !user.is_admin); });
+      btn.textContent = user.is_admin ? 'Revoke admin' : 'Make admin';
+      btn.setAttribute('aria-label', btn.textContent + ' for credential ' + user.id);
+      btn.addEventListener('click', function() { toggleAdmin(user.id, !user.is_admin, btn); });
       li.appendChild(btn);
 
       usersList.appendChild(li);
     });
   }
 
-  async function toggleAdmin(id, isAdmin) {
+  function confirmRoleChange(id, isAdmin) {
+    var dialog = document.getElementById('role-dialog');
+    var action = isAdmin ? 'Grant admin access' : 'Revoke admin access';
+    document.getElementById('role-dialog-title').textContent = action;
+    document.getElementById('role-dialog-confirm').textContent = action;
+    U.setTechnicalText(document.getElementById('role-dialog-target'), id);
+    dialog.returnValue = '';
+    return new Promise(function(resolve) {
+      dialog.addEventListener('close', function() { resolve(dialog.returnValue === 'confirm'); }, { once: true });
+      dialog.showModal();
+    });
+  }
+
+  async function toggleAdmin(id, isAdmin, button) {
+    if (!await confirmRoleChange(id, isAdmin)) return;
+    button.disabled = true;
+    U.showMsg(usersMsg, 'Saving role change…', 'info');
     try {
       var resp = await fetch('/api/users/' + encodeURIComponent(id), {
         method: 'PATCH',
         headers: U.authHeaders(),
         body: JSON.stringify({ is_admin: isAdmin })
       });
-      if (resp.status === 403) {
-        var err = await resp.json();
-        alert(err.error || 'Forbidden');
-        return;
-      }
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      U.showMsg(usersMsg, 'Role change saved.', 'success');
       loadUsers();
-    } catch (_) {}
+    } catch (err) {
+      U.showMsg(usersMsg, 'Role change could not be confirmed. Reload to check the saved role before retrying. ' + err.message, 'error');
+    } finally { button.disabled = false; }
   }
 
   U.authGate(loadUsers, { requireAdmin: true });

@@ -207,7 +207,7 @@ func (a *apiHandler) isAdmin(sess *store.Session) bool {
 // handleWhoami returns the admin status for the current session.
 func (a *apiHandler) handleWhoami(w http.ResponseWriter, sess *store.Session) {
 	isAdmin, _ := a.store.IsAdmin(sess.CredentialID)
-	writeJSON(w, http.StatusOK, map[string]bool{"is_admin": isAdmin})
+	writeJSON(w, http.StatusOK, map[string]any{"is_admin": isAdmin, "credential_id": sess.CredentialID})
 }
 
 type errorResponse struct {

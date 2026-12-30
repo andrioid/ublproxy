@@ -32,7 +32,7 @@ async function refresh(body, ok = true) {
   const button = elements.get('btn-refresh-subs');
   await button.click();
   assert.equal(button.disabled, false);
-  assert.equal(button.textContent, 'Refresh All');
+  assert.equal(button.textContent, 'Refresh all');
   return messages.at(-1);
 }
 

@@ -51,6 +51,15 @@ functional:
       ONB-02: be led to setup when I join a network that intercepts traffic; so that I learn why secure sites fail and how to fix it.
       ONB-03: create an account with only a passkey, without a username, password or approval; so that being on the network is all the permission I need.
       ONB-04: avoid repeated setup prompts across restarts for up to 24 hours after successful intercepted HTTPS from my IP address; so that restarting the proxy does not interrupt a device already set up.
+  portal:
+    As a guest, I can:
+      POR-01: find device setup and understand that network defaults need no account without assuming this device is filtered just because the portal opens; so that I can start with an accurate understanding of my connection.
+    As a user, I can:
+      POR-02: distinguish personal settings from network totals and reach only actions available to my role; so that I understand what applies to me and whom a change affects.
+      POR-03: distinguish pending, saved, failed, empty and stale information and retry failed operations without losing my sign-in to a temporary session-check failure; so that I can tell whether a change or connection check succeeded.
+      POR-04: understand common rule effects and suggested list coverage before saving while retaining the exact rule text; so that I can make informed filtering choices.
+    As an admin, I can:
+      POR-05: identify my own account and understand the target and consequence before changing another account's role without being offered self-revocation; so that I can manage access deliberately.
   deployment:
     As an operator, I can:
       DEP-01: filter a whole network segment without configuring proxy settings on each device; so that apps that ignore proxy settings are covered too.
@@ -93,6 +102,9 @@ non_functional:
     REL-01: loading every network-wide list is attempted before any traffic is accepted; so that nothing goes unfiltered during startup, yet an unreachable list doesn't take the network down.
     REL-02: a filter list that can't be downloaded falls back to its last good copy; so that an outage at the list's host doesn't turn off filtering.
     REL-03: a blocking filter that uses an option ublproxy can't apply is skipped rather than enforced without that option; so that a rule meant to edit or narrow traffic never blocks more than its list intended.
+  portal_accessibility:
+    POR-06: the existing portal remains usable by keyboard and at 320 and 390 CSS pixels with named controls, persistent field labels, visible focus and readable dense details; so that small screens and assistive navigation do not prevent management tasks.
+    POR-07: the portal and device setup use the project's dark visual brand with green and cyan accents and sufficient contrast for primary and secondary text, focus and status messages; so that its screens form a coherent and legible experience.
   maintainability:
     MNT-01: third-party dependencies are pure Go and added only when the standard library falls short; so that a proxy that sees decrypted traffic depends on as little outside code as possible.
 
@@ -120,3 +132,4 @@ docs:
   QUICK_START.md: setup, modes, rule precedence, passthrough timings and options — read before changing behaviour that users configure.
   ADBLOCK_SYNTAX.md: which filter syntax is supported, how request types are detected and what is out of scope — read before changing filtering.
   CONTRIBUTING.md: building, testing, project structure and code style — read before changing code.
+  PORTAL.md: portal scope, interaction states, visual decisions and local fixture review — read before changing the existing portal.

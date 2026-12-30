@@ -288,7 +288,12 @@ Every download is scanned completely using the same line-length limits as `RuleS
 
 `POST /api/subscriptions/refresh` returns counts (`refreshed`, `failed`, `superseded`) and a `results` array containing each URL's `status` (`refreshed`, `failed` or `superseded`), `cachedFallback` boolean and optional `error`. `cachedFallback` is true only for a failed list with a usable persisted copy. HTTP 200 uses aggregate `status: "ok"` for complete success (including an empty enabled list), `"partial"` for mixed outcomes, or `"superseded"` when all results were replaced by newer refreshes. When every attempted list fails, HTTP 502 returns `status: "failed"` with the same per-list details, even if some lists can fall back to cache. HTTP 500 is reserved for failure to list subscriptions. The portal displays these details, including on HTTP 502, rather than claiming all lists refreshed.
 
-Run the portal handler regression tests with `node --test static/subscriptions.test.mjs` (Node 24). They exercise the actual inline handler with stubbed fetch and DOM boundaries, and run in the CI `portal` job.
+Run the portal handler regression tests with `node --test static/*.test.mjs` (Node 24). They exercise the actual inline handler with stubbed fetch and DOM boundaries, and run in the CI `portal` job.
+
+The portal review script uses local API fixtures and the actual embedded HTML,
+CSS and JavaScript. See [PORTAL.md](PORTAL.md) for the viewport/role/state matrix,
+accessibility checks, Go-rendered setup fixtures, settled-transition captures and review limitations. It writes all screenshots and
+accessibility evidence under `tmp/portal-review/`.
 
 ## Website images
 
@@ -371,6 +376,12 @@ graph TB
 | `internal/webauthn/` | Minimal WebAuthn server (ES256/P-256 with "none" attestation) |
 | `internal/mobileconfig/` | Apple .mobileconfig profile generation |
 | `static/` | Embedded HTML, CSS, JS for portal UI and setup wizard |
+
+## Brand design
+
+Read [the brand design contract](PORTAL.md#brand-design) before changing portal
+or setup visuals. It links the shared identity to the portal's typography,
+contrast, accent roles and control treatment.
 
 ## Code style
 

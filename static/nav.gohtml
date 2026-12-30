@@ -1,16 +1,27 @@
 {{ define "nav" }}
-<nav class="nav">
+<nav class="nav" aria-label="Main navigation">
   <a href="/" class="nav-brand">ublproxy</a>
-  <ul class="nav-links">
-    <li><a href="/" class="nav-link">Dashboard</a></li>
-    <li><a href="/rules" class="nav-link" data-auth>Rules</a></li>
-    <li><a href="/subscriptions" class="nav-link" data-auth>Subscriptions</a></li>
-    <li><a href="/activity" class="nav-link" data-admin>Activity</a></li>
-    <li><a href="/users" class="nav-link" data-admin>Users</a></li>
-  </ul>
-  <div class="nav-right">
-    <span class="nav-status" id="nav-status">Checking&hellip;</span>
-    <a href="#" class="btn btn-ghost btn-sm hidden" id="nav-logout">Sign out</a>
+  <span class="nav-current" id="nav-current">Dashboard</span>
+  <button class="btn btn-secondary nav-menu" id="nav-menu" aria-expanded="false" aria-controls="nav-destinations">Menu</button>
+  <div class="nav-destinations" id="nav-destinations">
+    <ul class="nav-links">
+      <li><a href="/" class="nav-link">Dashboard</a></li>
+      <li class="hidden" data-auth><a href="/rules" class="nav-link hidden" data-auth>Rules</a></li>
+      <li class="hidden" data-auth><a href="/subscriptions" class="nav-link hidden" data-auth>Subscriptions</a></li>
+      <li class="hidden" data-admin><a href="/activity" class="nav-link hidden" data-admin>Activity</a></li>
+      <li class="hidden" data-admin><a href="/users" class="nav-link hidden" data-admin>Users</a></li>
+    </ul>
+    <div class="nav-right">
+      <span class="nav-status" id="nav-status">Checking…</span>
+      <a href="#" class="btn btn-ghost btn-sm hidden" id="nav-logout">Sign out</a>
+    </div>
   </div>
 </nav>
+{{ end }}
+{{ define "session-error" }}
+<section id="session-error" class="card session-error hidden" role="status">
+  <h1 class="page-title">Session check unavailable</h1>
+  <p class="page-subtitle">Your sign-in is preserved. Try checking your session again.</p>
+  <div class="card-actions"><button id="session-retry" class="btn btn-secondary">Retry session check</button></div>
+</section>
 {{ end }}

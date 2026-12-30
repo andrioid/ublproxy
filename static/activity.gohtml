@@ -6,13 +6,14 @@
 <title>Activity - ublproxy</title>
 <link rel="stylesheet" href="/static/shared.css">
 </head>
-<body>
+<body class="portal-ui">
 {{ template "nav" }}
 
 <main class="main">
+  {{ template "session-error" }}
   <div id="unauth-view" class="hidden">
     <div class="card auth-card">
-      <p class="page-subtitle">You need to <a href="/" style="color:var(--color-primary)">sign in</a> to view activity.</p>
+      <p class="page-subtitle">You need to <a href="/">sign in</a> to view activity.</p>
     </div>
   </div>
 
@@ -24,20 +25,28 @@
 
   <div id="auth-view" class="hidden">
     <div class="page-header">
+      <p class="eyebrow">Network administration</p>
       <h1 class="page-title">Activity</h1>
-      <p class="page-subtitle">Recent proxy events. Auto-refreshes every 5 seconds.</p>
+      <p class="page-subtitle">Network activity · Latest 200 events from a rolling buffer of up to 1,000 network events. Refreshes every 5 seconds; this is not a time window.</p>
     </div>
 
+    <div class="activity-toolbar">
     <div class="filter-bar" id="filter-bar">
-      <button class="filter-btn active" data-filter="all">All</button>
-      <button class="filter-btn" data-filter="blocked">Blocked</button>
-      <button class="filter-btn" data-filter="passthrough">Passthrough</button>
-      <button class="filter-btn" data-filter="element-hidden">Element Hidden</button>
+      <button class="filter-btn active" aria-pressed="true" data-filter="all">All</button>
+      <button class="filter-btn" aria-pressed="false" data-filter="blocked">Blocked</button>
+      <button class="filter-btn" aria-pressed="false" data-filter="passthrough">Passthrough</button>
+      <button class="filter-btn" aria-pressed="false" data-filter="element-hidden">Element hidden</button>
+    </div>
+
+    <div class="activity-refresh">
+      <div class="msg" id="load-msg" role="status">Loading…</div>
+      <button class="btn btn-secondary btn-sm hidden" id="load-retry">Retry loading</button>
+    </div>
     </div>
 
     <div class="card">
       <ul class="item-list" id="activity-list"></ul>
-      <div class="empty-state" id="activity-empty">No activity yet. Browse the web through the proxy to see events here.</div>
+      <div class="empty-state hidden" id="activity-empty">No activity yet. Browse the web through the proxy to see events here.</div>
     </div>
   </div>
 </main>
@@ -54,6 +63,10 @@
   var refreshTimer = null;
   var allEntries = [];
 
+  var loadMsg = document.getElementById('load-msg');
+  var loadRetry = document.getElementById('load-retry');
+  loadRetry.addEventListener('click', loadActivity);
+
   async function loadActivity() {
     try {
       var resp = await fetch('/api/activity?limit=200', { headers: U.authHeaders() });
@@ -63,10 +76,16 @@
         if (refreshTimer) clearInterval(refreshTimer);
         return;
       }
-      if (!resp.ok) return;
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
       allEntries = await resp.json();
       renderActivity();
-    } catch (_) {}
+      U.showMsg(loadMsg, 'Updated ' + new Date().toLocaleTimeString() + ' · Refreshes every 5 seconds', 'muted');
+      U.hide(loadRetry);
+      return;
+    } catch (err) {
+      U.showMsg(loadMsg, 'Could not load or refresh data. Displayed entries may be stale. ' + err.message, 'error');
+      U.show(loadRetry);
+    }
   }
 
   function renderActivity() {
@@ -99,12 +118,12 @@
 
       var detail = document.createElement('div');
       detail.className = 'activity-detail';
-      detail.textContent = entry.url || entry.host;
+      U.setTechnicalText(detail, entry.url || entry.host);
 
       if (entry.rule) {
         var ruleEl = document.createElement('div');
         ruleEl.className = 'activity-rule';
-        ruleEl.textContent = entry.rule;
+        U.setTechnicalText(ruleEl, entry.rule);
         detail.appendChild(ruleEl);
       }
 
@@ -139,8 +158,9 @@
   // Filter buttons
   document.querySelectorAll('.filter-btn').forEach(function(btn) {
     btn.addEventListener('click', function() {
-      document.querySelectorAll('.filter-btn').forEach(function(b) { b.classList.remove('active'); });
+      document.querySelectorAll('.filter-btn').forEach(function(b) { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
       btn.classList.add('active');
+      btn.setAttribute('aria-pressed', 'true');
       activeFilter = btn.dataset.filter;
       renderActivity();
     });
