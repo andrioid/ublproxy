@@ -107,34 +107,34 @@ graph TB
 
 ## HTTP/3 and QUIC
 
-ublproxy filters HTTP/HTTPS over TCP. HTTP/3 is HTTP over QUIC, which uses UDP; ublproxy does not terminate, intercept, or proxy QUIC and has no UDP proxy mode. HTTP/2 support for intercepted HTTPS is separate work and also runs over TCP, so it does not change how QUIC is handled.
+ublproxy filters HTTP/HTTPS over TCP. HTTP/3 is HTTP over QUIC, which uses UDP; ublproxy does not terminate, intercept, or proxy QUIC and has no UDP proxy mode. HTTP/2 also runs over TCP, so the HTTP version used over intercepted TCP does not change how QUIC is handled.
 
 ### Transparent proxy mode
 
-The transparent firewall examples redirect TCP ports 80 and 443 only. UDP 443/QUIC is not redirected to ublproxy, so an HTTP/3-capable client can connect directly to the origin and bypass filtering. Each firewall example below includes an optional, opt-in UDP 443 reject snippet scoped to the VLAN or interface. Where the firewall can return an ICMP error, this may encourage a client to use filtered TCP; it is best effort, not a guarantee, and fallback behavior or timing depends on the client.
+The transparent firewall examples redirect TCP ports 80 and 443 only. UDP 443/QUIC is not redirected to ublproxy, so an HTTP/3-capable client can connect directly to the origin and bypass filtering. The iptables, nftables, and pf examples below each include a separate, optional, opt-in UDP 443 reject snippet scoped to the VLAN or interface. Where the firewall can return an ICMP error, this may encourage a client to use filtered TCP; it is best effort, not a guarantee, and fallback behavior or timing depends on the client.
 
 The optional rules have limitations:
 
 - They match only destination UDP port 443. HTTP/3 servers can advertise alternate UDP ports (for example through `Alt-Svc` or HTTPS DNS records), and traffic on those alternate ports is not covered.
 - They match all UDP 443 traffic from the scoped interface or VLAN, not only QUIC. This can affect unrelated UDP 443 traffic, such as some WebRTC or other application flows.
 - Clients or apps that require QUIC, or that do not retry over TCP after a block, may fail when UDP 443 is rejected.
-- The optional UDP 443 rules are IPv4 only (`iptables`, nftables `table ip`, and `pf` with `inet`), matching ublproxy's default `--addr 0.0.0.0` IPv4 listener. IPv6 is not covered unless you add equivalent `ip6tables`, nftables `table ip6`/`inet`, or `pf` `inet6` rules and configure IPv6 listeners and redirection.
+- The optional UDP 443 rules are IPv4 only: the iptables and nftables snippets match IPv4 (the nftables rule uses an `ip protocol udp` match so it stays IPv4-only even in an `inet` chain), and the pf rule is scoped with `inet`. IPv6 is not covered by these snippets; add equivalent `ip6tables`, nftables `table ip6`/IPv6-only rules, or `pf` `inet6` rules and ensure IPv6 redirection and listeners are configured.
 - `REJECT`/`block return` only sends an error where the firewall supports it. For example, pf notes that ICMP return options have no effect when operating as a bridge; a silent drop may be used instead, without any timing guarantee.
 
 ### Explicit proxy mode
 
-Clients that honor the HTTP or HTTPS proxy send HTTPS through a TCP `CONNECT` tunnel, which ublproxy filters. ublproxy has no UDP proxy or QUIC support, so apps that ignore proxy settings or send QUIC directly to an origin bypass filtering. The same limitation applies to HTTP/3-capable apps unless they are covered by transparent firewall handling.
+Clients that honor the proxy send ordinary HTTP requests to it and HTTPS through a TCP `CONNECT` tunnel, both of which ublproxy filters. ublproxy has no UDP proxy or QUIC support, so apps that ignore proxy settings or send QUIC directly to an origin bypass filtering. The same limitation applies to HTTP/3-capable apps unless they are covered by transparent firewall handling.
 
 ### DNS resolver only
 
-The built-in DNS resolver blocks at hostname lookup, independently of transport or HTTP version. Blocked hostnames are null-routed (A/AAAA and other query types) before a device starts TCP or QUIC, so HTTP/3 to blocked hosts is blocked when the device uses this resolver. Allowed hosts are forwarded without HTTP-layer filtering; URL-path blocking, cosmetic filtering, and scriptlets require the proxy. Clients that bypass the configured resolver or use another resolver are not covered.
+The built-in DNS resolver must be enabled with `--dns-port` (the default `0` disables it) and only affects fresh DNS lookups sent to that resolver. For a blocked hostname it returns an authoritative answer: `0.0.0.0` for A, `::` for AAAA, and an empty authoritative answer for other query types. This is independent of transport or HTTP version, so a fresh blocked lookup can prevent a client from starting TCP or QUIC. Cached answers (including browser, OS, and upstream caches), existing connections, and clients using another resolver are not covered. Allowed hosts are forwarded without HTTP-layer filtering; URL-path blocking, cosmetic filtering, and scriptlets require the proxy.
 
 ### Local evidence
 
 A local single-host probe in this repository (Linux, Chromium 157, fresh profile, runtime host mapping, self-signed test origin) observed:
 
 - With no proxy, Chromium sent QUIC UDP packets to the origin only when the test certificate's SPKI was explicitly allowlisted for the test; `--ignore-certificate-errors` alone did not produce QUIC traffic.
-- With an explicit HTTP proxy or an explicit HTTPS proxy (`CONNECT`) configured, the same test origin loaded over TCP through the proxy and no QUIC UDP packets reached the origin.
+- With an explicit proxy (HTTP or HTTPS transport to the proxy) configured, the same HTTPS test origin loaded over TCP through the proxy via CONNECT and no QUIC UDP packets reached the origin.
 - A local ublproxy binary started in explicit mode with the optional DNS resolver listened on TCP HTTP/HTTPS ports and UDP only for DNS; it had no UDP listener on the HTTPS port.
 
 This is local evidence for that test setup only. It does not establish behavior for other browsers, OS versions, profiles, mobile devices, non-browser apps, or networks, and normal browser CA trust for QUIC was not verified.
@@ -198,7 +198,7 @@ The setup page at `http://<host>:<http-port>/` provides a PAC (Proxy Auto-Config
 
 Alternatively, set `https://<host>:<https-port>` as an HTTPS proxy manually.
 
-Explicit proxy filtering covers HTTP/HTTPS sent through the proxy over TCP `CONNECT`. QUIC/HTTP/3 is not proxied; apps that ignore proxy settings or use QUIC directly are not filtered. See [HTTP/3 and QUIC](#http3-and-quic).
+Explicit proxy filtering covers ordinary HTTP sent to the proxy and HTTPS sent through TCP `CONNECT` tunnels. QUIC/HTTP/3 is not proxied; apps that ignore proxy settings or use QUIC directly are not filtered. See [HTTP/3 and QUIC](#http3-and-quic).
 
 ### Mobile devices (iOS / Android)
 
@@ -424,7 +424,11 @@ iptables -t nat -A PREROUTING -i br-vlan10 -p tcp --dport 443 \
 
 # Exclude proxy's own outbound traffic from redirection (prevents loops)
 iptables -t nat -A OUTPUT -m owner --uid-owner $PROXY_UID -j RETURN
+```
 
+Optionally, reject IPv4 UDP 443 from the VLAN to encourage TCP fallback. This is a separate opt-in rule: copying the required TCP redirect block above does not reject UDP. It matches all UDP 443 from the VLAN, not only QUIC; place it before permissive FORWARD rules:
+
+```bash
 # Optional (opt-in): reject IPv4 UDP 443 from the VLAN to encourage TCP fallback.
 # Matches all UDP 443 from the VLAN, not only QUIC; place before permissive FORWARD rules.
 iptables -I FORWARD 1 -i br-vlan10 -p udp --dport 443 \
@@ -433,7 +437,7 @@ iptables -I FORWARD 1 -i br-vlan10 -p udp --dport 443 \
 
 ### Firewall setup (Linux, nftables)
 
-```bash
+```nft
 table ip nat {
   chain prerouting {
     type nat hook prerouting priority dstnat;
@@ -452,17 +456,12 @@ table ip nat {
 }
 ```
 
-Optionally, reject IPv4 UDP 443 from the VLAN in a filter forward chain so clients that fall back use filtered TCP. Place the rule before permissive forward rules, or merge it into an existing forward chain:
+Optionally, add an IPv4 UDP 443 reject rule to an existing filter `forward` chain before permissive rules. This is a rule snippet only: do not create a new table or chain with a permissive policy, and do not replace an existing default-drop policy. The `ip protocol udp` match keeps the rule IPv4-specific even if the existing chain belongs to an `inet` table; it matches all UDP 443 from the VLAN, not only QUIC:
 
-```bash
-table ip filter {
-  chain forward {
-    type filter hook forward priority filter; policy accept;
-
-    # Optional (opt-in): IPv4 only; matches all UDP 443 from the VLAN, not only QUIC.
-    iifname "br-vlan10" udp dport 443 reject with icmp type port-unreachable
-  }
-}
+```nft
+# Optional (opt-in): add to an existing forward chain before permissive rules.
+# IPv4-only via `ip protocol udp` (including in an inet chain); all UDP 443 from the VLAN, not only QUIC.
+iifname "br-vlan10" ip protocol udp udp dport 443 reject with icmp type port-unreachable
 ```
 
 ### Firewall setup (macOS, pf)
@@ -473,7 +472,7 @@ rdr on en0 proto tcp from any to any port 80 -> 127.0.0.1 port 8080
 rdr on en0 proto tcp from any to any port 443 -> 127.0.0.1 port 8443
 ```
 
-Optionally, reject IPv4 UDP 443 from the LAN interface so HTTP/3 clients fall back to filtered TCP. `block return` sends an ICMP unreachable response for UDP, and `quick` makes this rule final even if later `pass` rules match:
+Optionally, reject IPv4 UDP 443 from the LAN interface to encourage HTTP/3 clients to retry over filtered TCP; fallback is not guaranteed and depends on the client. `block return` sends an ICMP unreachable response for UDP, and `quick` makes this rule final even if later `pass` rules match:
 
 ```
 # Optional (opt-in): IPv4 only; matches all UDP 443 arriving on en0, not only QUIC.
@@ -535,20 +534,20 @@ A device without the CA certificate also rejects the proxy's certificate, so hos
 
 ## DNS resolver
 
-For devices that can't install a CA certificate — smart TVs, game consoles, IoT devices — ublproxy can run a built-in DNS resolver that null-routes blocked hostnames.
+For devices that can't install a CA certificate — smart TVs, game consoles, IoT devices — ublproxy can run a built-in DNS resolver when `--dns-port` is set. The default `0` disables it.
 
 ```bash
 ./ublproxy --dns-port 53 \
   --blocklist https://easylist.to/easylist/easylist.txt
 ```
 
-When a DNS query arrives for a blocked hostname, the resolver responds with `0.0.0.0` (A) or `::` (AAAA). All other queries are forwarded to the upstream resolver (default: `1.1.1.1:53`, configurable with `--dns-upstream`).
+When a fresh DNS query arrives for a blocked hostname, the resolver returns an authoritative answer: A queries get `0.0.0.0`, AAAA queries get `::`, and other query types get an empty authoritative answer. Queries for other hostnames are forwarded to the upstream resolver (default: `1.1.1.1:53`, configurable with `--dns-upstream`). Cached answers (in browsers, operating systems, or other DNS caches) and existing connections are not updated; clients using another resolver are not covered.
 
 ### What it covers
 
 The DNS resolver only applies **host-level rules** from your blocklists — entries like `||ads.example.com^` or `0.0.0.0 tracker.example.net`. URL-path blocking, cosmetic filtering, scriptlet injection, and `$removeparam` require the full HTTP proxy.
 
-Host-level blocking is independent of transport and HTTP version: a blocked hostname is null-routed before the device starts TCP or QUIC, so HTTP/3 to blocked hosts is also blocked when the device uses this resolver. Allowed hosts are forwarded without HTTP-layer filtering, and clients that bypass the configured resolver are not covered.
+Host-level blocking is independent of transport and HTTP version: a fresh blocked lookup can prevent the device from starting TCP or QUIC, so HTTP/3 to blocked hosts is also blocked when the device uses this resolver. Cached answers and clients that bypass the configured resolver are not covered. Allowed hosts are forwarded without HTTP-layer filtering.
 
 ### Per-user rules
 
@@ -593,6 +592,6 @@ All flags can also be set via environment variables. Environment variables take 
 | `--db` | `UBLPROXY_DB` | `~/.ublproxy/ublproxy.db` | Path to SQLite database |
 | `--blocklist` | `UBLPROXY_BLOCKLIST` | *(none)* | Path or URL to a blocklist file (repeatable, comma-separated in env var) |
 | `--transparent` | `UBLPROXY_TRANSPARENT` | `false` | Run in transparent proxy mode (intercept redirected traffic) |
-| `--dns-port` | `UBLPROXY_DNS_PORT` | `0` (disabled) | DNS resolver port for host-level blocking |
+| `--dns-port` | `UBLPROXY_DNS_PORT` | `0` (disabled) | DNS resolver port for host-level blocking (0 disables) |
 | `--dns-upstream` | `UBLPROXY_DNS_UPSTREAM` | `1.1.1.1:53` | Upstream DNS resolver address |
 | `--log-level` | `UBLPROXY_LOG_LEVEL` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`. Use `debug` to log all proxied requests. |

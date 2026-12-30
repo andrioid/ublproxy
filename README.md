@@ -47,7 +47,7 @@ graph LR
 
 ### DNS resolver (`--dns-port`)
 
-For devices that can't install a CA certificate. Blocked hostnames return `0.0.0.0`, everything else is forwarded upstream.
+For devices that can't install a CA certificate. When configured (`--dns-port`; `0`, the default, disables it), fresh queries for blocked hostnames get `0.0.0.0` for A, `::` for AAAA, and an empty authoritative answer for other query types; queries for other hostnames are forwarded upstream. Cached answers and clients not using this resolver are outside its control.
 
 ```mermaid
 graph LR
@@ -101,7 +101,7 @@ Deploy on a VLAN with firewall rules to intercept TCP HTTP/HTTPS traffic automat
 
 ### DNS resolver
 
-Built-in DNS resolver for devices that can't install a CA certificate — smart TVs, game consoles, IoT devices. Queries for blocked hostnames return `0.0.0.0` / `::`, everything else is forwarded to an upstream resolver. Uses the same blocklists and per-user rules as the proxy (matched by client IP). Enable with `--dns-port 53`.
+Built-in DNS resolver for devices that can't install a CA certificate — smart TVs, game consoles, IoT devices. Fresh queries for blocked hostnames receive `0.0.0.0` (A), `::` (AAAA), or an empty authoritative answer for other query types; queries for other hostnames are forwarded to an upstream resolver. Uses the same blocklists and per-user rules as the proxy (matched by client IP). Enable with `--dns-port 53`; the default `0` disables it. Cached answers and clients using another resolver are not covered.
 
 ## Filter syntax support
 
@@ -125,13 +125,13 @@ It's important to be aware, that by using this solution, you're essentially decr
 
 ## HTTP/3 and QUIC
 
-ublproxy intercepts HTTPS over TCP (HTTP/2 support for intercepted HTTPS is separate work and also uses TCP). **HTTP/3 runs over QUIC on UDP**, and ublproxy has no UDP proxy mode and does not terminate or inspect QUIC. Coverage therefore depends on the deployment mode and client behavior:
+ublproxy intercepts HTTPS over TCP; HTTP/2 also runs over TCP, so the HTTP version used over intercepted TCP does not change how QUIC is handled. **HTTP/3 runs over QUIC on UDP**, and ublproxy has no UDP proxy mode and does not terminate or inspect QUIC. Coverage therefore depends on the deployment mode and client behavior:
 
 - **Transparent proxy mode**: The firewall rules redirect TCP ports 80 and 443 only. Without additional firewall handling, UDP 443/QUIC is not redirected to ublproxy and HTTP/3-capable clients can bypass filtering. Optional, opt-in firewall reject rules for UDP 443 are shown in [QUICK_START.md](QUICK_START.md#http3-and-quic). They only cover UDP port 443 (not alternate HTTP/3 ports advertised through Alt-Svc or HTTPS DNS records), also affect unrelated UDP 443 traffic, and work only where the firewall can send an ICMP error. Clients are not guaranteed to fall back to TCP, QUIC-only clients may fail, and fallback behavior or timing is client-dependent; no timing is guaranteed.
-- **Explicit proxy mode**: Browsers and apps that honor the HTTP/HTTPS proxy send intercepted HTTPS over TCP CONNECT, which ublproxy filters. Apps that ignore proxy settings, or send QUIC directly to an origin, are not filtered. ublproxy does not proxy UDP/QUIC in this mode.
-- **DNS resolver only (`--dns-port`)**: Blocking happens at hostname lookup, so it is independent of transport: blocked hostnames are null-routed before TCP or QUIC starts. Allowed hosts receive no URL, cosmetic, or scriptlet filtering from DNS mode. Clients that bypass the configured resolver are outside ublproxy's coverage.
+- **Explicit proxy mode**: Browsers and apps that honor the proxy send ordinary HTTP requests directly to the proxy and intercepted HTTPS through TCP CONNECT tunnels; ublproxy filters both. Apps that ignore proxy settings, or send QUIC directly to an origin, are not filtered. ublproxy does not proxy UDP/QUIC in this mode.
+- **DNS resolver only (`--dns-port`, `0` disables)**: Host-level blocking applies only to fresh DNS lookups that reach the configured resolver; cached answers (including browser, OS, and upstream caches), existing connections, and clients using another resolver are not updated. For a blocked hostname, the resolver returns an authoritative answer: `0.0.0.0` for A, `::` for AAAA, and an empty authoritative answer for other query types. Because this happens at hostname lookup, a fresh blocked lookup can prevent the client from starting TCP or QUIC, but DNS mode provides no URL, cosmetic, or scriptlet filtering for allowed hosts.
 
-**Local evidence vs. general guidance:** In a local single-host Chromium 157 test on Linux (fresh profile, self-signed origin advertising HTTP/3), direct browsing caused Chromium to send QUIC UDP packets only when the test certificate's public key was explicitly trusted; with an explicit HTTP or HTTPS proxy configured, the same origin was reached via TCP CONNECT and no QUIC UDP packets arrived at the origin. That is evidence for that test setup only, not a guarantee for other browsers, platforms, apps, or networks; normal browser CA trust for QUIC and other clients were not verified. General guidance is based on HTTP/3 using UDP and [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114.html)'s expectation that clients attempt TCP-based HTTP when QUIC/UDP fails, together with the IPv4/IPv6 scope of the firewall examples in [QUICK_START.md](QUICK_START.md#http3-and-quic).
+**Local evidence vs. general guidance:** In a local single-host Chromium 157 test on Linux (fresh profile, self-signed origin advertising HTTP/3), direct browsing caused Chromium to send QUIC UDP packets only when the test certificate's public key was explicitly trusted; with an explicit proxy (HTTP or HTTPS to the proxy) configured, the same HTTPS origin was reached via TCP CONNECT and no QUIC UDP packets arrived at the origin. That is evidence for that test setup only, not a guarantee for other browsers, platforms, apps, or networks; normal browser CA trust for QUIC and other clients were not verified. General guidance is based on HTTP/3 using UDP and [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114.html)'s expectation that clients attempt TCP-based HTTP when QUIC/UDP fails, together with the IPv4/IPv6 scope of the firewall examples in [QUICK_START.md](QUICK_START.md#http3-and-quic).
 
 ## Comparison with DNS-based blockers
 
@@ -151,14 +151,14 @@ Solutions like [Pi-hole](https://pi-hole.net/) and [AdGuard Home](https://github
 - **Certificate-pinned apps**: Some apps (banking, security) use certificate pinning and will reject the proxy's MITM certificates. When an app rejects the certificate, the proxy automatically switches that device to passthrough for that host for an hour. The first connection fails, and the app's next attempt works. Apps that drop the connection without a TLS alert need three failures within 10 minutes, or just one within 24 hours of the last switch to passthrough, unless an intercepted connection to that host has succeeded since passthrough ended. Devices are told apart by IP address. While passthrough is active, nothing on that device is filtered for that host. Apps that check the certificate after the handshake aren't detected. You can also manually add passthrough rules (`@@||domain^`).
 - **Higher resource usage**: Decrypting, inspecting, and re-encrypting every HTTPS connection is more resource-intensive than responding to DNS queries.
 - **More complex setup**: Requires proxy configuration (PAC files or transparent mode with firewall rules) on top of CA certificate installation, compared to just changing a DNS server address.
-- **TCP-based HTTP(S) only**: ublproxy does not intercept non-HTTP traffic or HTTP/3 over QUIC — see [HTTP/3 and QUIC](#http3-and-quic). DNS blockers can block hostnames used by any protocol, provided clients use their resolver; they do not inspect arbitrary TCP/UDP traffic.
+- **TCP-based HTTP(S) only**: ublproxy does not intercept non-HTTP traffic or HTTP/3 over QUIC — see [HTTP/3 and QUIC](#http3-and-quic). DNS blockers can block fresh hostname lookups for any protocol, provided clients use their resolver and respect its answers; they do not inspect arbitrary TCP/UDP traffic.
 - **Proxy-unaware apps**: Apps that ignore system proxy settings—or send QUIC/UDP directly—won't be filtered unless transparent mode with firewall rules is configured.
 
 ### Complementary use
 
 These approaches aren't mutually exclusive. A DNS blocker can handle the bulk of known ad domains cheaply, while ublproxy handles the cases DNS blocking can't reach — same-origin ads, cosmetic filtering, and URL-path-specific rules.
 
-ublproxy also includes a built-in DNS resolver (`--dns-port`) that null-routes blocked hostnames for devices that can't install a CA certificate. This provides host-level blocking without needing a separate DNS blocker, though it only covers the host-level rules from your blocklists — URL-path blocking, cosmetic filtering, and scriptlet injection still require the proxy.
+ublproxy also includes a built-in DNS resolver (`--dns-port`, disabled when `0`) that answers fresh queries for blocked hostnames with `0.0.0.0` (A), `::` (AAAA), or an empty authoritative answer for other query types. This provides host-level blocking for fresh lookups without needing a separate DNS blocker; cached answers and clients not using the resolver are not covered, and URL-path blocking, cosmetic filtering, and scriptlet injection still require the proxy.
 
 ## Comparison with other filtering proxies
 
