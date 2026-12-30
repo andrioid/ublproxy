@@ -1,6 +1,10 @@
 package main
 
-import "ublproxy/internal/blocklist"
+import (
+	"slices"
+
+	"ublproxy/internal/blocklist"
+)
 
 // selectorIndex numbers the element hiding selectors of one list, in list
 // order, by the class and id tokens a page must contain for them to match.
@@ -26,6 +30,37 @@ type selectorIndex struct {
 type indexedSelector struct {
 	text string
 	need int32
+}
+
+// prepareRuleSet builds a rule set's derived element hiding data before
+// it is published, so no response pays for it.
+func prepareRuleSet(rs *blocklist.RuleSet) {
+	rs.PrepareElementHiding()
+	ruleSelectors(rs)
+}
+
+// selectors is a set of selectors that stays a list while short.
+type selectors struct {
+	list []string
+	set  map[string]bool
+}
+
+func selectorSet(list []string) selectors {
+	if len(list) <= 8 {
+		return selectors{list: list}
+	}
+	set := make(map[string]bool, len(list))
+	for _, sel := range list {
+		set[sel] = true
+	}
+	return selectors{set: set}
+}
+
+func (s selectors) has(sel string) bool {
+	if s.set != nil {
+		return s.set[sel]
+	}
+	return slices.Contains(s.list, sel)
 }
 
 // ruleSelectors returns the index of rs's generic selectors, built when the

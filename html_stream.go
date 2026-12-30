@@ -114,13 +114,6 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 	credID := p.credentialForIP(clientIP)
 	userRS := p.getUserRules(credID)
 
-	var baselineEH, userEH *blocklist.ElementHiding
-	if baseline != nil {
-		baselineEH = baseline.ElementHidingForDomain(host)
-	}
-	if userRS != nil {
-		userEH = userRS.ElementHidingForDomain(host)
-	}
 	plan = &htmlPlan{p: p, host: host, clientIP: clientIP, credID: credID}
 	plan.strip = (baseline != nil && (baseline.HostCount() > 0 || baseline.RuleCount() > 0)) ||
 		(userRS != nil && (userRS.HostCount() > 0 || userRS.RuleCount() > 0))
@@ -128,10 +121,10 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 		baseline.ScriptletsForDomainWithExceptions(host, userRS),
 		userRS.ScriptletsForDomain(host),
 	)
-	if baselineEH != nil || userEH != nil {
+	if baseline.HasElementHiding() || userRS.HasElementHiding() {
 		pageURL := "https://" + host + "/"
 		cosmeticExc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
-		plan.addElementHiding(baseline, userRS, baselineEH, userEH, cosmeticExc)
+		plan.addElementHiding(baseline, userRS, cosmeticExc)
 	}
 	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+plan.selectors > 0}
 	if !plan.strip && !plan.kinds.script && !plan.kinds.style {
@@ -141,44 +134,38 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 }
 
 // addElementHiding adds the selectors mergeElementHidingSelectors would,
-// in its order. Generic selectors come from each rule set's derived index;
-// the site's exceptions only mask them. User #@# exceptions remove baseline
-// selectors; baseline exceptions never remove personal ones (RULE-04).
-func (plan *htmlPlan) addElementHiding(baseline, userRS *blocklist.RuleSet, baselineEH, userEH *blocklist.ElementHiding, exc blocklist.CosmeticFilter) {
+// in its order. Generic selectors come from each rule set's derived index,
+// which the site's exceptions only mask; the site's own selectors and
+// exceptions are selected from the rule sets' site lookups for this
+// response, and nothing about the site is kept. User #@# exceptions remove
+// baseline selectors; baseline exceptions never remove personal ones
+// (RULE-04).
+func (plan *htmlPlan) addElementHiding(baseline, userRS *blocklist.RuleSet, exc blocklist.CosmeticFilter) {
 	if exc&blocklist.CosmeticElemHide != 0 {
 		return
 	}
 	generic, specific := exc&blocklist.CosmeticGenericHide == 0, exc&blocklist.CosmeticSpecificHide == 0
-	if baselineEH != nil {
+	userSite := userRS.ElementHidingForSite(plan.host)
+	if baseline.HasElementHiding() {
+		site := baseline.ElementHidingForSite(plan.host)
 		if generic {
-			idx := ruleSelectors(baseline)
-			var own []string
-			// The domain's list already lacks the baseline's own exceptions:
-			// look for them only when it is shorter than the derived one.
-			if len(baselineEH.GenericSelectors) != idx.selectors {
-				own = baseline.ElementHideExceptionSelectors(plan.host)
-			}
-			plan.addDerived(idx, own, userRS.ElementHideExceptionSelectors(plan.host))
+			plan.addDerived(ruleSelectors(baseline), site.Excepted, userSite.Excepted)
 		}
 		if specific {
-			for _, sel := range baselineEH.SpecificSelectors {
-				if !userRS.IsElementHideExcepted(sel, plan.host) {
+			userExcepted := selectorSet(userSite.Excepted)
+			for _, sel := range site.Specific {
+				if !userExcepted.has(sel) {
 					plan.addSelector(sel)
 				}
 			}
 		}
 	}
-	if userEH != nil {
+	if userRS.HasElementHiding() {
 		if generic {
-			idx := ruleSelectors(userRS)
-			var own []string
-			if len(userEH.GenericSelectors) != idx.selectors {
-				own = userRS.ElementHideExceptionSelectors(plan.host)
-			}
-			plan.addDerived(idx, own)
+			plan.addDerived(ruleSelectors(userRS), userSite.Excepted)
 		}
 		if specific {
-			for _, sel := range userEH.SpecificSelectors {
+			for _, sel := range userSite.Specific {
 				plan.addSelector(sel)
 			}
 		}

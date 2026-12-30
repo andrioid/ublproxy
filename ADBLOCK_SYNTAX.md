@@ -151,7 +151,7 @@ A blocking rule with any option not listed in this document (for example `$repla
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Basic element hiding `##selector` | Supported | CSS injection with `display: none !important` |
-| Element hiding exceptions `#@#selector` | Supported | |
+| Element hiding exceptions `#@#selector` | Supported (site-specific) | `example.com#@#.ad` works. A generic `#@#.ad` with no domain is currently read as a comment (any line starting with `#` other than `##`) and has no effect. Personal rules saved for a site are scoped to it, so they are unaffected |
 | Domain-scoped (`example.com##.ad`) | Supported | Include/exclude with `~` negation |
 | Generic selectors (`##.ad-class`) | Supported | Pre-filtered by HTML class/ID token extraction |
 | Entity matching (`google.*##.ad`) | Supported | Via `domainMatchesOrIsSubdomain` |

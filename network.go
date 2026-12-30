@@ -179,7 +179,7 @@ func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 		}
 	}
 	// Derive selector data before publishing, so no response pays for it.
-	ruleSelectors(snapshot.rules)
+	prepareRuleSet(snapshot.rules)
 	p.networkMu.Lock()
 	defer p.networkMu.Unlock()
 	if p.networkGeneration != generation {

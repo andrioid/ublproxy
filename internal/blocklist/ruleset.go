@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -45,6 +46,8 @@ type RuleSet struct {
 	parseErrors      int      // count of rules that failed to compile
 	derivedOnce      sync.Once
 	derived          any // see Derived
+	elemSitesMu      sync.Mutex
+	elemSites        atomic.Pointer[elemHideSites] // nil until built, or after a hiding rule is added
 }
 
 func NewRuleSet() *RuleSet {
@@ -397,6 +400,7 @@ func (rs *RuleSet) AddLine(line string) {
 	if strings.Contains(line, "##") || strings.Contains(line, "#@#") {
 		if rule := parseElementHideRule(line); rule != nil {
 			rs.elemHideRules = append(rs.elemHideRules, rule)
+			rs.elemSites.Store(nil)
 			if rule.Exception {
 				rs.elemHideIdx.addException(rule)
 			}

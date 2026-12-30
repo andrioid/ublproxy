@@ -125,6 +125,9 @@ func selectorScenarios() []struct {
 		{"specifichide", "example.com", "owner", append([]string{"@@||example.com^$specifichide"}, common...), []string{"##.mine", "example.com##.ex"}},
 		{"complex site exception", "example.com", "guest", append([]string{`example.com#@#div[id^="gpt-slot"]`, "example.com#@#.a.b"}, common...), nil},
 		{"complex personal exception", "example.com", "owner", common, []string{`example.com#@#div[id^="gpt-slot"]`, "example.com#@#div.c", "example.com#@#.dup"}},
+		{"scoped forms", "sub.example.com", "owner", append([]string{"sub.example.com,~deep.sub.example.com##.c", "google.*,~google.de##.a.b", "~other.com##.z", "example.com#@#.y", "~sub.example.com#@#.dup"}, common...), []string{"sub.example.com#@#.z", "example.com##.mine", "~example.com##.ex"}},
+		{"entity site", "news.google.co.uk", "owner", append([]string{"google.*##.y", "news.google.*#@#.y", "google.*##.dup", "~google.de##.z"}, common...), []string{"google.*##.mine", "google.*#@#.z"}},
+		{"excluded subdomain", "deep.sub.example.com", "guest", append([]string{"sub.example.com,~deep.sub.example.com##.c", "example.com##.y"}, common...), nil},
 		{"elemhide", "example.com", "guest", append([]string{"@@||example.com^$elemhide"}, common...), nil},
 		{"personal only", "example.com", "owner", nil, []string{"##.promo-00001", "##.mine", "example.com#@#.mine"}},
 	}
@@ -428,4 +431,54 @@ func TestExceptionMaskSharedTokens(t *testing.T) {
 			}
 		}
 	}
+}
+
+// bytesAllocated counts the bytes f allocates.
+func bytesAllocated(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// siteScopedRules adds site-scoped selectors and exceptions to the 20,000
+// generic ones, as real lists have.
+func siteScopedRules() *blocklist.RuleSet {
+	var extra []string
+	for i := range 2000 {
+		extra = append(extra, fmt.Sprintf("site%05d.test,~www.site%05d.test##.scoped-%05d", i, i, i), fmt.Sprintf("site%05d.test#@#.promo-%05d", i, i))
+	}
+	return manySelectorRules(10000, extra...)
+}
+
+// #46 architect decision: a response on a site the proxy has not seen
+// before costs no more than one on a site it has, and no visited site is
+// retained by the rule sets.
+func TestHTMLRulesPerSiteCost(t *testing.T) {
+	p := selectorProxy(siteScopedRules(), []string{"site00001.test#@#.scoped-00001", "##.mine"})
+	p.htmlRules("warm.test", "owner")
+	for i, ip := range []string{"guest", "owner"} {
+		host := fmt.Sprintf("site%05d.test", 10+i)
+		if n := bytesAllocated(func() { p.htmlRules(host, ip) }); n > 192<<10 {
+			t.Errorf("%s: first response on a new site allocated %d KiB", ip, n>>10)
+		}
+	}
+	before := heapAfterGC()
+	for i := range 1000 {
+		p.htmlRules(fmt.Sprintf("site%05d.test", i), []string{"guest", "owner"}[i%2])
+	}
+	grown := int64(heapAfterGC()) - int64(before)
+	runtime.KeepAlive(p)
+	if grown > 256<<10 {
+		t.Errorf("rule sets grew by %d KiB after responses on 1,000 distinct sites", grown>>10)
+	}
+}
+
+func heapAfterGC() uint64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
 }

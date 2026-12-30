@@ -179,15 +179,27 @@ personal list or a new exception takes effect from the next response. A
 response's plan shares the index and applies that site's exceptions as a
 mask: the baseline's own `#@#` rules and the client's personal ones for
 baseline selectors, the personal rule set's own for personal selectors.
-Domain-specific selectors are still indexed per response. Order and
+A site's own selectors and exceptions come from site lookups the rule set
+builds at the same time (`RuleSet.ElementHidingForSite`): domain-scoped
+rules and exceptions keyed by each domain they include, or by label
+sequence for `entity.*` patterns, with exclude-only rules checked on every
+lookup. A response looks up its host and each parent domain, takes the
+candidate rules in rule order and confirms each with the rule's own domain
+test, so `~` exclusions, subdomains, entities and exception precedence are
+unchanged. These selectors are indexed per response. Nothing about a
+looked-up site is kept: rule sets used to cache each visited site's
+selectors and CSS, which grew with every site browsed.
+`ElementHidingForDomain` still builds a site's full stylesheet, for
+callers outside the response path, and keeps none of it. Order and
 duplicates are those of `mergeElementHidingSelectors`, which tests compare
 against. Each distinct exception is found through its token's selectors,
 unless those lists together outgrow the rule set's selectors (exceptions on
 selectors that share a class), when one pass over the selectors checks
 each against the exceptions instead, so masking costs at most one pass.
 Cost: loading a rule set takes longer and each one, personal ones included,
-retains its index: for the browser benchmark's `filter-simple` list (10,001
-cosmetic selectors), about 4.3 ms and 763 KiB. Per response, filtering no
+retains its index and site lookups: for the browser benchmark's
+`filter-simple` list (10,001 cosmetic selectors, none site-scoped), about
+5 ms and 763 KiB; site-scoped rules and exceptions add a little more. Per response, filtering no
 longer grows with the list's size, apart from one counter per selector for
 the page being filtered.
 
@@ -667,7 +679,7 @@ graph TB
 | `elemhide_inject.go` | Element hiding selector merging, CSS and scriptlet tags, and the buffered `applyElementHiding` |
 | `html_stream.go` | Streaming HTML filter: plans edits, holds undecided pages, strips embeds, injects CSS and scriptlets, re-encodes |
 | `chunk_buffer.go` | Buffer that grows without copying, for held pages and their replay |
-| `selector_index.go` | Per-rule-set index of generic hiding selectors, and per-response exception masks |
+| `selector_index.go` | Per-rule-set index of generic hiding selectors, and per-response exception masks (site lookups are in `internal/blocklist/elemhide.go`) |
 | `html_encoding.go` | Output encoding negotiation, wire-byte recording and representation headers |
 | `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |
