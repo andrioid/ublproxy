@@ -37,8 +37,8 @@ import (
 //     by the #46 memory decision): any bound would have to give up exact
 //     preservation, filtering or the response.
 //
-// CSS for simple generic .class/#id selectors that match before commit goes before
-// </head>, as before. Selectors that first match after the head was sent
+// Include simple generic matches in the head until its output buffer
+// drains to the encoder. Selectors that first match after the head was sent
 // share one <style> at the end of the body (#61): just before the first
 // </body> or </html> outside <template>, SVG and MathML, or at the end of the
 // page. On two captured React pages (#61), a <style> inside the rendered tree
@@ -377,6 +377,9 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 	// drain hands committed output to the encoder without a network flush,
 	// so one large decoded read never accumulates in memory.
 	drain := func() error {
+		// The head may still be in this buffer after the headers were
+		// committed. Include matches seen without another origin read.
+		f.placeHead()
 		if err := f.out.WriteEdited(encoder, f.edits); err != nil {
 			clientErr = err
 			return errClientGone
@@ -390,7 +393,7 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 		if !f.committed {
 			return nil
 		}
-		if f.out.Len() > 0 {
+		if f.out.Len() > 0 || len(f.edits) > 0 {
 			if err := drain(); err != nil {
 				return err
 			}
@@ -425,7 +428,6 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 			f.nonce = newNonce()
 		}
 		f.allowNonceInHeldMeta()
-		f.placeHead()
 		if plan.headerPolicy && f.nonce != "" {
 			allowNonceInHeaders(resp.Header, f.nonce, plan.kinds)
 			slog.Debug("csp/relaxed", "host", plan.host)
@@ -542,7 +544,7 @@ type htmlFilter struct {
 	tz   *html.Tokenizer
 	sc   srcBlockContext
 	out  chunkBuffer
-	// edits apply to held output when it is first written (at commit),
+	// edits apply to buffered output when it drains to the encoder,
 	// so the held page is never copied or moved to change it.
 	edits []bufferEdit
 
@@ -556,7 +558,7 @@ type htmlFilter struct {
 	committed     bool
 	edited        bool
 	headDone      bool // the head injection point has been reached
-	headPos       int  // where head content goes if reached before commit
+	headPos       int  // insertion offset in the current output buffer
 	headPlaced    bool
 	nonce         string
 	metaSpans     []span // policy <meta> tags in held output
@@ -701,15 +703,10 @@ func (f *htmlFilter) headPoint() {
 		return
 	}
 	f.headDone = true
-	if f.committed {
-		f.out.WriteString(f.headContent())
-		f.headPlaced = true
-		return
-	}
 	f.headPos = f.out.Len()
 }
 
-// placeHead inserts head content that was waiting for commit.
+// placeHead inserts the head content once, before its buffer is written.
 func (f *htmlFilter) placeHead() {
 	if !f.headDone || f.headPlaced {
 		return
@@ -751,6 +748,9 @@ func (f *htmlFilter) emitTail() {
 
 func (f *htmlFilter) finish() {
 	if !f.safeAtEnd() {
+		// An earlier head position is still safe even when the final
+		// read returned data and EOF without an intervening flush.
+		f.placeHead()
 		// Anything appended here would be text, a comment, an attribute,
 		// inert template content or foreign content rather than a new
 		// element, and closing what the page left open would change its

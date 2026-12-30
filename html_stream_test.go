@@ -550,8 +550,13 @@ func TestHTMLStreamEditsAfterCommit(t *testing.T) {
 			if !ok {
 				t.Fatal("no early response")
 			}
+			// Receiving headers alone does not mean the head has drained.
+			pump := pumpBody(t, resp)
+			if !pump.waitFor(streamFirstEnd, streamGuard) {
+				t.Fatalf("first part held back: %q", pump.buf.String())
+			}
 			release()
-			body, err := pumpBody(t, resp).finish(4 * time.Second)
+			body, err := pump.finish(4 * time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -648,11 +653,20 @@ func TestHTMLStreamErrorsAndCancellation(t *testing.T) {
 
 // filterPage runs one page through filterHTML on the buffered path, which
 // shares every edit with streaming. It fails if the page was not edited.
-func filterPage(t *testing.T, rules *blocklist.RuleSet, header http.Header, body string) (http.Header, string) {
+// Extra parts force a new origin read, so tests can distinguish committed
+// headers from a head that has already gone to the encoder.
+func filterPage(t *testing.T, rules *blocklist.RuleSet, header http.Header, body string, rest ...string) (http.Header, string) {
 	t.Helper()
 	p := &proxyHandler{sessions: newSessionMap()}
 	p.baselineRules.Store(rules)
 	resp := cspPage(header, body)
+	if len(rest) > 0 {
+		parts := []io.Reader{resp.Body}
+		for _, part := range rest {
+			parts = append(parts, strings.NewReader(part))
+		}
+		resp.Body = io.NopCloser(io.MultiReader(parts...))
+	}
 	out, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 	if out == nil {
 		t.Fatalf("page was not edited: %s", body)

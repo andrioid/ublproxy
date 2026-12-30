@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -21,9 +22,52 @@ func tailCSS(selectors ...string) string {
 	return `<style nonce="N">` + buildElementHidingCSS(selectors) + `</style>`
 }
 
+// A committed response can still have its head and a matching element
+// together in the output buffer. Only the match after the read boundary
+// should need a trailing style.
+func TestHTMLBufferedHead(t *testing.T) {
+	const first = `<html><head></head><body><div class="early"></div>`
+	const rest = `<div class="early late"></div></body></html>`
+	rules := streamRules("example.com##.site", "##.early", "##.late", "##.unused")
+	h, body := filterPage(t, rules, http.Header{"Content-Security-Policy": {"style-src 'self'"}}, first, rest)
+	nonce := between(h.Get("Content-Security-Policy"), "'nonce-", "'")
+	if nonce == "" {
+		t.Fatal("missing style nonce")
+	}
+	want := `<html><head>` + tailCSS(".site", ".early") + `</head><body><div class="early"></div><div class="early late"></div>` + tailCSS(".late") + `</body></html>`
+	if got := strings.ReplaceAll(body, nonce, "N"); got != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
+}
+
+// A reader can return the final bytes and EOF together. The tokenizer
+// then finishes without another origin read to flush the buffered head.
+type finalHTMLReader struct{ *strings.Reader }
+
+func (r finalHTMLReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	if r.Len() == 0 {
+		err = io.EOF
+	}
+	return n, err
+}
+
+func TestHTMLBufferedHeadAtTruncatedEnd(t *testing.T) {
+	p := newTestProxyHandler()
+	p.baselineRules.Store(streamRules("example.com##.site", "example.com##+js(set, adsLoaded, true)", "##.early"))
+	const page = `<html><head></head><body><div class="early"></div><textarea>draft`
+	resp := cspPage(http.Header{}, page)
+	resp.Body = io.NopCloser(finalHTMLReader{strings.NewReader(page)})
+	out, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
+	head, tail, ok := strings.Cut(string(out), "</head>")
+	if !ok || !hidesSelector(head, ".site") || !hidesSelector(head, ".early") || !strings.Contains(head, "adsLoaded") || stats.Hidden != 2 || tail != `<body><div class="early"></div><textarea>draft` {
+		t.Fatalf("unexpected head or truncated body: %s (%+v)", out, stats)
+	}
+}
+
 func TestHTMLLateCSSAtBodyEnd(t *testing.T) {
-	// The blocked script commits the edit in the head, so every match in
-	// the body is late.
+	// The blocked script commits the edit. Supply the body separately
+	// so the head drains before any of the matches arrive.
 	const head = `<html><head><script src="https://ads.example.net/a.js"></script></head><body>`
 	const strippedHead = `<html><head><!----></head><body>`
 	cases := []struct {
@@ -75,7 +119,7 @@ func TestHTMLLateCSSAtBodyEnd(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, body := filterPage(t, streamRules("||ads.example.net^", "##.late", "###late-id"), http.Header{"Content-Security-Policy": {"style-src 'self'"}}, head+c.body)
+			_, body := filterPage(t, streamRules("||ads.example.net^", "##.late", "###late-id"), http.Header{"Content-Security-Policy": {"style-src 'self'"}}, head, c.body)
 			got := styleNonceRe.ReplaceAllString(body, `<style nonce="N">`)
 			if want := strippedHead + c.want; got != want {
 				t.Errorf("got  %s\nwant %s", got, want)
@@ -90,7 +134,8 @@ func TestHTMLLateCSSAtBodyEnd(t *testing.T) {
 // content. The filter then injects nothing there, adds no markup to close
 // what the page left open, and reports no hidden selectors.
 func TestHTMLLateCSSUnsafeEnd(t *testing.T) {
-	const head = `<html><head><script src="https://ads.example.net/a.js"></script></head><body><div class="late">ad</div>`
+	const head = `<html><head><script src="https://ads.example.net/a.js"></script></head><body>`
+	const ad = `<div class="late">ad</div>`
 	for _, end := range []string{
 		`<textarea>draft`,
 		`<title>t`,
@@ -116,7 +161,8 @@ func TestHTMLLateCSSUnsafeEnd(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			p := &proxyHandler{sessions: newSessionMap()}
 			p.baselineRules.Store(streamRules("||ads.example.net^", "##.late"))
-			resp := cspPage(http.Header{"Content-Security-Policy": {"style-src 'self'"}}, head+end)
+			resp := cspPage(http.Header{"Content-Security-Policy": {"style-src 'self'"}}, "")
+			resp.Body = io.NopCloser(io.MultiReader(strings.NewReader(head), strings.NewReader(ad+end)))
 			out, stats := p.applyElementHiding(resp, "example.com", "127.0.0.1")
 			want := `<html><head><!----></head><body><div class="late">ad</div>` + end
 			if string(out) != want {
@@ -130,7 +176,7 @@ func TestHTMLLateCSSUnsafeEnd(t *testing.T) {
 	// Ends that leave nothing open still get the CSS.
 	for _, end := range []string{`<textarea>x</textarea>`, `<!-- c -->`, `<!-->`, `<!-- c --!>`, `<template></template>`, `<svg></svg>`, `<p>a &am`, `x <`} {
 		t.Run("closed "+end, func(t *testing.T) {
-			_, body := filterPage(t, streamRules("||ads.example.net^", "##.late"), http.Header{}, head+end)
+			_, body := filterPage(t, streamRules("||ads.example.net^", "##.late"), http.Header{}, head, ad+end)
 			if !strings.HasSuffix(body, end+`<style>`+buildElementHidingCSS([]string{".late"})+`</style>`) {
 				t.Errorf("CSS missing at the end: %s", body)
 			}
@@ -157,7 +203,9 @@ func TestHTMLStreamLateCSSAtBodyEnd(t *testing.T) {
 			t.Run(tc.subtestN+"/"+encoding, func(t *testing.T) {
 				t.Parallel()
 				origin := &streamOrigin{encoding: encoding, headers: htmlHeaders("Content-Security-Policy", "style-src 'self'"),
-					first: streamFirst + `</head><body><div id="app"><div class="late-ad">x</div>`,
+					// Force the head through the encoder even if both parts of
+					// this first write arrive in one decoded read.
+					first: streamFirst + "</head><body>" + strings.Repeat(" ", drainSize) + `<div id="app"><div class="late-ad">x</div>`,
 					rest:  `<p>rest</p></div></body></html>`}
 				release := origin.holdTail()
 				defer release()
@@ -190,6 +238,7 @@ func TestHTMLStreamLateCSSAtBodyEnd(t *testing.T) {
 		}
 	}
 }
+
 func TestHTMLUnsafeEndPendingHead(t *testing.T) {
 	rules := streamRules("example.com##.early", "example.com##+js(set, adsLoaded, true)")
 	for _, page := range []string{"<html><head><title>article", "<textarea>draft", "<html><head><!-- unfinished", "<div title=\"unfinished"} {
@@ -203,5 +252,14 @@ func TestHTMLUnsafeEndPendingHead(t *testing.T) {
 	head, tail, ok := strings.Cut(got, "</head>")
 	if !ok || !strings.Contains(head, "adsLoaded") || !hidesSelector(head, ".early") || tail != "<body><textarea>draft" {
 		t.Error("lost head content or changed unfinished body")
+	}
+}
+
+func TestHTMLBufferedHeadFallbackAfterFlush(t *testing.T) {
+	// The last origin read can flush all text before the tokenizer reports EOF.
+	const fragment = "<p>text</p>"
+	_, body := filterPage(t, streamRules("example.com##.site"), http.Header{}, fragment)
+	if want := fragment + "<style>" + buildElementHidingCSS([]string{".site"}) + "</style>"; body != want {
+		t.Errorf("got %q, want %q", body, want)
 	}
 }
