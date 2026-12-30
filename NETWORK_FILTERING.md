@@ -174,8 +174,26 @@ its existing tolerant behavior (REL-03).
 
 Obvious broad patterns include `*`, `http`, `^`, `://`, `/./`, whole-protocol
 patterns (including `|ws://` and `|wss://`) and network-wide type matches such as
-`*$script`. Saving, editing or
-enabling one requires `confirmBroad: true` after an explicit informed review.
+`*$script`. Literal checks are supplemented by the existing compiled URL matcher:
+an entry matching every synthetic URL within any one of HTTP, HTTPS, WS or WSS
+is flagged as potentially broad. Samples vary hostnames, IPv4/IPv6 addresses,
+ports, empty/root/nested paths, extensions, case, escapes and query strings.
+Matching one protocol is enough; matching every protocol is not required.
+This catches spellings such as `/https?/`, `/^https?:\/\//`, `/.{0,}/`,
+`/(.*)/`, `/.?/`, `:`, `*/*` and `|h`, including their `@@` exceptions.
+Type/method options do not excuse a broadly matching URL pattern; the effective
+single-site exemption below still applies. These checks do not change the
+subscription matcher or its parsing semantics.
+
+Finite probes are a warning heuristic, not a complete classification or proof
+that an arbitrary regex is universal. A narrower pattern can match every sample;
+a broad pattern can avoid the samples. A missing warning is not evidence that a
+rule is narrow or safe. Review the exact rule, scope and effects even when no
+confirmation is requested. The warning says a rule *may* match an entire
+protocol rather than asserting a proven match for every URL.
+
+Saving, editing or enabling a potentially broad entry requires
+`confirmBroad: true` after an explicit informed review.
 The server returns HTTP 422 with `requiresBroadConfirmation` and the effect
 explanation first; the portal presents a themed dialog with an unchecked
 acknowledgment and disabled confirmation action. Cancel saves nothing. Invalid

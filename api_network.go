@@ -368,7 +368,7 @@ func checkNetworkRule(w http.ResponseWriter, rule store.NetworkRule, confirmed b
 			Error                     string `json:"error"`
 			RequiresBroadConfirmation bool   `json:"requiresBroadConfirmation"`
 			Effect                    string `json:"effect"`
-		}{"explicit confirmation required for a match-all network rule", true, "Matches all requests within its declared scope. Blocking can break access for every affected device; exceptions can broadly bypass filtering and HTTPS inspection. Review exact text and scope before explicitly confirming."})
+		}{"explicit confirmation required for a broad network rule", true, "May match every request within at least one protocol in its declared scope. Blocking can break access for every affected device; exceptions can broadly bypass filtering and HTTPS inspection. Review exact text and scope before explicitly confirming."})
 		return false
 	}
 	return true

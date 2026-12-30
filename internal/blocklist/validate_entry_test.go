@@ -41,3 +41,32 @@ func TestCustomEntryValidationAndBroadScope(t *testing.T) {
 		t.Fatal("subscription parser semantics changed")
 	}
 }
+
+// NET-10: spelling alone cannot identify protocol-wide or universal patterns.
+func TestCustomEntryProtocolWidePatterns(t *testing.T) {
+	for _, pattern := range []string{`/https?/`, `/^https?:\/\//`, `/.{0,}/`, `/(.*)/`, `/.?/`, ":", "*/*", "|h", `/^wss?:\/\//`, `/^https:\/\/[^/]+/`} {
+		for _, prefix := range []string{"", "@@"} {
+			line := prefix + pattern
+			t.Run(line, func(t *testing.T) {
+				broad, err := ValidateEntry(line)
+				if err != nil || !broad {
+					t.Fatalf("protocol-wide entry missed: broad=%v err=%v", broad, err)
+				}
+				for _, options := range []string{"$domain=example.com", "$to=example.org"} {
+					broad, err = ValidateEntry(line + options)
+					if err != nil || broad {
+						t.Fatalf("effective single-site restriction lost: %s broad=%v err=%v", options, broad, err)
+					}
+				}
+			})
+		}
+	}
+	for _, pattern := range []string{"||ads.example.com^", "banner.js", "/ads/", "/banner[0-9]+/", `/^https?:\/\/ads\.example\.com/`, "|https://example.com/"} {
+		for _, prefix := range []string{"", "@@"} {
+			broad, err := ValidateEntry(prefix + pattern)
+			if err != nil || broad {
+				t.Errorf("ordinary entry classified broad: %s%s broad=%v err=%v", prefix, pattern, broad, err)
+			}
+		}
+	}
+}

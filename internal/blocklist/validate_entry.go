@@ -79,14 +79,46 @@ func ValidateEntry(line string) (bool, error) {
 			broad = true
 		}
 	}
-	if broad {
-		rule, err := Compile(strings.TrimPrefix(line, "@@"))
-		if err == nil && (oneEffectiveSite(rule.options.IncludeDomains) || oneEffectiveSite(rule.options.IncludeTo)) {
+	if rule, err := Compile(strings.TrimPrefix(line, "@@")); err == nil {
+		broad = broad || matchesWholeProtocol(rule)
+		if broad && (oneEffectiveSite(rule.options.IncludeDomains) || oneEffectiveSite(rule.options.IncludeTo)) {
 			broad = false
 		}
 	}
 
 	return broad, nil
+}
+
+// Supplement obvious spellings with the actual URL matcher (NET-10). Requiring
+// every varied URL within any one protocol catches protocol-wide rules even
+// when they do not match other protocols. Match deliberately ignores contextual
+// options: a network-wide type/method restriction still needs confirmation;
+// effective single-site restrictions are handled separately above.
+// This finite sample is a warning heuristic, not a proof about arbitrary regex.
+func matchesWholeProtocol(rule *Rule) bool {
+	for _, scheme := range []string{"http", "https", "ws", "wss"} {
+		all := true
+		for _, destination := range []string{
+			"a.invalid",
+			"z9.test/",
+			"news.example.org/index.html",
+			"deep.shop.example.net:8443/path/no-extension",
+			"static.example.com/assets/file.js?v=2",
+			"192.0.2.9/0?x=1",
+			"[2001:db8::7]:9443/A_B/c%20d",
+			"localhost/image.png?Size=LARGE",
+			"xn--bcher-kva.example/?empty",
+		} {
+			if !rule.Match(scheme + "://" + destination) {
+				all = false
+				break
+			}
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }
 
 func singleHost(host string) bool {

@@ -17,7 +17,11 @@ the existing personal and `$important` precedence. See
 Custom network entries must produce an applicable filter; invalid/ignored entries
 are refused rather than silently saved. Obvious broad patterns require informed
 confirmation unless effectively limited to one registrable site. These API checks
-do not change subscription parser semantics.
+combine obvious spellings with finite compiled-matcher probes across diverse
+synthetic URLs per protocol. They cannot completely classify arbitrary regex;
+a rule without a warning may still be broad. See
+[the validation limits](NETWORK_FILTERING.md#custom-rule-validation-and-confirmation).
+These checks do not change subscription parser semantics.
 
 ## Network Filter Patterns
 

@@ -249,6 +249,71 @@ func TestNetworkMultiSiteWildcardNeedsConfirmation(t *testing.T) {
 	}
 }
 
+// NET-10: both rule polarities use the same matcher-based broad confirmation
+// on creation, widening and enabling; rejection cannot alter state or history.
+func TestNetworkProtocolWideRuleConfirmation(t *testing.T) {
+	for _, pattern := range []string{`/https?/`, `/^https?:\/\//`, `/.{0,}/`, `/(.*)/`, `/.?/`, ":", "*/*", "|h"} {
+		for _, prefix := range []string{"", "@@"} {
+			t.Run(prefix+pattern, func(t *testing.T) {
+				a, admin, _ := networkTestAPI(t)
+				line := prefix + pattern
+				checkUnchanged := func(revision int64, rule string, domain string) {
+					t.Helper()
+					state, _ := a.store.NetworkState()
+					history, _ := a.store.NetworkHistory(0, 100)
+					if state.Revision != revision || len(history) != int(revision) {
+						t.Fatalf("rejected change altered revision/history: %+v history=%d", state, len(history))
+					}
+					if revision == 0 && len(state.Rules) != 0 {
+						t.Fatal("rejected creation left a rule")
+					}
+					if revision > 0 && (state.Rules[0].Rule != rule || state.Rules[0].Domain != domain || state.Rules[0].Enabled != (revision == 1)) {
+						t.Fatalf("rejected edit altered saved rule: %+v", state.Rules)
+					}
+				}
+				r := doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 0, "rule": line}, admin)
+				if r.Code != 422 || !strings.Contains(r.Body.String(), "requiresBroadConfirmation") {
+					t.Fatalf("unconfirmed creation=%d %s", r.Code, r.Body.String())
+				}
+				if !strings.Contains(r.Body.String(), "May match every request") {
+					t.Fatalf("warning implies a proven universal match: %s", r.Body.String())
+				}
+				checkUnchanged(0, "", "")
+				scoped := line + "$domain=example.com"
+				r = doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 0, "rule": scoped}, admin)
+				if r.Code != 201 {
+					t.Fatalf("single-site creation=%d %s", r.Code, r.Body.String())
+				}
+				var state store.NetworkState
+				decodeJSON(t, r, &state)
+				path := "/api/network/rules/" + state.Rules[0].ID
+				r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 1, "rule": line}, admin)
+				if r.Code != 422 {
+					t.Fatalf("unconfirmed widening=%d", r.Code)
+				}
+				checkUnchanged(1, scoped, "")
+				r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 1, "rule": line, "enabled": false}, admin)
+				if r.Code != 200 {
+					t.Fatalf("paused edit=%d %s", r.Code, r.Body.String())
+				}
+				r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 2, "enabled": true}, admin)
+				if r.Code != 422 {
+					t.Fatalf("unconfirmed enabling=%d", r.Code)
+				}
+				checkUnchanged(2, line, "")
+				r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 2, "enabled": true, "confirmBroad": true}, admin)
+				if r.Code != 200 {
+					t.Fatalf("confirmed enabling=%d %s", r.Code, r.Body.String())
+				}
+				r = doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 3, "rule": line, "confirmBroad": true}, admin)
+				if r.Code != 201 {
+					t.Fatalf("confirmed creation=%d %s", r.Code, r.Body.String())
+				}
+			})
+		}
+	}
+}
+
 func TestAllowedHostsAcrossTransparentHTTPAndDNS(t *testing.T) {
 	env := startTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }), nil)
 	target, _ := url.Parse(env.httpURL)
