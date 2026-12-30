@@ -204,6 +204,42 @@ curl -s https://some-site.com --compressed > tmp/without-proxy.html
 diff tmp/without-proxy.html tmp/with-proxy.html
 ```
 
+For repeatable comparisons, use `transparency_test.go` rather than public
+sites. Each test fetches one local, generated-certificate origin directly and
+through interception, using the same downstream protocol for both, across
+CONNECT and transparent TLS with every HTTP/1.1–HTTP/2 hop combination from
+#43. They compare:
+
+- unmodified HTML with lists loaded: exact bytes, compression, validators,
+  `Vary` and both CSP headers
+- time to first byte for slowly arriving unmodified HTML
+- request headers the origin receives: no invented `User-Agent`, `Via`,
+  `Forwarded` or `X-Forwarded-*`, `TE: trailers` kept, `Connection`-nominated
+  fields removed
+- response trailers, headers the origin omitted (`Content-Type`, `Date`),
+  `Connection`-nominated response fields and `103 Early Hints`
+- revalidation of a page that was cached unfiltered after a rule starts to
+  apply
+
+Header order and capitalisation, TLS handshakes and HTTP/2 settings are known
+to differ and are not compared: ublproxy does not imitate client fingerprints.
+
+`TestSelectiveInterceptionEligibility` measures, offline, whether deciding
+before decryption could avoid interception. It covers empty, host-only, mixed
+and personal rules (signed in and guest), including a third-party script on a
+page whose host has no named rule. Each fixture gets a pre-decryption category
+(blocked, explicit passthrough, eligible with host-scoped rules, needs
+inspection), worked out with the production host-blocking and passthrough
+decisions. It also gets an observed outcome after inspection (blocked,
+unchanged on the wire, same content in a changed representation, modified).
+Run it with `-v` to print the counts. It asserts the content-level outcomes,
+and that they agree across the protocol matrix. It records nothing at runtime
+and keeps no browsing history. Its limits: synthetic fixtures only, rule sets
+fixed for each connection (no rule changes during long-lived connections),
+and conservative eligibility. Any path or option rule disqualifies every host,
+and `$removeparam`, `$csp` and `$header` rules are only covered through that
+rule count.
+
 ### Combining blocklists
 
 ```sh
