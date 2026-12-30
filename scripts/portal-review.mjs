@@ -19,7 +19,7 @@ const nav=fragments.match(/{{ define "nav" }}([\s\S]*?){{ end }}/)[1];
 const sessionError=fragments.match(/{{ define "session-error" }}([\s\S]*?){{ end }}/)[1];
 const routes = { '/': 'portal', '/rules': 'rules', '/subscriptions': 'subscriptions', '/activity': 'activity', '/users': 'users' };
 const server = createServer(async (req, res) => {
-  const file = req.url.startsWith('/setup') ? reviewDir+'/setup-'+(new URL(req.url,'http://fixture').searchParams.get('mode') || 'explicit')+'.html' : routes[req.url] ? `static/${routes[req.url]}.gohtml` : req.url === '/static/shared.css' ? 'static/shared.css' : req.url === '/static/shared.js' ? 'static/shared.js' : null;
+  const file = req.url.startsWith('/setup') ? reviewDir+'/setup-'+(new URL(req.url,'http://fixture').searchParams.get('mode') || 'explicit')+'.html' : routes[req.url] ? `static/${routes[req.url]}.gohtml` : req.url === '/static/shared.css' ? 'static/shared.css' : req.url === '/static/shared.js' ? 'static/shared.js' : req.url === '/static/activity-editor.js' ? 'static/activity-editor.js' : null;
   if (req.url==='/qr.png') { res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="white"/><text x="20" y="80">Local fixture</text></svg>');return;}
   if (!file) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'application/javascript' : 'text/html');

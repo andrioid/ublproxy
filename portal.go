@@ -24,6 +24,15 @@ var portalHTML string
 //go:embed static/rules.gohtml
 var rulesHTML string
 
+//go:embed static/network.gohtml
+var networkHTML string
+
+//go:embed static/network.js
+var networkJS string
+
+//go:embed static/activity-editor.js
+var activityEditorJS string
+
 //go:embed static/subscriptions.gohtml
 var subscriptionsHTML string
 
@@ -52,6 +61,7 @@ func parsePageTemplate(name, content string) *template.Template {
 var (
 	portalTmpl        = parsePageTemplate("portal", portalHTML)
 	rulesTmpl         = parsePageTemplate("rules", rulesHTML)
+	networkTmpl       = parsePageTemplate("network", networkHTML)
 	subscriptionsTmpl = parsePageTemplate("subscriptions", subscriptionsHTML)
 	activityTmpl      = parsePageTemplate("activity", activityHTML)
 	usersTmpl         = parsePageTemplate("users", usersHTML)
@@ -63,8 +73,10 @@ var staticFiles = map[string]struct {
 	content     *string
 	contentType string
 }{
-	"/static/shared.css": {&sharedCSS, "text/css; charset=utf-8"},
-	"/static/shared.js":  {&sharedJS, "application/javascript; charset=utf-8"},
+	"/static/shared.css":         {&sharedCSS, "text/css; charset=utf-8"},
+	"/static/shared.js":          {&sharedJS, "application/javascript; charset=utf-8"},
+	"/static/network.js":         {&networkJS, "application/javascript; charset=utf-8"},
+	"/static/activity-editor.js": {&activityEditorJS, "application/javascript; charset=utf-8"},
 }
 
 // serveStaticFile serves an embedded static file if it matches the path.
@@ -403,6 +415,11 @@ func (p *proxyHandler) handlePortalRules(w http.ResponseWriter, r *http.Request)
 	// A visited page must not be able to overlay the confirmation button.
 	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	servePage(w, rulesTmpl, nil)
+}
+
+func (p *proxyHandler) handlePortalNetwork(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	servePage(w, networkTmpl, nil)
 }
 
 func (p *proxyHandler) handlePortalSubscriptions(w http.ResponseWriter, r *http.Request) {

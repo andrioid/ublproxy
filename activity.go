@@ -3,6 +3,7 @@ package main
 import (
 	"sync"
 	"time"
+	"ublproxy/internal/blocklist"
 )
 
 // Activity types for the proxy event log.
@@ -17,22 +18,27 @@ const (
 
 // ActivityEntry represents a single proxy event.
 type ActivityEntry struct {
-	Timestamp time.Time `json:"timestamp"`
-	Type      string    `json:"type"`
-	Host      string    `json:"host"`
-	URL       string    `json:"url,omitempty"`
-	Rule      string    `json:"rule,omitempty"`
-	IP        string    `json:"ip"`
-	User      string    `json:"user"`
+	ID        uint64                  `json:"id"`
+	Scope     string                  `json:"scope,omitempty"`
+	Sources   []blocklist.SourceEntry `json:"sources,omitempty"`
+	Revision  int64                   `json:"revision"`
+	Timestamp time.Time               `json:"timestamp"`
+	Type      string                  `json:"type"`
+	Host      string                  `json:"host"`
+	URL       string                  `json:"url,omitempty"`
+	Rule      string                  `json:"rule,omitempty"`
+	IP        string                  `json:"ip"`
+	User      string                  `json:"user"`
 }
 
 // ActivityLog is a thread-safe ring buffer of recent proxy events. It is
 // deliberately kept in memory only, so logging costs no disk I/O.
 type ActivityLog struct {
-	mu      sync.Mutex
-	entries []ActivityEntry
-	head    int
-	count   int
+	sequence uint64
+	mu       sync.Mutex
+	entries  []ActivityEntry
+	head     int
+	count    int
 }
 
 // NewActivityLog creates a ring buffer with the given capacity.
@@ -44,16 +50,37 @@ func NewActivityLog(capacity int) *ActivityLog {
 
 // Add records a new event in the ring buffer.
 func (l *ActivityLog) Add(entry ActivityEntry) {
+	// NET-09: legacy callers cannot retain full allowed events in this buffer.
+	if entry.Type == ActivityAllowed {
+		return
+	}
 	if entry.Timestamp.IsZero() {
 		entry.Timestamp = time.Now()
 	}
 	l.mu.Lock()
+	l.sequence++
+	entry.ID = l.sequence
 	l.entries[l.head] = entry
 	l.head = (l.head + 1) % len(l.entries)
 	if l.count < len(l.entries) {
 		l.count++
 	}
 	l.mu.Unlock()
+}
+
+func (l *ActivityLog) Entry(id uint64) (ActivityEntry, bool) {
+	if l == nil {
+		return ActivityEntry{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.count {
+		entry := l.entries[(l.head-1-i+len(l.entries))%len(l.entries)]
+		if entry.ID == id {
+			return entry, true
+		}
+	}
+	return ActivityEntry{}, false
 }
 
 // Recent returns the most recent entries, newest first.

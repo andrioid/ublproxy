@@ -4,6 +4,32 @@ References: [Adblock Plus filter cheatsheet](https://adblockplus.org/filter-chea
 
 Implementation: `internal/blocklist/`
 
+Administrators can suppress individual entries through the Network portal
+without changing a subscribed list. Identity is the source and original text
+with leading/trailing whitespace removed; identical entries within that source
+are suppressed together. Another source can still supply the same filter.
+Hosts-file entries retain their original text for this purpose rather than the
+synthetic hostname pattern shown by the matcher. Conditional directives are
+evaluated before suppression, and the mechanism covers cosmetic/scriptlet
+entries as well as network filters. It does not redefine `$badfilter` syntax or
+the existing personal and `$important` precedence. See
+[NETWORK_FILTERING.md](NETWORK_FILTERING.md) for refresh and removal behavior.
+Custom network entries must produce an applicable filter; invalid/ignored entries
+are refused rather than silently saved. Obvious broad patterns and whole-page
+cosmetic hiding (`##body`, `##html`, `##*`, `##:root`, `##html,body`,
+`##body *`, `##body > *`) require informed
+confirmation unless effectively limited to one registrable site. These API checks
+combine obvious spellings with finite compiled-matcher probes across diverse
+synthetic URLs per protocol. They cannot completely classify arbitrary regex;
+a rule without a warning may still be broad. See
+[the validation limits](NETWORK_FILTERING.md#custom-rule-validation-and-confirmation).
+These checks do not change subscription parser semantics.
+Bare universal child/descendant chains rooted at `html`, `body`, `:root` or `*`
+are included, with spacing variants and selector-list arms. CSS functions,
+conditional selectors and targeted descendants stay outside detection.
+The request patterns `.`, `*.*`, `*.` and `.*` explicitly require that review, including
+their `@@` forms; ordinary `.com` and `.js` patterns keep their existing handling.
+
 ## Network Filter Patterns
 
 | Feature | Example | Status | Notes |

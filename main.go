@@ -145,6 +145,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	}
 	defer db.Close()
 	handler.store = db
+	defer handler.networkBuilds.Wait()
 
 	portalOrigin := fmt.Sprintf("https://%s:%d", hostname, httpsPort)
 	webauthnCfg := webauthn.Config{
@@ -156,7 +157,9 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	sm := newSessionMap()
 	api := newAPIHandler(db, webauthnCfg, sm)
 	api.onRulesChanged = handler.invalidateUserRules
+	api.network = handler
 	api.activityLog = activityLog
+	api.allowedHosts = handler.allowedHosts
 	handler.api = api
 	handler.sessions = sm
 	handler.portalOrigin = portalOrigin

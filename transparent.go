@@ -275,9 +275,9 @@ func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	if rule, blocked := h.proxy.blockingRule(clientIP, targetURL, ctx); blocked {
+	if rule, blocked := h.proxy.blockingDecision(clientIP, targetURL, ctx); blocked {
 		h.proxy.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
-		logBlocked(host, targetURL, rule, clientIP, credID)
+		logBlocked(host, targetURL, rule.Text, clientIP, credID)
 		// Serve neutered resource if a $redirect directive matches
 		if name, ok := h.proxy.matchRedirect(clientIP, targetURL, ctx); ok {
 			if serveRedirectResource(w, name) {
@@ -315,15 +315,16 @@ func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Requ
 	defer resp.Body.Close()
 
 	// Block based on response headers ($header= rules)
-	if rule, blocked := h.proxy.headerBlockingRule(clientIP, targetURL, ctx, resp.Header); blocked {
+	if rule, blocked := h.proxy.headerBlockingDecision(clientIP, targetURL, ctx, resp.Header); blocked {
 		resp.Body.Close()
 		h.proxy.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
-		logBlocked(host, targetURL, rule, clientIP, credID)
+		logBlocked(host, targetURL, rule.Text, clientIP, credID)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
 	// Inject $csp and $permissions response headers
+	h.proxy.allowedHosts.Add(outReq.URL.Hostname())
 	h.proxy.applyModifierHeaders(resp, clientIP, targetURL, ctx)
 
 	if r.Method != http.MethodHead {
@@ -480,15 +481,15 @@ func handleTransparentTLSConnContext(ctx context.Context, conn net.Conn, proxy *
 
 	// Blocked host: close the connection. No HTTP error can be sent before
 	// the TLS handshake, so the client sees a dropped connection.
-	if rule, blocked := proxy.hostBlockingRule(clientIP, sni); blocked {
+	if rule, blocked := proxy.hostBlockingDecision(clientIP, sni); blocked {
 		proxy.logActivity(ActivityBlocked, sni, "", rule, clientIP, credID)
-		logBlocked(sni, "", rule, clientIP, credID)
+		logBlocked(sni, "", rule.Text, clientIP, credID)
 		return
 	}
 
 	// Passthrough: relay raw TCP to upstream
-	if proxy.isHostExcepted(clientIP, sni) {
-		proxy.logActivity(ActivityPassthrough, sni, "", "@@||"+sni+"^", clientIP, credID)
+	if decision, excepted := proxy.passthroughDecision(clientIP, sni); excepted {
+		proxy.logActivity(ActivityPassthrough, sni, "", decision, clientIP, credID)
 		handleTransparentPassthrough(ctx, conn, br, sni, clientIP, credID)
 		return
 	}

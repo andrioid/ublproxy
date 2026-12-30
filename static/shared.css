@@ -963,3 +963,15 @@ kbd {
   .portal-ui .user-item > .item-info { grid-column: 1; }
   .portal-ui .suggestions { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+/* Shared network filtering controls (issue #41). */
+.portal-ui .network-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: .75rem 0; }
+.portal-ui .item > .network-actions { flex: 0 1 auto; margin: 0; }
+.portal-ui :is(select, textarea):focus-visible { outline: 3px solid #77edff; outline-offset: 4px; }
+.portal-ui .network-change { padding: 1rem 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--color-border-light); }
+.portal-ui .network-change pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; background: var(--color-code-bg); padding: 1rem; margin: .75rem 0; }
+.portal-ui .network-editor textarea { width: 100%; min-height: 7rem; font: inherit; resize: vertical; }
+.portal-ui :is(#network-rule, #network-domain, #network-sub-url, #network-entry-source, #network-entry-search, #activity-editor-rule, #activity-editor-source, .network-change pre, .network-change .item-meta, #network-sources .item-url) { font-family: var(--font-mono); }
+.portal-ui .network-editor select { width: 100%; }
+.portal-ui .suggestion input { accent-color: var(--color-primary); width: 1.1rem; height: 1.1rem; }
+@media (max-width:760px) { .portal-ui .item > .network-actions { grid-column:1 / -1; } }

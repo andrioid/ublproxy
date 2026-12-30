@@ -21,9 +21,9 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	clientIP := clientIPFromRequest(r)
 	credID := p.credentialForIP(clientIP)
-	if rule, blocked := p.hostBlockingRule(clientIP, host); blocked {
+	if rule, blocked := p.hostBlockingDecision(clientIP, host); blocked {
 		p.logActivity(ActivityBlocked, host, "", rule, clientIP, credID)
-		logBlocked(host, "", rule, clientIP, credID)
+		logBlocked(host, "", rule.Text, clientIP, credID)
 		// 403 rather than 204: browsers treat any 2xx as an open tunnel and hang.
 		http.Error(w, "blocked", http.StatusForbidden)
 		return
@@ -32,8 +32,8 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// Host-level @@ exception: tunnel traffic directly without MITM.
 	// The proxy never sees the plaintext — the client's TLS session
 	// goes straight to the upstream server.
-	if p.isHostExcepted(clientIP, host) {
-		p.logActivity(ActivityPassthrough, host, "", "@@||"+host+"^", clientIP, credID)
+	if decision, excepted := p.passthroughDecision(clientIP, host); excepted {
+		p.logActivity(ActivityPassthrough, host, "", decision, clientIP, credID)
 		p.tunnelPassthrough(w, r, host, port, clientIP, credID)
 		return
 	}

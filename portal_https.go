@@ -63,6 +63,10 @@ func (h *portalHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.proxy.handlePortalRules(w, r)
 		return
 	}
+	if r.URL.Path == "/network" {
+		h.proxy.handlePortalNetwork(w, r)
+		return
+	}
 	if r.URL.Path == "/subscriptions" {
 		h.proxy.handlePortalSubscriptions(w, r)
 		return

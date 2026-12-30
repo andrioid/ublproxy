@@ -20,12 +20,13 @@ import (
 )
 
 type proxyHandler struct {
-	certs     *ca.Cache
-	caCertPEM []byte
-	transport *http.Transport
-	store     *store.Store
-	api       *apiHandler
-	sessions  *sessionMap
+	allowedHosts *AllowedHostLog
+	certs        *ca.Cache
+	caCertPEM    []byte
+	transport    *http.Transport
+	store        *store.Store
+	api          *apiHandler
+	sessions     *sessionMap
 
 	transparent bool // Setup presentation only; never alters filtering.
 
@@ -42,9 +43,8 @@ type proxyHandler struct {
 	// host (e.g. cert pinning) and auto-switches them to passthrough.
 	handshakeTracker *handshakeTracker
 
-	// baselineRules are the always-active rules loaded from --blocklist
-	// sources and --default-subscription lists. These apply to all traffic
-	// regardless of user.
+	// baselineRules preserves the seed baseline for handlers without a shared
+	// network snapshot. Production rebuilds publish the snapshot atomically.
 	baselineRules atomic.Pointer[blocklist.RuleSet]
 
 	// userRules caches per-user RuleSets keyed by credential ID. Each
@@ -61,14 +61,19 @@ type proxyHandler struct {
 	// startup (from CLI --blocklist flags).
 	blocklistSources []string
 
-	// reloadMu serializes baseline rule reloads to prevent concurrent rebuilds.
-	reloadMu sync.Mutex
+	// Network builders publish only their current complete generation.
+	networkMu         sync.Mutex
+	networkGeneration uint64
+	networkBuilds     sync.WaitGroup
+	networkSnapshot   atomic.Pointer[networkSnapshot]
+	networkClient     *http.Client
 }
 
 func newProxyHandler(certs *ca.Cache, caCertPEM []byte) *proxyHandler {
 	return &proxyHandler{
-		certs:     certs,
-		caCertPEM: caCertPEM,
+		allowedHosts: NewAllowedHostLog(200),
+		certs:        certs,
+		caCertPEM:    caCertPEM,
 		transport: &http.Transport{
 			// INT-02: preserve the client header, including its absence, and wire body.
 			DisableCompression: true,
@@ -83,6 +88,9 @@ func newProxyHandler(certs *ca.Cache, caCertPEM []byte) *proxyHandler {
 
 // getBaselineRules returns the baseline RuleSet, or nil if none is loaded.
 func (p *proxyHandler) getBaselineRules() *blocklist.RuleSet {
+	if snapshot := p.networkSnapshot.Load(); snapshot != nil {
+		return snapshot.rules
+	}
 	return p.baselineRules.Load()
 }
 
@@ -198,22 +206,28 @@ func (p *proxyHandler) shouldBlock(clientIP, url string, ctx blocklist.MatchCont
 // blockingRule is like shouldBlock but also returns the filter that caused
 // the block, for logs and the Activity feed.
 func (p *proxyHandler) blockingRule(clientIP, url string, ctx blocklist.MatchContext) (string, bool) {
+	decision, ok := p.blockingDecision(clientIP, url, ctx)
+	return decision.Text, ok
+}
+
+func (p *proxyHandler) blockingDecision(clientIP, url string, ctx blocklist.MatchContext) (ruleDecision, bool) {
 	baseline := p.getBaselineRules()
 	credID := p.credentialForIP(clientIP)
 	userRS := p.getUserRules(credID)
 
 	// User exception overrides baseline block
 	if userRS != nil && userRS.MatchesException(url, ctx) {
-		return "", false
+		return ruleDecision{}, false
 	}
 
 	// User-specific block
 	if rule, ok := userRS.MatchBlockingRule(url, ctx); ok {
-		return rule, true
+		return personalDecision(rule), true
 	}
 
 	// Baseline block
-	return baseline.MatchBlockingRule(url, ctx)
+	rule, ok := baseline.MatchBlockingRule(url, ctx)
+	return networkDecision(baseline, rule), ok
 }
 
 // matchRedirect checks whether a blocked URL has a $redirect or $redirect-rule
@@ -281,12 +295,18 @@ func (p *proxyHandler) shouldBlockByHeader(clientIP, rawURL string, ctx blocklis
 // headerBlockingRule applies personal exceptions to matching filters in either layer.
 // Neither RuleSet is modified: other users and guests retain baseline filtering.
 func (p *proxyHandler) headerBlockingRule(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) (string, bool) {
+	decision, ok := p.headerBlockingDecision(clientIP, rawURL, ctx, respHeaders)
+	return decision.Text, ok
+}
+
+func (p *proxyHandler) headerBlockingDecision(clientIP, rawURL string, ctx blocklist.MatchContext, respHeaders http.Header) (ruleDecision, bool) {
 	baseline := p.getBaselineRules()
 	userRS := p.getUserRules(p.credentialForIP(clientIP))
 	if rule, ok := userRS.MatchHeaderBlockingRule(rawURL, ctx, respHeaders); ok {
-		return rule, true
+		return personalDecision(rule), true
 	}
-	return baseline.MatchHeaderBlockingRuleWithExceptions(rawURL, ctx, respHeaders, userRS)
+	rule, ok := baseline.MatchHeaderBlockingRuleWithExceptions(rawURL, ctx, respHeaders, userRS)
+	return networkDecision(baseline, rule), ok
 }
 
 // applyModifierHeaders collects $csp and $permissions header values from
@@ -348,15 +368,21 @@ func (p *proxyHandler) shouldBlockHost(clientIP, host string) bool {
 // hostBlockingRule preserves host-level precedence and returns the matching
 // entry (which may be a parent domain), rather than fabricating a filter.
 func (p *proxyHandler) hostBlockingRule(clientIP, host string) (string, bool) {
+	decision, ok := p.hostBlockingDecision(clientIP, host)
+	return decision.Text, ok
+}
+
+func (p *proxyHandler) hostBlockingDecision(clientIP, host string) (ruleDecision, bool) {
 	baseline := p.getBaselineRules()
 	userRS := p.getUserRules(p.credentialForIP(clientIP))
 	if userRS.MatchesExceptionHost(host) {
-		return "", false
+		return ruleDecision{}, false
 	}
 	if rule, ok := userRS.MatchHostBlockingRule(host); ok {
-		return rule, true
+		return personalDecision(rule), true
 	}
-	return baseline.MatchHostBlockingRule(host)
+	rule, ok := baseline.MatchHostBlockingRule(host)
+	return networkDecision(baseline, rule), ok
 }
 
 // blocklistCacheTTL is how long a cached blocklist download is considered
@@ -366,26 +392,14 @@ const blocklistCacheTTL = 24 * time.Hour
 // reloadBaseline rebuilds the baseline RuleSet from --blocklist sources
 // (static files/URLs). Default subscriptions are per-user (provisioned on
 // auth) and loaded via getUserRules, not included here.
-func (p *proxyHandler) reloadBaseline() {
-	p.reloadMu.Lock()
-	defer p.reloadMu.Unlock()
+func (p *proxyHandler) reloadBaseline() { p.rebuildNetwork(false) }
 
-	rs := blocklist.NewRuleSet()
-	rs.OnWarning = func(msg string) {
-		slog.Debug("filter parse", "msg", msg)
-	}
-
-	// Load static blocklists (CLI --blocklist flags)
-	for _, src := range p.blocklistSources {
-		if err := p.loadBlocklistSource(rs, src); err != nil {
-			slog.Warn("baseline: failed to load blocklist", "source", src, "err", err)
-		}
-	}
-
-	p.baselineRules.Store(rs)
-	if rs.HostCount() > 0 || rs.RuleCount() > 0 {
-		slog.Info("baseline loaded", "hostnames", rs.HostCount(), "rules", rs.RuleCount(), "parse_errors", rs.ParseErrors())
-	}
+func (p *proxyHandler) rebuildNetwork(cacheOnly bool) {
+	p.networkMu.Lock()
+	p.networkGeneration++
+	generation := p.networkGeneration
+	p.networkMu.Unlock()
+	p.buildNetwork(generation, cacheOnly)
 }
 
 // loadBlocklistSource loads a blocklist from a file path or URL into the
@@ -463,7 +477,10 @@ func loadBlocklistContent(rs *blocklist.RuleSet, content []byte) error {
 
 // downloadBlocklist fetches a blocklist URL and returns its raw content.
 func downloadBlocklist(url string) ([]byte, error) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	return downloadBlocklistWithClient(url, &http.Client{Timeout: 5 * time.Second})
+}
+
+func downloadBlocklistWithClient(url string, client *http.Client) ([]byte, error) {
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", url, err)
@@ -486,15 +503,23 @@ func downloadBlocklist(url string) ([]byte, error) {
 }
 
 // logActivity records a proxy event to the activity log if available.
-func (p *proxyHandler) logActivity(entryType, host, url, rule, clientIP, credentialID string) {
+func (p *proxyHandler) logActivity(entryType, host, url string, rule any, clientIP, credentialID string) {
 	if p.activityLog == nil {
 		return
 	}
+	decision := ruleDecision{}
+	switch value := rule.(type) {
+	case string:
+		decision.Text = value
+	case ruleDecision:
+		decision = value
+	}
 	p.activityLog.Add(ActivityEntry{
-		Type: entryType,
-		Host: host,
-		URL:  url,
-		Rule: rule,
+		Type:  entryType,
+		Host:  host,
+		URL:   url,
+		Rule:  decision.Text,
+		Scope: decision.Scope, Sources: decision.Sources, Revision: decision.Revision,
 		IP:   clientIP,
 		User: shortUserID(credentialID),
 	})

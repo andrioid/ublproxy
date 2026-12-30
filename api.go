@@ -28,9 +28,11 @@ type challengeEntry struct {
 
 // apiHandler handles all /api/* routes on the portal.
 type apiHandler struct {
-	store       *store.Store
-	webauthnCfg webauthn.Config
-	sessions    *sessionMap
+	allowedHosts *AllowedHostLog
+	network      *proxyHandler
+	store        *store.Store
+	webauthnCfg  webauthn.Config
+	sessions     *sessionMap
 
 	// onRulesChanged is called after any rule mutation (create/delete/patch)
 	// to invalidate the cached per-user RuleSet. The argument is the
@@ -85,6 +87,16 @@ func (a *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Rule routes
+	if path == "/network" || strings.HasPrefix(path, "/network/") {
+		if !a.isAdmin(sess) {
+			writeJSON(w, http.StatusForbidden, errorResponse{"admin access required"})
+			return
+		}
+		a.routeNetwork(w, r, path, sess)
+		return
+	}
+
+	// Rule routes
 	if strings.HasPrefix(path, "/rules") {
 		a.routeRules(w, r, path, sess)
 		return
@@ -96,6 +108,14 @@ func (a *apiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if path == "/activity/allowed-hosts" && r.Method == http.MethodGet {
+		if !a.isAdmin(sess) {
+			writeJSON(w, 403, errorResponse{"admin access required"})
+			return
+		}
+		writeJSON(w, 200, a.allowedHosts.Recent())
+		return
+	}
 	// Activity feed (admin only)
 	if path == "/activity" && r.Method == http.MethodGet {
 		if !a.isAdmin(sess) {

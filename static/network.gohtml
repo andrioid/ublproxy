@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network filtering - ublproxy</title><link rel="stylesheet" href="/static/shared.css"></head>
+<body class="portal-ui">
+{{ template "nav" }}
+<main class="main">
+ {{ template "session-error" }}
+ <div id="unauth-view" class="card hidden">Sign in to manage filtering. <a href="/">Open dashboard</a></div>
+ <div id="forbidden-view" class="card hidden">Admin access required. <a href="/rules">Manage your personal rules</a></div>
+ <div id="auth-view" class="hidden">
+  <header class="page-header"><p class="eyebrow">SHARED DEFAULTS</p><h1 class="page-title">Network filtering <span class="scope">ALL DEVICES</span></h1><p class="page-subtitle">Changes cover guests and signed-in devices. Personal rules keep their precedence. <a href="/rules">Your personal rules</a> and <a href="/subscriptions">subscriptions</a> remain separate.</p></header>
+  <div id="network-msg" class="msg" role="status">Loading network settings…</div>
+  <div class="network-actions"><button id="network-reload" class="btn btn-secondary">Reload settings</button><a href="#network-history">Change history</a></div>
+  <p id="network-applied" class="help-text" role="status"></p>
+  <section class="card" aria-labelledby="network-suggestions-title">
+   <h2 id="network-suggestions-title">Suggested network subscriptions</h2>
+   <div id="network-first-run" class="hidden"><p>Welcome, first administrator. Choose lists for everyone on this new installation. Nothing here is selected automatically.</p></div>
+   <p class="help-text">Review coverage before enabling a list. You can choose none; deployment lists remain active. Already-added lists include paused subscriptions.</p>
+   <div class="suggestions" id="network-suggestions">
+    <div class="suggestion"><label><input type="checkbox" data-url="https://easylist.to/easylist/easylist.txt" data-name="EasyList"> EasyList</label><p class="help-text">Blocks advertising requests and hides ad containers.</p><span class="state-text network-list-state">Available</span></div>
+    <div class="suggestion"><label><input type="checkbox" data-url="https://easylist.to/easylist/easyprivacy.txt" data-name="EasyPrivacy"> EasyPrivacy</label><p class="help-text">Blocks known tracking and analytics requests.</p><span class="state-text network-list-state">Available</span></div>
+    <div class="suggestion"><label><input type="checkbox" data-url="https://easylist.to/easylist/fanboy-social.txt" data-name="Fanboy Social"> Fanboy Social</label><p class="help-text">Blocks social widgets; embedded social features may disappear.</p><span class="state-text network-list-state">Available</span></div>
+    <div class="suggestion"><label><input type="checkbox" data-url="https://secure.fanboy.co.nz/fanboy-annoyance.txt" data-name="Fanboy Annoyances"> Fanboy Annoyances</label><p class="help-text">Hides cookie notices and popups; some site controls may be affected.</p><span class="state-text network-list-state">Available</span></div>
+   </div>
+   <div class="network-actions"><button class="btn btn-primary" id="network-enable-selected">Enable selected for network</button><button class="btn btn-secondary hidden" id="network-choose-none">Choose none</button><button class="btn btn-secondary hidden" id="network-defer">Decide later</button></div>
+  </section>
+  <section class="card" aria-labelledby="network-subs-title">
+   <div class="card-header"><h2 id="network-subs-title">Network subscriptions &amp; deployment sources</h2><button class="btn btn-secondary" id="network-refresh">Refresh remote sources</button></div>
+   <p class="help-text">Deployment sources are controlled by the operator. Remote deployment lists can be refreshed here; use deployment configuration for LAN lists.</p>
+   <ul id="network-sources" class="item-list"></ul>
+   <div class="form-row"><label class="field">Public blocklist URL<input class="form-input" id="network-sub-url" type="url" placeholder="https://lists.example/list.txt"></label><label class="field">Name (optional)<input class="form-input" id="network-sub-name" type="text"></label><button class="btn btn-primary" id="network-add-sub">Add network subscription</button></div>
+  </section>
+  <section class="card" aria-labelledby="network-rules-title">
+   <h2 id="network-rules-title">Custom network rules</h2><p class="help-text">Exceptions may bypass HTTPS inspection on new connections. Review the affected sites before saving.</p>
+   <div class="form-row"><label class="field">Network rule text<input class="form-input" id="network-rule" type="text" placeholder="||ads.example^"></label><label class="field">Site restriction (optional)<input class="form-input" id="network-domain" type="text"></label></div>
+   <p class="help-text" id="network-rule-effect" role="status"></p><div class="network-actions"><button id="network-save-rule" class="btn btn-primary">Add network rule</button><button id="network-cancel-edit" class="btn btn-secondary hidden">Cancel edit</button></div>
+   <ul id="network-rules" class="item-list"></ul>
+  </section>
+  <section class="card" aria-labelledby="network-entries-title">
+   <h2 id="network-entries-title">Find a list entry to disable</h2><p class="help-text">Disabling one entry leaves other matching sources active. Identical entries within the selected source pause together.</p>
+   <div class="form-row"><label class="field">Source<select class="form-input" id="network-entry-source"></select></label><label class="field">Rule text contains<input class="form-input" id="network-entry-search" type="search"></label><button class="btn btn-secondary" id="network-find-entries">Find entries</button></div>
+   <ul id="network-entries" class="item-list"></ul><button class="btn btn-secondary hidden" id="network-more-entries">More entries</button>
+  </section>
+  <section class="card" aria-labelledby="network-disabled-title"><h2 id="network-disabled-title">Disabled list entries</h2><p class="help-text">Missing entries stay disabled if they return in a future refresh. Removing the last copy of a source clears its disabled entries; history remains.</p><ul id="network-exclusions" class="item-list"></ul></section>
+  <section class="card" id="network-history" aria-labelledby="network-history-title"><h2 id="network-history-title">Administrative change history</h2><p class="help-text">Newest first, retained indefinitely. Previous and new settings let you restore values manually through normal edits. Refresh records contain outcomes, never downloaded lists.</p><ul id="network-changes" class="item-list"></ul><button class="btn btn-secondary hidden" id="network-more-history">Older changes</button></section>
+ </div>
+</main><script src="/static/shared.js"></script><script src="/static/network.js"></script></body></html>

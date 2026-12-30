@@ -49,6 +49,7 @@
       <a class="hidden" data-admin href="/activity">Inspect network activity →</a>
     </section>
     <div class="msg info" id="stats-msg" role="status">Loading counts…</div>
+    <section class="card hidden" data-admin aria-labelledby="manage-network-title"><h2 id="manage-network-title">Shared network defaults</h2><p class="help-text">Manage defaults for guests and signed-in devices independently of your personal settings.</p><p id="network-offer" class="help-text" role="status"></p><a class="btn btn-secondary" href="/network">Manage network filtering</a></section>
     <button class="btn btn-secondary hidden" id="stats-retry">Retry counts</button>
     <section class="card"><h2 class="section-heading">Device setup</h2><p class="help-text">Adding another device or checking your connection?</p><a href="/setup">Open setup instructions →</a></section>
   </div>
@@ -63,6 +64,7 @@
   var authMsg = document.getElementById('auth-msg');
 
   async function loadStats() {
+    if(U.isAdmin()) loadNetworkOffer();
     try {
       var [rulesResp, subsResp, statsResp] = await Promise.all([
         fetch('/api/rules', { headers: U.authHeaders() }),
@@ -90,6 +92,16 @@
       U.showMsg(document.getElementById('stats-msg'), 'Could not load counts. Displayed counts may be stale. Retry to update.', 'error');
       U.show(document.getElementById('stats-retry'));
     }
+  }
+
+  async function loadNetworkOffer() {
+    var offer=document.getElementById('network-offer');
+    try {
+      var response=await fetch('/api/network',{headers:U.authHeaders()});
+      if(!response.ok)throw new Error('HTTP '+response.status);
+      var settings=await response.json();
+      offer.textContent=settings.offerSubscriptions?'First administrator: choose suggested network lists, choose none, or decide later. No lists are selected automatically.':'';
+    }catch(err){offer.textContent='Network settings could not be checked. Open network filtering to retry.';}
   }
 
   document.getElementById('stats-retry').addEventListener('click', loadStats);

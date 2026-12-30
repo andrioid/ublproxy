@@ -48,10 +48,27 @@
       <ul class="item-list" id="activity-list"></ul>
       <div class="empty-state hidden" id="activity-empty">No activity yet. Browse the web through the proxy to see events here.</div>
     </div>
+    <section class="card" aria-labelledby="allowed-hosts-title"><h2 id="allowed-hosts-title">Recent allowed hostnames</h2><p class="help-text">The 200 most recent distinct hostnames. Repeated hosts move to the top without removing other hosts. No paths, queries, client addresses or accounts are collected. Blocking a hostname affects every path and its subdomains; choose scope and review before saving.</p><div id="allowed-hosts-msg" class="msg" role="status"></div><ul id="allowed-hosts-list" class="item-list"></ul></section>
+    <section class="card network-editor hidden" id="activity-editor" aria-labelledby="activity-editor-title">
+      <h2 id="activity-editor-title">Review filtering change</h2>
+      <p class="help-text" id="activity-editor-target"></p>
+      <div class="form-row">
+        <label class="field">Change scope<select class="form-input" id="activity-editor-scope"><option value="">Choose scope…</option><option value="personal">Personal · your settings only</option><option value="network">Network · all devices</option></select></label>
+        <label class="field">Action<select class="form-input" id="activity-editor-action"><option value="allow">Allow request</option><option value="block">Block request</option><option value="disable">Disable matching source entry</option></select></label>
+      </div>
+      <label class="field hidden" id="activity-editor-source-group">Matching source (for disable)<select class="form-input" id="activity-editor-source"></select></label>
+      <div class="network-actions"><button class="btn btn-secondary" id="activity-editor-preview">Prepare draft</button><button class="btn btn-secondary" id="activity-editor-close">Cancel</button></div>
+      <div class="hidden" id="activity-editor-draft">
+        <label class="field">Exact rule text<textarea class="form-input" id="activity-editor-rule"></textarea></label>
+        <p class="help-text" id="activity-editor-effect"></p><button class="btn btn-primary" id="activity-editor-apply">Apply reviewed change</button>
+      </div>
+      <div class="msg" id="activity-editor-msg" role="status"></div>
+    </section>
   </div>
 </main>
 
 <script src="/static/shared.js"></script>
+<script src="/static/activity-editor.js"></script>
 <script>
 (function() {
   'use strict';
@@ -79,6 +96,7 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       allEntries = await resp.json();
       renderActivity();
+      await loadAllowedHosts();
       U.showMsg(loadMsg, 'Updated ' + new Date().toLocaleTimeString() + ' · Refreshes every 5 seconds', 'muted');
       U.hide(loadRetry);
       return;
@@ -86,6 +104,22 @@
       U.showMsg(loadMsg, 'Could not load or refresh data. Displayed entries may be stale. ' + err.message, 'error');
       U.show(loadRetry);
     }
+  }
+
+  async function loadAllowedHosts() {
+    var list=document.getElementById('allowed-hosts-list'),message=document.getElementById('allowed-hosts-msg');
+    try {
+      var response=await fetch('/api/activity/allowed-hosts',{headers:U.authHeaders()});if(!response.ok)throw Error('HTTP '+response.status);
+      var hosts=await response.json();list.innerHTML='';
+      hosts.forEach(function(host){
+        if(!host.host)return;
+        var row=document.createElement('li');row.className='item';var info=document.createElement('div');info.className='item-info';
+        var text=document.createElement('code');text.className='item-text';if(U.setTechnicalText)U.setTechnicalText(text,host.host);else text.textContent=host.host;info.appendChild(text);
+        var action=document.createElement('button');action.className='btn btn-secondary';action.textContent='Review host-wide block';action.setAttribute('aria-label','Review host-wide block for '+host.host);
+        action.addEventListener('click',function(){window.ublproxyActivityEditor.open({id:host.id,host:host.host,type:'allowed-host',feed:'allowed-hosts',sources:[]});});row.appendChild(info);row.appendChild(action);list.appendChild(row);
+      });
+      U.showMsg(message,hosts.length?'Recent allowed destinations only; existing activity totals are unchanged.':'No allowed hostnames yet.','muted');
+    }catch(err){U.showMsg(message,'Allowed hostnames could not be refreshed. Entries may be stale. '+err.message,'error');}
   }
 
   function renderActivity() {
@@ -131,6 +165,10 @@
       meta.className = 'activity-meta';
       meta.textContent = entry.ip + (entry.user ? ' \u00b7 ' + entry.user : '');
       detail.appendChild(meta);
+
+      var actions=document.createElement('div');actions.className='network-actions';
+      var edit=document.createElement('button');edit.className='btn btn-secondary btn-sm';edit.textContent='Review filtering change';edit.setAttribute('aria-label','Review filtering change for '+(entry.host||entry.url));
+      edit.addEventListener('click',function(){window.ublproxyActivityEditor.open(entry);});actions.appendChild(edit);detail.appendChild(actions);
 
       li.appendChild(time);
       li.appendChild(badge);
