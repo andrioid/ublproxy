@@ -2,16 +2,13 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
+	"sync"
 	"time"
-
-	"ublproxy/internal/blocklist"
 )
 
 func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +74,7 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	clientConn.SetDeadline(time.Now().Add(10 * time.Second))
 	tlsClientConn := tls.Server(clientConn, &tls.Config{
 		Certificates: []tls.Certificate{*tlsCert},
+		NextProtos:   []string{"h2", "http/1.1"},
 	})
 	if err := tlsClientConn.Handshake(); err != nil {
 		// Record before logging, so a quick retry is already passed through.
@@ -95,7 +93,7 @@ func (p *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// Clear the deadline after successful handshake
 	clientConn.SetDeadline(time.Time{})
 
-	p.proxyTLSRequests(context.Background(), tlsClientConn, host, port, clientIP, credID)
+	p.proxyTLSRequests(r.Context(), tlsClientConn, host, port, clientIP)
 }
 
 // withBufferedData returns a connection that replays data the HTTP server had
@@ -106,7 +104,12 @@ func withBufferedData(conn net.Conn, br *bufio.Reader) net.Conn {
 	if br.Buffered() == 0 {
 		return conn
 	}
-	return &replayConn{Conn: conn, reader: br}
+	// Read only the bytes already buffered through the original server's
+	// reader. Later reads must use the hijacked socket directly: the inner
+	// server uses read deadlines to stop background reads between requests,
+	// which would otherwise cancel the outer CONNECT request's context.
+	buffered := io.LimitReader(br, int64(br.Buffered()))
+	return &replayConn{Conn: conn, reader: bufio.NewReader(io.MultiReader(buffered, conn))}
 }
 
 // tunnelPassthrough establishes a transparent TCP tunnel between the client
@@ -141,146 +144,44 @@ func (p *proxyHandler) tunnelPassthrough(w http.ResponseWriter, r *http.Request,
 	bidirectionalCopy(clientConn, upstream)
 }
 
-// proxyTLSRequests reads HTTP requests from the intercepted client TLS
-// connection and forwards them to the upstream server. Supports keep-alive
-// by looping until the client closes the connection or an error occurs.
-func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.Conn, host, port, clientIP, credID string) {
-	clientReader := bufio.NewReader(clientTLS)
-
-	for {
-		req, err := http.ReadRequest(clientReader)
-		if err != nil {
-			if err != io.EOF {
-				logError("connect/read-request", err, clientIP, credID)
-			}
-			return
-		}
-
-		// Transparent shutdown must cancel upstream waits as well as closing the
-		// client socket, so pending setup hints can flush before database shutdown.
-		req = req.WithContext(connCtx)
-
-		targetURL := "https://" + host + req.URL.String()
-
-		// URL-level blocking for pattern rules (hostname was already
-		// checked at CONNECT time; this catches path-specific rules)
-		ctx := matchContextFromRequest(req)
-
-		// Apply $removeparam rules to strip tracking query parameters
-		if cleaned := p.applyRemoveParams(clientIP, targetURL, ctx); cleaned != targetURL {
-			targetURL = cleaned
-			if parsed, err := url.Parse(cleaned); err == nil {
-				req.URL = parsed
-			}
-		}
-
-		if rule, blocked := p.blockingRule(clientIP, targetURL, ctx); blocked {
-			p.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
-			logBlocked(host, targetURL, rule, clientIP, credID)
-			req.Body.Close()
-
-			// Serve neutered resource if a $redirect directive matches
-			resp := &http.Response{
-				StatusCode: http.StatusNoContent,
-				ProtoMajor: 1,
-				ProtoMinor: 1,
-				Header:     make(http.Header),
-			}
-			if name, ok := p.matchRedirect(clientIP, targetURL, ctx); ok {
-				if res, found := blocklist.LookupRedirectResource(name); found {
-					resp.StatusCode = http.StatusOK
-					if res.ContentType != "" {
-						resp.Header.Set("Content-Type", res.ContentType)
-					}
-					resp.Body = io.NopCloser(bytes.NewReader(res.Body))
-					resp.ContentLength = int64(len(res.Body))
-				}
-			}
-
-			resp.Write(clientTLS)
-			continue
-		}
-
-		upgradeReq := isWebSocketUpgrade(req.Header)
-
-		start := time.Now()
-		req.URL.Scheme = "https"
-		req.URL.Host = net.JoinHostPort(host, port)
-		req.RequestURI = ""
-
-		removeHopByHopHeaders(req.Header)
-
-		// Re-add upgrade headers that were stripped as hop-by-hop
-		if upgradeReq {
-			req.Header.Set("Connection", "Upgrade")
-			req.Header.Set("Upgrade", "websocket")
-		}
-
-		resp, err := p.transport.RoundTrip(req)
-		if err != nil {
-			logError("connect/roundtrip", err, clientIP, credID)
-			return
-		}
-
-		// WebSocket upgrade: switch to bidirectional copy
-		if upgradeReq && resp.StatusCode == http.StatusSwitchingProtocols {
-			upstreamConn, ok := resp.Body.(io.ReadWriteCloser)
-			if !ok {
-				resp.Body.Close()
-				logError("connect/upgrade", io.ErrUnexpectedEOF, clientIP, credID)
+// proxyTLSRequests serves both negotiated protocols through the same HTTP
+// handler. net/http owns downstream framing: an upstream HTTP/2 END_STREAM
+// without Content-Length must still terminate an HTTP/1.1 response (#39).
+func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.Conn, host, port, clientIP string) {
+	listener := &singleConnListener{conn: clientTLS}
+	var handlers sync.WaitGroup
+	var lifecycle sync.Mutex
+	stopped := false
+	server := &http.Server{
+		BaseContext: func(net.Listener) context.Context { return connCtx },
+		IdleTimeout: 90 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// HTTP/2 may still dispatch a stream while the connection closes.
+			// Gate registration before waiting for handlers during teardown.
+			lifecycle.Lock()
+			if stopped {
+				lifecycle.Unlock()
 				return
 			}
-			defer upstreamConn.Close()
+			handlers.Add(1)
+			lifecycle.Unlock()
+			defer handlers.Done()
 
-			resp.Body = nil
-			resp.Write(clientTLS)
-
-			logRequest(req.Method, targetURL+" [websocket]", resp.StatusCode, time.Since(start), clientIP, credID)
-
-			// clientReader may have buffered bytes past the HTTP request,
-			// so we read from it (not raw clientTLS). Writes go to clientTLS.
-			bidirectionalCopy(&readerWriter{r: clientReader, w: clientTLS}, upstreamConn)
-			return
-		}
-
-		// Block based on response headers ($header= rules)
-		if rule, blocked := p.headerBlockingRule(clientIP, targetURL, ctx, resp.Header); blocked {
-			resp.Body.Close()
-			p.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
-			logBlocked(host, targetURL, rule, clientIP, credID)
-			blocked := &http.Response{
-				StatusCode: http.StatusNoContent,
-				ProtoMajor: 1,
-				ProtoMinor: 1,
-				Header:     make(http.Header),
-			}
-			blocked.Write(clientTLS)
-			continue
-		}
-
-		// Inject $csp and $permissions response headers
-		p.applyModifierHeaders(resp, clientIP, targetURL, ctx)
-
-		// Replace ad elements in HTML responses (skip HEAD — no body to modify)
-		if req.Method != http.MethodHead {
-			if modified, stats := p.applyElementHiding(resp, host, clientIP); stats.Modified {
-				resp.Body.Close()
-				resp.Body = io.NopCloser(bytes.NewReader(modified))
-				resp.ContentLength = int64(len(modified))
-			}
-		}
-
-		if err := resp.Write(clientTLS); err != nil {
-			resp.Body.Close()
-			logError("connect/write-response", err, clientIP, credID)
-			return
-		}
-		resp.Body.Close()
-
-		logRequest(req.Method, targetURL, resp.StatusCode, time.Since(start), clientIP, credID)
-
-		if resp.Close {
-			return
-		}
+			// Bind routing to the intercepted destination, not a stream's
+			// :authority or an absolute-form URL supplied by the client.
+			req.URL.Scheme = "https"
+			req.URL.Host = net.JoinHostPort(host, port)
+			req.RemoteAddr = net.JoinHostPort(clientIP, "0")
+			p.handleHTTP(w, req)
+		}),
 	}
+	// Server.Close does not own hijacked WebSocket connections. Closing the
+	// TLS socket also releases upgrades when transparent shutdown cancels ctx.
+	stop := context.AfterFunc(connCtx, func() { clientTLS.Close() })
+	defer stop()
+	server.Serve(listener)
+	lifecycle.Lock()
+	stopped = true
+	lifecycle.Unlock()
+	handlers.Wait()
 }

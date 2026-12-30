@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -70,12 +69,11 @@ func newProxyHandler(certs *ca.Cache, caCertPEM []byte) *proxyHandler {
 	return &proxyHandler{
 		certs:     certs,
 		caCertPEM: caCertPEM,
-		// Force HTTP/1.1 upstream. Go's default HTTP/2 support causes hangs
-		// with certain Cloudflare hosts in a MITM proxy scenario.
 		transport: &http.Transport{
 			// INT-02: preserve the client header, including its absence, and wire body.
-			DisableCompression:    true,
-			TLSNextProto:          make(map[string]func(authority string, c *tls.Conn) http.RoundTripper),
+			DisableCompression: true,
+			// INT-03: negotiate HTTP/2 even with custom dialers or TLS roots.
+			ForceAttemptHTTP2:     true,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 			IdleConnTimeout:       90 * time.Second,

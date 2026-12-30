@@ -204,7 +204,7 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	clientBuf.Flush()
 
 	// Bidirectional copy between client and upstream
-	bidirectionalCopy(clientConn, upstreamConn)
+	bidirectionalCopy(withBufferedData(clientConn, clientBuf.Reader), upstreamConn)
 }
 
 // matchContextFromRequest builds a MatchContext from the HTTP request.

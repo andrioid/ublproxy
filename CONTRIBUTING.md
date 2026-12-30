@@ -125,6 +125,50 @@ and Vary gains Accept-Encoding without losing existing tokens or `*`. The HTTP,
 CONNECT and transparent HTTP paths all use this representation metadata.
 Scriptlet selection and matching are independent of this encoding layer.
 
+### Intercepted HTTP protocols
+
+INT-03 covers HTTP/2 on both hops of intercepted HTTPS, in CONNECT and
+transparent mode. Client ALPN and upstream negotiation are independent;
+HTTP/1.1 remains available on either side. The outer explicit proxy connection
+and transparent portal serving are unchanged.
+
+After the existing TLS handshake and trust tracking, `proxyTLSRequests` runs
+`net/http.Server` over a single-connection listener. Its handler binds the
+request URL to the intercepted destination and uses `handleHTTP` for filtering.
+The listener preserves `ConnectionState` on its wrapped TLS connection so Go's
+server recognizes negotiated HTTP/2. It waits for the connection to close;
+connection teardown waits for registered handlers. The connection context
+cancels upstream requests during transparent shutdown, and normal disconnects
+or HTTP/2 stream resets cancel the associated request context.
+
+Let `net/http` frame downstream responses. An upstream HTTP/2 response can
+have neither Content-Length nor Transfer-Encoding; writing that response with
+`http.Response.Write` to an HTTP/1.1 client can leave the client waiting forever.
+The shared server supplies the appropriate framing and supports keep-alive.
+This reproduces one possible explanation for the historical Cloudflare hangs,
+not confirmation of their original cause. Enabling HTTP/2 is not a fix for
+Hacker News returning HTTP 419.
+
+RFC 6455 WebSocket requests retain their Upgrade headers and use Go's
+HTTP/1.1 upgrade transport path, including when an HTTP/2 connection is already
+pooled for that origin. Hijacking must replay buffered client bytes before
+reading the socket. Extended CONNECT WebSockets over HTTP/2 are not implemented.
+
+`http2_test.go` exercises real CONNECT and transparent listeners, with generated
+client trust roots and a verified local TLS upstream. Run the protocol matrix,
+multiplexing, filtering, unknown-length framing, cancellation, lifecycle,
+WebSocket upgrade and certificate rejection regressions with:
+
+```sh
+go test . -run TestInterceptedHTTP2 -count=1 -timeout=90s
+```
+
+The framing regression uses a connection deadline and follows each response
+with another request on the same connection. It covers unmodified HTML,
+filtered HTML and non-HTML responses. These local tests do not establish
+compatibility with every browser, CDN or real transparent firewall deployment.
+HTTP/3 behavior is unchanged.
+
 ### Comparing proxy vs direct
 
 ```sh

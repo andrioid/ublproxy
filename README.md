@@ -79,6 +79,10 @@ Signing in never changes the pages you visit by itself: a signed-in user and a g
 
 Desktop browsers connect to the proxy over HTTPS. The proxy generates per-host TLS certificates on the fly using its own CA. Mobile devices (iOS/Android) connect over plain HTTP because they don't support HTTPS proxy connections — the MITM tunnel within the connection is still TLS-encrypted.
 
+### HTTP/2 for intercepted HTTPS
+
+Explicit CONNECT tunnels and transparent HTTPS negotiate HTTP/2 with clients and upstream servers independently, with HTTP/1.1 fallback on either side. Multiple requests can share one intercepted HTTP/2 connection, and URL blocking and HTML filtering still apply. WebSockets continue to use HTTP/1.1 upgrades. Upstream certificates remain verified.
+
 ### Strips away scripts, images and embeds
 
 Blocked requests for scripts, images, iframes and other embedded resources are stopped at the proxy before they reach your browser. Blocked resources can be replaced with neutered placeholders (`$redirect`) to satisfy anti-adblock detection.
