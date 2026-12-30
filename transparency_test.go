@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1103,8 +1104,13 @@ func TestTransparencyRevalidationRefetchFailures(t *testing.T) {
 					t.Errorf("origin saw %d requests, want 2", n)
 				}
 				if failure == "during body" {
+					// The abort must reach the client as an abort. The test's
+					// own connection deadline expiring would prove nothing:
+					// it is what a stalled response looks like.
 					if got.err == nil || (got.resp != nil && got.resp.StatusCode == http.StatusNotModified) {
 						t.Errorf("failed refetch body became a clean response: %v %v", got.resp, got.err)
+					} else if isDeadlineError(got.err) {
+						t.Errorf("response stalled until the test deadline instead of aborting: %v", got.err)
 					}
 					return
 				}
@@ -1225,4 +1231,76 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// isDeadlineError reports a test's own connection deadline or timeout.
+func isDeadlineError(err error) bool {
+	var ne net.Error
+	return errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}
+
+// INT-04, #46 review: HTTP/2 can carry trailers after a body of known
+// length; HTTP/1.1 only after a chunked one. Crossing protocols must keep the
+// trailers, and an ordinary known length without trailers stays a known
+// length.
+func TestTransparencyKnownLengthTrailers(t *testing.T) {
+	for _, tc := range transparencyMatrix() {
+		t.Run(tc.subtestN, func(t *testing.T) {
+			t.Parallel()
+			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				w.Header().Set("X-Body", string(body))
+				w.Header().Set("X-Request-Length", strconv.FormatInt(r.ContentLength, 10))
+				w.Header().Set("X-Request-Trailer", r.Trailer.Get("X-End"))
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Header().Set("Content-Length", "5")
+				if r.URL.Path == "/trailer" {
+					w.Header().Set("Trailer", "X-Sum")
+				}
+				io.WriteString(w, "hello")
+				if r.URL.Path == "/trailer" {
+					w.Header().Set("X-Sum", "abc")
+				}
+			}), blocklist.NewRuleSet())
+			for _, withTrailer := range []bool{true, false} {
+				path := "/plain"
+				if withTrailer {
+					path = "/trailer"
+				}
+				req := browserRequest(t, "example.com", path)
+				req.Method = http.MethodPost
+				req.Header.Set("Sec-Fetch-Dest", "empty")
+				req.Header.Set("TE", "trailers")
+				req.Body = io.NopCloser(strings.NewReader("chunk"))
+				req.ContentLength = 5
+				if withTrailer && tc.downH2 {
+					// Only HTTP/2 can send a request trailer with a known length.
+					req.Trailer = http.Header{"X-End": {"done"}}
+				}
+				got := roundTrip(t, dialProxyHost(t, env, "example.com", tc.downH2), req)
+				if got.err != nil {
+					t.Fatal(got.err)
+				}
+				h := got.resp.Header
+				if h.Get("X-Body") != "chunk" || string(got.body) != "hello" {
+					t.Fatalf("%s: bodies %q / %q", path, h.Get("X-Body"), got.body)
+				}
+				if req.Trailer != nil && h.Get("X-Request-Trailer") != "done" {
+					t.Errorf("%s: request trailer lost (origin saw length %s)", path, h.Get("X-Request-Length"))
+				}
+				if withTrailer {
+					// An HTTP/1.1 origin cannot send trailers after a known
+					// length at all, so only HTTP/2 origins send them here.
+					if tc.upH2 && got.resp.Trailer.Get("X-Sum") != "abc" {
+						t.Errorf("%s: response trailer lost: header %v, trailer %v", path, h, got.resp.Trailer)
+					}
+					continue
+				}
+				// No trailers: known lengths stay known in both directions.
+				if h.Get("X-Request-Length") != "5" || got.resp.ContentLength != 5 {
+					t.Errorf("%s: known length lost: origin saw %s, client got %d", path, h.Get("X-Request-Length"), got.resp.ContentLength)
+				}
+			}
+		})
+	}
 }

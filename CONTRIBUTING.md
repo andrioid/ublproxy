@@ -162,7 +162,9 @@ Residual memory therefore grows with the size of undecided pages and with
 how many are in flight. Both holds use `chunkBuffer` (`chunk_buffer.go`),
 which grows without copying, and edits to held output (head content, meta
 nonces) are applied as it is written out rather than in place. A committed
-stream holds at most `drainSize` of output between flushes. Per-tag work
+stream hands output to the encoder once `drainSize` has built up, and the
+encoder is flushed to the client before every upstream read that follows,
+even when nothing new was written since. Per-tag work
 allocates nothing that grows with the page. Only class and id values that
 some selector names are tracked, as token numbers, so long or numerous
 unrelated values cost nothing. Encoders of completed responses are reused.
@@ -194,9 +196,12 @@ HTTP):
   the connection (`withUpstreamTrace`).
 - A missing `User-Agent` stays missing, and so does a missing `Content-Type`:
   net/http would otherwise add its own product name or a sniffed type.
-- Request and response trailers are forwarded. An edited page drops the
-  trailers that describe the original bytes (`representationFields`:
-  digests and validators), as its header does. 1xx responses such as `103
+- Request and response trailers are forwarded. HTTP/2 can send trailers
+  after a body of known length, HTTP/1.1 only after a chunked one, so a
+  message with trailers is forwarded without its length; messages without
+  trailers keep theirs. An edited page drops the trailers that describe the
+  original bytes (`representationFields`: digests and validators), as its
+  header does. 1xx responses such as `103
   Early Hints` are forwarded with this hop's `Via` entry, except 100 and
   101, which net/http and the upgrade path handle.
 - `Via` gains one entry after any existing chain: the protocol version
@@ -363,7 +368,8 @@ Tests are event-driven: a passing test never waits for a timer.
   (`streamGuard`) are there so a broken build fails instead of hanging.
   Successful runs never reach them, so do not tune them to make a test pass.
   When a test expects an error, check that it is not the test's own deadline
-  (`errBodyTimeout`): a hang must not pass as the expected failure.
+  (`errBodyTimeout`, `isDeadlineError`): a hang must not pass as the expected
+  failure.
 - **No sleeps on the success path.** If a test needs to know that a
   goroutine reached a point, have it signal a channel.
 - Slow matrix subtests call `t.Parallel()`. Keep per-test state on the

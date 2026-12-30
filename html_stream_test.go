@@ -1021,3 +1021,68 @@ func TestHTMLStreamHeldBufferAllocations(t *testing.T) {
 		}
 	}
 }
+
+// #46 review: committed output handed to the encoder between upstream reads
+// must still be flushed to the client before the next read waits, for any
+// mix of tag sizes and at the exact drain boundary.
+func TestHTMLStreamDrainedOutputIsFlushed(t *testing.T) {
+	cases := map[string]string{
+		"one token of exactly drainSize": `<div data-a="` + strings.Repeat("x", drainSize-len(`<div data-a="">`)) + `">`,
+		"one token past drainSize":       `<div data-a="` + strings.Repeat("x", drainSize) + `">`,
+		"short tags ending at drainSize": strings.Repeat("<p>x</p>", drainSize/8),
+		"short tags past drainSize":      strings.Repeat("<p>x</p>", drainSize/8+1),
+	}
+	for name, first := range cases {
+		for _, originGzip := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/origin_gzip=%t", name, originGzip), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					p := &proxyHandler{sessions: newSessionMap()}
+					p.baselineRules.Store(streamRules("##div > .late"))
+					r, w := io.Pipe()
+					header := htmlHeaders()
+					if originGzip {
+						header.Set("Content-Encoding", "gzip")
+					}
+					req := browserRequest(t, "example.com", "/")
+					req.Header.Set("Accept-Encoding", "gzip")
+					resp := &http.Response{StatusCode: 200, Header: header, Body: r, Request: req}
+					plan := p.planHTML(resp, "example.com", "127.0.0.1")
+					out := new(commitRecorder)
+					done := make(chan error, 1)
+					go func() {
+						defer r.Close()
+						_, _, err := p.filterHTML(plan, resp, out, false)
+						done <- err
+					}()
+					var origin io.Writer = w
+					var zw *gzip.Writer
+					if originGzip {
+						zw = gzip.NewWriter(w)
+						origin = zw
+					}
+					io.WriteString(origin, first)
+					if zw != nil {
+						zw.Flush()
+					}
+					synctest.Wait() // the filter now waits for the origin
+					zr, err := gzip.NewReader(bytes.NewReader(out.Bytes()))
+					if err != nil {
+						t.Fatalf("no gzip output yet: %v", err)
+					}
+					got, _ := io.ReadAll(zr) // ends at the flushed data
+					if !strings.Contains(string(got), first) {
+						t.Errorf("client has %d decoded bytes; complete tokens withheld while the origin waits", len(got))
+					}
+					io.WriteString(origin, "</div>")
+					if zw != nil {
+						zw.Close()
+					}
+					w.Close()
+					if err := <-done; err != nil {
+						t.Fatal(err)
+					}
+				})
+			})
+		}
+	}
+}

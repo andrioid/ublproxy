@@ -114,6 +114,11 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// Request trailers arrive after the body; sharing the map forwards
 	// them once net/http has read them (INT-04).
 	outReq.Trailer = r.Trailer
+	if len(r.Trailer) > 0 {
+		// HTTP/2 can send trailers after a known length; HTTP/1.1 only
+		// after a chunked body, so the length cannot be kept.
+		outReq.ContentLength = -1
+	}
 
 	resp, err := p.transport.RoundTrip(withUpstreamTrace(outReq, w))
 	if err != nil {
@@ -496,6 +501,9 @@ func writeResponseHeader(w http.ResponseWriter, resp *http.Response) {
 		h["Content-Type"] = nil
 	}
 	if len(resp.Trailer) > 0 {
+		// As for requests: a known length would make an HTTP/1.1 client
+		// connection unable to carry the trailers.
+		h.Del("Content-Length")
 		names := make([]string, 0, len(resp.Trailer))
 		for name := range resp.Trailer {
 			names = append(names, name)

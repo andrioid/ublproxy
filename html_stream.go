@@ -337,6 +337,7 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 
 	var encoder flushWriteCloser
 	var clientErr error
+	unflushed := false // the encoder holds output the client has not got
 	// drain hands committed output to the encoder without a network flush,
 	// so one large decoded read never accumulates in memory.
 	drain := func() error {
@@ -346,15 +347,22 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 		}
 		f.edits = nil
 		f.out.Reset()
+		unflushed = true
 		return nil
 	}
 	flush := func() error {
-		if !f.committed || f.out.Len() == 0 {
+		if !f.committed {
 			return nil
 		}
-		if err := drain(); err != nil {
-			return err
+		if f.out.Len() > 0 {
+			if err := drain(); err != nil {
+				return err
+			}
 		}
+		if !unflushed {
+			return nil
+		}
+		unflushed = false
 		if err := encoder.Flush(); err != nil {
 			clientErr = err
 			return errClientGone
