@@ -94,8 +94,8 @@ These are controlled fixtures, not live sites. They do not cover real devices, b
 **Keep site-specific hiding enabled.** Across 80 paired replays of 20 public
 pages, the change in [#60](https://github.com/andrioid/ublproxy/pull/60)
 preserved the observed pointer, keyboard focus, scroll and menu outcomes.
-WIRED was the one page where the site's own JavaScript created elements
-matching the newly included selectors during observation. The study supports
+WIRED was the only page with a match for the newly included selectors
+at the 600 ms sampling point. The study supports
 the scoped change. It gives little evidence for how often users will encounter
 a delayed popup, and the generic CSS experiment remains test-only.
 
@@ -117,7 +117,8 @@ and heading counts stable. Treat the cross-load difference as inconclusive.
 ### Page usability
 
 Each column counts outcomes per proxy version across both list configurations.
-The counts and the individual outcomes agreed before and after the change.
+Click or tap success, the tag name focused by Tab and whether the window
+moved agreed within each pair. The distance moved varied in 34 pairs.
 
 | Check | Desktop | Touch |
 | --- | ---: | ---: |
@@ -136,21 +137,45 @@ The counts and the individual outcomes agreed before and after the change.
 - CNN and OpenStreetMap did not scroll the window in either layout. Mozilla
   did not scroll on touch. The same outcomes occurred without filtering.
   A fixed-height view or inner scroll area can also explain this result.
-- Separate replays on 11 pages tried the first visible collapsed button
-  marked with `aria-expanded`. Of 44 paired checks, 14 expanded, 10 received
+- Separate replays tried the first visible button marked with
+  `aria-expanded="false"` on BBC, CNN, The Independent, The Verge,
+  Tom’s Hardware, CNET, WIRED, ESPN, MDN, IKEA and OpenStreetMap. Of 44 paired checks, 14 expanded, 10 received
   input without reporting expansion, six could not be activated and 14 had
   no visible candidate. BBC and CNET expanded on both layouts. WIRED, MDN
   and OpenStreetMap expanded on touch. All eight expansions with an
   `aria-controls` target exposed a visible panel. No expansion result changed.
-- Uncaught error messages were identical in each pair. The limited asset
-  set caused fetch failures. Two pages also exposed a pre-existing issue
-  with external script removal. See [#61](https://github.com/andrioid/ublproxy/issues/61).
-  With EasyList and EasyPrivacy, WIRED reported zero errors on original and
-  CSS-only HTML and 19 when blocked script tags were replaced by comments.
-  Good Food went from one to 16. The additional messages were React
-  [#418](https://react.dev/errors/418) and [#423](https://react.dev/errors/423).
-  Neither variant could fetch the blocked scripts. The CSS-only control
-  kept the original script elements.
+- The first 100 characters of each recorded uncaught page error agreed within
+  each pair. The limited asset set caused fetch failures. Two pages
+  exhibited additional React errors under both proxy versions.
+
+### Isolating the hydration errors
+
+The first comparison removed only the first injected stylesheet and
+misattributed the errors to script removal. The corrected run accounted for
+all seven injected styles on WIRED and all four on Good Food. Removing them
+from the filtered document yielded exactly the original HTML with one or
+two external script elements respectively replaced by comments.
+
+With EasyList and EasyPrivacy and the Good Food logo available, the following
+uncaught error counts held in both layouts. The blocked scripts remained
+unavailable in every variant.
+
+| Document variant | WIRED | Good Food |
+| --- | ---: | ---: |
+| Original HTML | 0 | 1 |
+| Replace blocked scripts with comments only | 0 | 1 |
+| Keep original script tags and inject all filter CSS | 19 | 16 |
+| Normal filtered HTML | 19 | 16 |
+| Empty inert scripts instead of comments, same CSS | 19 | 16 |
+| Move all injected styles to the end of the head | 0 | 1 |
+| Move only late styles to the end of the body | 0 | 1 |
+
+The last two variants retained the script replacements. Moving the same
+styles out of the application’s element sequence eliminated React
+[#418](https://react.dev/errors/418) and [#423](https://react.dev/errors/423).
+The remaining Good Food error was a failed fetch. This isolates a placement
+problem in these captures. It leaves open how to avoid showing ads during
+streaming, tracked in [#61](https://github.com/andrioid/ublproxy/issues/61).
 
 ### Additional selector probes and size
 
@@ -192,9 +217,13 @@ USA Today, Etsy, Booking.com, Skyscanner, Timeanddate, W3Schools and Britannica.
 To repeat the comparison with fresh captures:
 
 1. Fetch signed-out HTTPS documents once. Keep the final URL, decoded HTML,
-   content type and CSP headers. Cache linked static CSS and JS from the site
-   and selected asset hosts, up to 80 files per page, prioritizing CSS.
-   This run saved 430 page resources (429 distinct URLs). Keep captures in `tmp/`.
+   content type and CSP headers. Use one shared URL cache for HTTPS stylesheet
+   links and external scripts whose paths end in `.css` and `.js` respectively.
+   Keep the first 80 distinct URLs per page in source order with CSS first.
+   Allow the final page host plus `assets.guim.co.uk`, `static.files.bbci.co.uk`,
+   `static.bbci.co.uk`, `vanilla.futurecdn.net`, `search-api.fie.futurecdn.net`,
+   `static0.howtogeekimages.com`, `www.techradar.com`, `a.espncdn.com` and
+   `r.cdnst.net`. This run saved 430 page resources (429 distinct URLs). Keep captures in `tmp/`.
    Page content and build assets change, so fresh results will vary.
 2. Use the [pinned snapshots](internal/blocklist/testdata/compat/snapshots.txt)
    in the combinations above. Run each document through the guest
