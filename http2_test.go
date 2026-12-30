@@ -85,6 +85,11 @@ func startInterceptedEnv(t *testing.T, mode string, upstreamH2 bool, handler htt
 
 func (e *interceptedEnv) dial(t *testing.T, h2 bool) *tls.Conn {
 	t.Helper()
+	return e.dialPort(t, h2, "443")
+}
+
+func (e *interceptedEnv) dialPort(t *testing.T, h2 bool, port string) *tls.Conn {
+	t.Helper()
 	raw, err := net.DialTimeout("tcp", e.address, 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +98,7 @@ func (e *interceptedEnv) dial(t *testing.T, h2 bool) *tls.Conn {
 	raw.SetDeadline(time.Now().Add(4 * time.Second))
 	var tunnel net.Conn = raw
 	if e.mode == "connect" {
-		tunnel = &earlyHelloConn{Conn: raw, target: "example.com:443"}
+		tunnel = &earlyHelloConn{Conn: raw, target: net.JoinHostPort("example.com", port)}
 	}
 	protocols := []string{"http/1.1"}
 	if h2 {

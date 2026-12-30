@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -171,6 +172,13 @@ func (p *proxyHandler) proxyTLSRequests(connCtx context.Context, clientTLS *tls.
 			// :authority or an absolute-form URL supplied by the client.
 			req.URL.Scheme = "https"
 			req.URL.Host = net.JoinHostPort(host, port)
+			// FLT-01: default HTTPS ports are implicit in canonical filtering
+			// URLs. Keep nondefault CONNECT ports, and never trust :authority.
+			if port == "443" {
+				req.URL.Host = strings.TrimSuffix(req.URL.Host, ":443")
+			}
+			req.URL.User = nil
+			req.Host = req.URL.Host
 			req.RemoteAddr = net.JoinHostPort(clientIP, "0")
 			p.handleHTTP(w, req)
 		}),

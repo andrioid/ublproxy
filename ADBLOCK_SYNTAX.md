@@ -18,6 +18,12 @@ Implementation: `internal/blocklist/`
 | HOSTS file format | `0.0.0.0 example.com` | Supported | Treated as `\|\|hostname^` |
 | Exception filters `@@` | `@@\|\|example.com^` | Supported | Layered evaluation |
 
+For intercepted HTTPS, URL matching uses the intercepted destination with the
+default port omitted. For example, `|https://example.com/ad.js|` matches traffic
+to port 443; a nondefault CONNECT port remains explicit, as in
+`|https://example.com:8443/ad.js|`. A request's Host or HTTP/2 authority cannot
+change that destination or bypass its URL rules.
+
 ## Network Filter Options (`$` modifiers)
 
 ### Resource Type Options

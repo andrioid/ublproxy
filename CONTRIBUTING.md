@@ -135,6 +135,13 @@ and transparent portal serving are unchanged.
 After the existing TLS handshake and trust tracking, `proxyTLSRequests` runs
 `net/http.Server` over a single-connection listener. Its handler binds the
 request URL to the intercepted destination and uses `handleHTTP` for filtering.
+Filtering URLs omit the default HTTPS port (`https://example.com/ad.js`) and
+retain nondefault CONNECT ports (`https://example.com:8443/ad.js`). Both the URL
+and upstream Host remain pinned to the intercepted destination, regardless of
+an absolute-form request authority or HTTP/2 `:authority`. The incoming body's
+ContentLength is preserved when constructing outbound requests, including -1
+for unknown-length uploads.
+
 The listener preserves `ConnectionState` on its wrapped TLS connection so Go's
 server recognizes negotiated HTTP/2. It waits for the connection to close;
 connection teardown waits for registered handlers. The connection context
@@ -145,6 +152,12 @@ Let `net/http` frame downstream responses. An upstream HTTP/2 response can
 have neither Content-Length nor Transfer-Encoding; writing that response with
 `http.Response.Write` to an HTTP/1.1 client can leave the client waiting forever.
 The shared server supplies the appropriate framing and supports keep-alive.
+If an upstream body read or downstream write fails after headers have been
+sent, forwarding panics with `http.ErrAbortHandler`. This lets the server close
+the HTTP/1.1 response or reset the HTTP/2 stream instead of marking a truncated
+body complete. Server-sent events (including media type parameters) and other
+unknown-length responses flush headers and each copied write, following Go's
+ReverseProxy policy. Ordinary known-length downloads retain normal buffering.
 This reproduces one possible explanation for the historical Cloudflare hangs,
 not confirmation of their original cause. Enabling HTTP/2 is not a fix for
 Hacker News returning HTTP 419.
@@ -167,6 +180,12 @@ The framing regression uses a connection deadline and follows each response
 with another request on the same connection. It covers unmodified HTML,
 filtered HTML and non-HTML responses. These local tests do not establish
 compatibility with every browser, CDN or real transparent firewall deployment.
+`http2_review_test.go` adds the review regressions for canonical anchored URL
+rules, nondefault ports and hostile request authorities, aborted bodies after
+a delivered prefix, live SSE events, and known/unknown upload lengths. Each
+runs through both public proxy modes and every hop-protocol combination. An
+additional check ensures ordinary known-length downloads do not explicitly
+flush on every write.
 HTTP/3 behavior is unchanged.
 
 ### Comparing proxy vs direct
