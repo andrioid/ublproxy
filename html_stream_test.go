@@ -333,6 +333,8 @@ func TestHTMLStreamEarlyConfirmedEdit(t *testing.T) {
 	}{
 		// A scriptlet applies to every page on the site.
 		{"scriptlet", []string{"example.com##+js(set, adsLoaded, true)"}, streamFirst + "</head><body>" + streamFirstEnd, "adsLoaded", []string{"script-src"}, []string{"style-src"}},
+		// This class only appears after the initial HTML has been delivered.
+		{"delayed site selector", []string{"example.com##.after-load"}, streamFirst + "</head><body>" + streamFirstEnd, ".after-load { display: none !important; }", []string{"style-src"}, []string{"script-src"}},
 		// Attribute selectors cannot be pre-checked, so CSS is certain.
 		{"unfiltered selector", []string{"example.com##div[data-ad]"}, streamFirst + "</head><body>" + streamFirstEnd, "div[data-ad] { display: none !important; }", []string{"style-src"}, []string{"script-src"}},
 		// A blocked script tag in the first part is stripped there.
@@ -683,6 +685,7 @@ func TestHTMLStreamMetaPolicyAfterCommit(t *testing.T) {
 	}{
 		{"scriptlet and late CSS", []string{"example.com##+js(set, adsLoaded, true)", "##.late"}, []string{"script", "style"}},
 		{"CSS that needs no match", []string{"##div > .late"}, []string{"style"}},
+		{"site CSS for a later insertion", []string{"example.com##.after-load"}, []string{"style"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

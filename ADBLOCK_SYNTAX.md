@@ -186,6 +186,8 @@ A blocking rule with any option not listed in this document (for example `$repla
 | Hostname regex (`/regex/##.ad`) | Not implemented | |
 | CSS injection (`##.ad {height: 0}`) | Not supported | Element hiding rules can only hide elements (SEC-05). Rules with a declaration block are skipped |
 
+For example, `example.com##.promo` can hide a popup that JavaScript adds after load, even if the original page has no `promo` class. Simple generic rules such as `##.promo` and exclusion-only rules such as `~other.test##.promo` still need that class in the original HTML. Hiding an overlay can still leave scrolling locked.
+
 Each selector that applies to a page becomes its own `selector { display: none !important; }` rule, so a selector the browser doesn't understand only affects itself. A selector also has to be a plain CSS selector and nothing else, or it could add CSS of its own. Selectors containing `{`, `}`, `;`, `<`, `@` or `-->` outside quotes, a comment, an unclosed string or bracket, a trailing `\`, a leading `^`, a function such as `url()`, an escaped pseudo-class name, or a functional pseudo-class other than the standard ones (`:not()`, `:is()`, `:where()`, `:has()`, `:nth-child()` and similar) are skipped when lists load. The portal refuses to save them and says why.
 
 ### Procedural Cosmetic Filters

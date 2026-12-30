@@ -4,15 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// #51 A5: the browser fixtures (scripts/browser-fixtures.mjs) are only
-// meaningful if each page went through the production HTML filter and kept
-// what the browser later checks. This checks those premises without a
-// browser. Known limitations are not asserted either way, so a fix (A6)
-// does not break this test.
+// Check the inputs to scripts/browser-fixtures.mjs before running Chromium.
+// The generic prototype is a separate trial with a test-only plan change.
 func TestBrowserCompatFixtures(t *testing.T) {
 	fixtures := compatFixtures(t)
 	if len(fixtures) == 0 {
@@ -35,8 +33,12 @@ func TestBrowserCompatFixtures(t *testing.T) {
 				if p.When == "delayed" && strings.Contains(fx.Body, p.Marker) {
 					t.Errorf("delayed probe %s is already in the HTML", p.Selector)
 				}
-				if p.Expect == "hidden" && p.When == "initial" && !hidesSelector(fx.Body, p.Selector) {
-					t.Errorf("filter did not hide %s at load", p.Selector)
+				selector := p.Selector
+				if p.HideWith != "" {
+					selector = p.HideWith
+				}
+				if p.Expect == "hidden" && !hidesSelector(fx.Body, selector) {
+					t.Errorf("filter did not include CSS for %s", selector)
 				}
 				switch p.Expect {
 				case "hidden", "visible", "limitation":
@@ -67,7 +69,7 @@ func TestBrowserCompatFixtures(t *testing.T) {
 			}
 		})
 	}
-	// The fixtures cover each area A5 names, in both expectations.
+	// Require both regression checks and diagnostics.
 	var initial, delayed, limitation, scroll, focus, controls bool
 	for _, fx := range fixtures {
 		for _, p := range fx.Probes {
@@ -111,6 +113,7 @@ func hidesSelector(body, sel string) bool {
 // diagnostic and never fails on it.
 type compatProbe struct {
 	Selector string `json:"selector"`
+	HideWith string `json:"-"` // optional CSS selector when probing by a different ID
 	Marker   string `json:"-"` // its literal class="x" or id="x" markup
 	When     string `json:"when"`
 	Expect   string `json:"expect"` // hidden, visible or limitation
@@ -196,24 +199,26 @@ func compatFixtures(t *testing.T) []compatFixture {
 		},
 		{
 			Name:    "delayed",
-			Rules:   []string{"##.ad-banner", "##.late-popup", "example.com##.late-promo", "##.late-overlay"},
+			Rules:   []string{"##.ad-banner", "##.late-popup", "example.com##.late-promo", "example.com##.site-overlay", "##.late-overlay"},
 			Delayed: true,
-			Body: compatPage(`#late-box{position:relative}.late-overlay{position:absolute;inset:0;background:#c33}`, compatChrome+
-				`<main id="main">`+article+`<button id="read-more">Read more</button><div id="late-box"><button id="late-button">Continue</button></div></main>`, map[string]string{
+			Body: compatPage(`#late-box,#site-box{position:relative}.site-overlay,.late-overlay{position:absolute;inset:0;background:#c33}`, compatChrome+
+				`<main id="main">`+article+`<div id="site-box"><button id="read-more">Read more</button></div><div id="late-box"><button id="late-button">Continue</button></div></main>`, map[string]string{
 				"main": `<div class="ad-banner" id="late-seen">Delayed ad, selector also at load</div><p class="late-article">Delayed site content</p>` +
 					`<div class="late-popup">Delayed generic popup</div><div class="late-promo">Delayed site-specific promo</div>`,
+				"site-box": `<div class="site-overlay"><button id="close-promo">Dismiss</button></div>`,
 				"late-box": `<div class="late-overlay">Delayed overlay</div>`,
 			}),
 			Probes: []compatProbe{
 				{Selector: ".ad-banner", When: "initial", Expect: "hidden"},
-				{Selector: "#late-seen", When: "delayed", Expect: "hidden"},
+				{Selector: "#late-seen", HideWith: ".ad-banner", When: "delayed", Expect: "hidden"},
 				{Selector: ".late-article", When: "delayed", Expect: "visible"},
-				{Selector: ".late-popup", When: "delayed", Expect: "limitation", Note: "generic selector absent at load; delayed hiding is #51 A6"},
-				{Selector: ".late-promo", When: "delayed", Expect: "limitation", Note: "site-specific selector absent at load; delayed hiding is #51 A6"},
-				{Selector: ".late-overlay", When: "delayed", Expect: "limitation", Note: "delayed overlay over a control; delayed hiding is #51 A6"},
+				{Selector: ".late-popup", When: "delayed", Expect: "limitation", Note: "generic class absent from the initial HTML"},
+				{Selector: ".late-promo", When: "delayed", Expect: "hidden"},
+				{Selector: ".site-overlay", When: "delayed", Expect: "hidden"},
+				{Selector: ".late-overlay", When: "delayed", Expect: "limitation", Note: "generic overlay class absent from the initial HTML"},
 			},
 			Controls:        []compatControl{{ID: "search", Kind: "input"}, {ID: "read-more", Kind: "button"}},
-			LimitedControls: []compatControl{{ID: "late-button", Kind: "button", Note: "covered by the delayed overlay until delayed hiding exists"}},
+			LimitedControls: []compatControl{{ID: "late-button", Kind: "button", Note: "covered by the delayed generic overlay"}},
 			TabOrder:        []string{"home", "search", "read-more", "late-button"},
 		},
 		{
@@ -237,7 +242,28 @@ func compatFixtures(t *testing.T) []compatFixture {
 				p.Marker = `id="` + strings.TrimPrefix(p.Selector, "#") + `"`
 			}
 		}
-		_, fx.Body = filterPage(t, streamRules(fx.Rules...), http.Header{}, fx.Body)
+		raw := fx.Body
+		_, fx.Body = filterPage(t, streamRules(fx.Rules...), http.Header{}, raw)
+		if fx.Name == "delayed" {
+			// Run the same insertion and interaction checks on the prototype
+			// separately so its results cannot mask production regressions.
+			trial := *fx
+			trial.Name = "generic-prototype"
+			trial.Probes = slices.Clone(fx.Probes)
+			for i, probe := range trial.Probes {
+				if probe.Expect == "limitation" {
+					trial.Probes[i].Expect = "hidden"
+					trial.Probes[i].Note = ""
+				}
+			}
+			trial.Controls = append(slices.Clone(fx.Controls), fx.LimitedControls...)
+			trial.LimitedControls = nil
+			p := selectorProxy(streamRules(fx.Rules...), nil)
+			plan := p.htmlRules("example.com", "guest")
+			prototypeGenericCSS(plan, 1024)
+			trial.Body = filterWithPlan(t, p, plan, raw)
+			defs = append(defs, trial)
+		}
 	}
 	return defs
 }
