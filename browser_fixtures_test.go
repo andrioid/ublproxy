@@ -260,8 +260,7 @@ func compatFixtures(t *testing.T) []compatFixture {
 			TabOrder:        []string{"home", "search", "read-more", "late-button"},
 		},
 		{
-			// #61: the site-specific rule commits the edit before the body,
-			// so the generic matches inside the rendered app are late.
+			// #61: exercise late CSS in a server-rendered app.
 			Name:    "hydration",
 			Rules:   []string{"example.com##.promo-box", "##.ad-banner", "##.ad-slot"},
 			Hydrate: true,
@@ -298,7 +297,20 @@ func compatFixtures(t *testing.T) []compatFixture {
 			}
 		}
 		raw := fx.Body
-		_, fx.Body = filterPage(t, streamRules(fx.Rules...), http.Header{}, raw)
+		if fx.Hydrate {
+			// Flush the head before parsing the app, so the fixture
+			// still exercises the end-of-body fallback.
+			head, body, ok := strings.Cut(raw, "</head>")
+			if !ok {
+				t.Fatal("missing hydration fixture head")
+			}
+			_, fx.Body = filterPage(t, streamRules(fx.Rules...), http.Header{}, head+"</head>", body)
+			if !strings.Contains(fx.Body, "</style></body>") {
+				t.Fatal("missing late hydration CSS")
+			}
+		} else {
+			_, fx.Body = filterPage(t, streamRules(fx.Rules...), http.Header{}, raw)
+		}
 		if fx.Name == "delayed" {
 			// Run the same insertion and interaction checks on the prototype
 			// separately so its results cannot mask production regressions.

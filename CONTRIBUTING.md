@@ -143,10 +143,17 @@ three paths applies:
    disk spooling.
 
 The head includes site-specific selectors even if their classes or IDs first
-appear after load. Simple generic selectors go there if they match before
-commit. See the [browser fixtures and CSS budget experiment](BROWSER_FIXTURES.md#generic-css-experiment). The head injection point is the first `</head>`, `<body>`, `</body>`,
-`</html>` or the end of the page. Selectors that first match after the head
-was sent share one `<style>` at the end of the body (#61): just before the
+appear after load. The filter records the head insertion point at the first
+`</head>`, `<body>`, `</body>`, `</html>` or the end of the page. Committing
+the HTTP headers can happen earlier. Until the buffer containing that point
+drains to the encoder, simple generic selectors that match go into the head
+too. This lets the browser hide matching elements before painting them.
+The filter still drains at the existing size threshold and flushes before
+reading more from the origin. It never waits for more matches. See the
+[browser fixtures and CSS budget experiment](BROWSER_FIXTURES.md#generic-css-experiment).
+
+Selectors first matched after that buffer drains share one `<style>` at
+the end of the body (#61), just before the
 first `</body>` or `</html>` outside `<template>`, SVG and MathML, or at the
 end of the page. On two captured React pages, a `<style>` inside the
 server-rendered tree caused hydration errors and the same CSS at the end of
