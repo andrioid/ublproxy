@@ -24,6 +24,22 @@
       <p class="page-subtitle">Personal rules · Changes affect your traffic only. Network defaults still apply.</p>
     </div>
 
+    <section class="card" aria-labelledby="cleanup-title">
+      <div class="card-header">
+        <h3 class="card-title" id="cleanup-title">Remove tracking parameters</h3>
+        <div class="item-controls" id="cleanup-toggle">
+          <span class="state-text" id="cleanup-state">Loading…</span>
+        </div>
+      </div>
+      <p class="help-text">When you open a page, remove common click IDs and campaign tags from the request sent to the site. They can still appear in the address bar, history and copied links.</p>
+      <details>
+        <summary>Which parameters?</summary>
+        <p class="help-text">Only <code>gclid</code>, <code>fbclid</code>, <code>msclkid</code>, <code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>, <code>utm_content</code> and <code>utm_term</code>. Applies to GET requests the browser marks as top-level pages. Recognized signed links are skipped. If a link breaks, turn this off and reload. Your other rules and network defaults still apply.</p>
+      </details>
+      <div class="msg" role="status" id="cleanup-msg"></div>
+      <button type="button" class="btn btn-secondary btn-sm hidden" id="cleanup-retry">Retry loading setting</button>
+    </section>
+
     <div class="card">
       <div class="card-header">
         <h3 class="card-title">Add rule</h3>
@@ -76,6 +92,34 @@
   var ruleInput = document.getElementById('rule-input');
   var ruleDomain = document.getElementById('rule-domain');
   var searchInput = document.getElementById('rules-search');
+
+  var cleanupPath = '/api/rules/tracking-cleanup';
+  var cleanupState = document.getElementById('cleanup-state');
+  var cleanupMsg = document.getElementById('cleanup-msg');
+  var cleanupRetry = document.getElementById('cleanup-retry');
+  cleanupRetry.addEventListener('click', loadCleanup);
+
+  async function loadCleanup() {
+    U.hide(cleanupRetry);
+    U.clearMsg(cleanupMsg);
+    cleanupState.textContent = 'Loading…';
+    try {
+      var resp = await fetch(cleanupPath, { headers: U.authHeaders() });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      var setting = await resp.json();
+      if (typeof setting.enabled !== 'boolean') throw new Error('Missing setting');
+      var toggle = U.createToggle(setting.enabled, async function(enabled) {
+        await U.apiPatch(cleanupPath, { enabled: enabled });
+        cleanupState.textContent = enabled ? 'Enabled' : 'Off';
+      }, 'Remove tracking parameters', cleanupMsg);
+      cleanupState.textContent = setting.enabled ? 'Enabled' : 'Off';
+      document.getElementById('cleanup-toggle').appendChild(toggle);
+    } catch (err) {
+      cleanupState.textContent = 'Unavailable';
+      U.showMsg(cleanupMsg, 'Could not load tracking cleanup. Retry to check your setting.', 'error');
+      U.show(cleanupRetry);
+    }
+  }
 
   var allRules = [];
 
@@ -227,6 +271,7 @@
   searchInput.addEventListener('input', function() { renderRules(allRules); });
 
   U.authGate(function() {
+    loadCleanup();
     loadRules();
   });
 })();

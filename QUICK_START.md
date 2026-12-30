@@ -241,6 +241,17 @@ Host exceptions can turn off HTTPS inspection for the host and its subdomains.
 
 Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then network baseline blocks from deployment sources and portal-managed network settings. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
 
+**Remove tracking parameters** is off by default. To enable it for your account, sign in and open **Rules**. The switch takes effect on the next page navigation. Turning it off leaves your custom rules, subscriptions and network settings intact.
+
+For example, opening `https://shop.example/?item=42&utm_source=mail&gclid=abc` sends `/?item=42` to the shop. The address bar, browsing history and copied links can still include the original parameters. Scripts on the page can read them.
+
+The switch removes these exact, case-sensitive names on GET requests with `Sec-Fetch-Dest: document`.
+
+- Click IDs include `gclid`, `fbclid` and `msclkid`.
+- Campaign tags include `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` and `utm_term`.
+
+Requests from clients that omit that header, embedded frames, scripts and form POSTs are unaffected by the switch. HTTPS requires inspection. The proxy preserves [recognized signed downloads](ADBLOCK_SYNTAX.md#query-parameter-removal). A site can rely on a campaign tag or use another signing format. If a link breaks, turn cleanup off and reopen the original link, or add a personal exception such as `@@||shop.example^$removeparam=utm_source`.
+
 If a network rule removes a parameter a site needs, add a personal exception such as `@@||shop.example^$removeparam=ref` to cancel the matching `ref` rule for that site. Use `@@||shop.example^$removeparam` to exempt the site from all network parameter removal. Other users keep their filtering. Both forms keep HTTPS inspection and ordinary blocking active. See [query parameter removal](ADBLOCK_SYNTAX.md#query-parameter-removal).
 
 Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.

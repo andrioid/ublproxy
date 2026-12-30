@@ -66,6 +66,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Keep the original page context for ordinary blocking.
 	cleanupCtx := ctx.ForQueryCleanup(r.URL.Hostname())
+	cleanupCtx.DocumentNavigation = strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "document")
 	targetURL := p.applyRemoveParams(clientIP, r.URL.String(), cleanupCtx)
 	if targetURL != r.URL.String() {
 		parsed, err := url.Parse(targetURL)

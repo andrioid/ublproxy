@@ -11,6 +11,8 @@ import (
 
 func (a *apiHandler) routeRules(w http.ResponseWriter, r *http.Request, path string, sess *store.Session) {
 	switch {
+	case path == "/rules/tracking-cleanup" && (r.Method == http.MethodGet || r.Method == http.MethodPatch):
+		a.trackingCleanup(w, r, sess)
 	case path == "/rules" && r.Method == http.MethodGet:
 		a.handleListRules(w, r, sess)
 	case path == "/rules" && r.Method == http.MethodPost:
@@ -157,4 +159,30 @@ func (a *apiHandler) triggerReload(credentialID string) {
 func parseRuleID(path string) (int64, error) {
 	idStr := strings.TrimPrefix(path, "/rules/")
 	return strconv.ParseInt(idStr, 10, 64)
+}
+
+func (a *apiHandler) trackingCleanup(w http.ResponseWriter, r *http.Request, sess *store.Session) {
+	type setting struct {
+		Enabled *bool `json:"enabled"`
+	}
+	var state setting
+	if r.Method == http.MethodPatch {
+		if err := readJSON(w, r, &state); err != nil || state.Enabled == nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"enabled must be a boolean"})
+			return
+		}
+		if err := a.store.SetTrackingCleanup(sess.CredentialID, *state.Enabled); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to save tracking cleanup"})
+			return
+		}
+		a.triggerReload(sess.CredentialID)
+	} else {
+		enabled, err := a.store.TrackingCleanup(sess.CredentialID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to load tracking cleanup"})
+			return
+		}
+		state.Enabled = &enabled
+	}
+	writeJSON(w, http.StatusOK, state)
 }

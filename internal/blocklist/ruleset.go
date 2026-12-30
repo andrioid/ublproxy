@@ -22,6 +22,7 @@ type WarnFunc func(msg string)
 // Exception rules (@@) override blocking rules when they match.
 // Element hiding rules (##) provide CSS selectors to hide page elements.
 type RuleSet struct {
+	TrackingCleanup  bool // personal opt-in, set before publishing the rule set
 	SourceRevision   int64
 	sourceEntries    map[string][]SourceEntry
 	sourceCatalog    map[SourceEntry]bool
@@ -886,11 +887,21 @@ func (rs *RuleSet) ApplyRemoveParams(rawURL string, ctx MatchContext) string {
 	return rs.ApplyRemoveParamsWithOverrides(rawURL, ctx, nil)
 }
 
+// RULE-13: exact names only. Similar names can be functional parameters.
+func trackingParameter(key string) bool {
+	switch key {
+	case "gclid", "fbclid", "msclkid", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term":
+		return true
+	}
+	return false
+}
+
 // ApplyRemoveParamsWithOverrides evaluates both layers against the original
 // URL. RULE-04: personal exceptions take precedence over baseline rules,
 // even important ones. Baseline exceptions never suppress personal rules.
 func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContext, personal *RuleSet) string {
-	if (rs == nil || len(rs.removeParamRules) == 0) && (personal == nil || len(personal.removeParamRules) == 0) {
+	cleanup := personal != nil && personal.TrackingCleanup && ctx.Method == http.MethodGet && ctx.DocumentNavigation && ctx.ResourceType == ResourceDocument
+	if !cleanup && (rs == nil || len(rs.removeParamRules) == 0) && (personal == nil || len(personal.removeParamRules) == 0) {
 		return rawURL
 	}
 	qIdx := strings.IndexByte(rawURL, '?')
@@ -941,6 +952,9 @@ func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContex
 		return false
 	}
 	remove := func(key string) bool {
+		if cleanup && trackingParameter(key) && !userExceptions[""] && !userExceptions[key] {
+			return true
+		}
 		return matches(personal, userExceptions, nil, key) || matches(rs, networkExceptions, userExceptions, key)
 	}
 	if remove("") {

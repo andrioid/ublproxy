@@ -15,7 +15,8 @@ function page(name, fetch, admin = false) {
   const U = { authHeaders: () => ({}), isAdmin: () => admin, currentUser: () => "current-admin", ruleEffect: () => 'Block matching requests.', setTechnicalText: (el,text) => el.textContent=text,
     show: el => el.hidden = false, hide: el => el.hidden = true,
     showMsg(el,text,type) { el.textContent = text; messages.push({text,type}); }, clearMsg() {},
-    authGate(fn) { ready = fn; }, createToggle: element };
+    authGate(fn) { ready = fn; }, createToggle: (checked, change) => ({...element(), checked, change}),
+    apiPatch: (path, body) => fetch(path, {method:'PATCH', body:JSON.stringify(body)}) };
   runInNewContext(readFileSync(new URL(`./${name}.gohtml`, import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1], {
     document, window: { ublproxy: U }, fetch, setInterval() {}, clearInterval() {}
   });
@@ -99,3 +100,28 @@ for (const name of ['rules','subscriptions']) {
     assert.equal(input.value,original);
   });
 }
+
+test('personal cleanup retries loading and saves only the preference', async () => {
+  const calls = [];
+  let available = false;
+  const p = page('rules', async (path, opts) => {
+    if (path === '/api/rules') return {ok:true,json:async()=>[]};
+    calls.push([path, opts?.method || 'GET', opts?.body]);
+    return {ok:available, json:async()=>({enabled:false})};
+  });
+  await p.ready();
+  await new Promise(resolve=>setImmediate(resolve));
+  const retry = p.elements.get('cleanup-retry');
+  assert.equal(retry.hidden, false);
+  available = true;
+  await retry.click();
+  const toggle = p.elements.get('cleanup-toggle').children[0];
+  assert.equal(toggle.checked, false);
+  await toggle.change(true);
+  assert.equal(p.elements.get('cleanup-state').textContent, 'Enabled');
+  assert.deepEqual(calls, [
+    ['/api/rules/tracking-cleanup','GET',undefined],
+    ['/api/rules/tracking-cleanup','GET',undefined],
+    ['/api/rules/tracking-cleanup','PATCH','{"enabled":true}']
+  ]);
+});

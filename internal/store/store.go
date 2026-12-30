@@ -113,6 +113,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 	expires_at    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tracking_cleanup (
+ credential_id TEXT PRIMARY KEY NOT NULL REFERENCES credentials(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS rules (
 	id            INTEGER PRIMARY KEY,
 	credential_id TEXT NOT NULL REFERENCES credentials(id),

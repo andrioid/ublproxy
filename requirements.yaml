@@ -43,6 +43,7 @@ functional:
       RULE-04: override network-wide blocks for my own traffic; so that I can fix a site I need without changing filtering for others.
       RULE-05: see a rule change take effect on the next page load, or on the next new connection when it exempts a site from decryption, or once cached answers expire on a DNS-only device; so that I can quickly tell whether it worked.
       RULE-06: exempt chosen sites from decryption; so that banking and other sensitive traffic stays private between me and the site.
+      RULE-13: opt in to removing known click identifiers and campaign parameters from my GET page navigations without changing my other rules or anyone else's settings; so that I share less tracking information with destination sites.
     As an operator, I can:
       RULE-07: apply filter lists to every device, including those without an account; so that the whole network is covered from the start.
       RULE-08: use published adblock lists and hosts files unchanged; so that I benefit from the lists the community already maintains.
