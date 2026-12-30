@@ -216,7 +216,8 @@ CONNECT and transparent TLS with every HTTP/1.1–HTTP/2 hop combination from
 - request headers the origin receives: no invented `User-Agent`, `Via`,
   `Forwarded` or `X-Forwarded-*`, `TE: trailers` kept, `Connection`-nominated
   fields removed
-- response trailers, headers the origin omitted (`Content-Type`, `Date`),
+- response trailers, a `Content-Type` the origin omitted (an added `Date` is
+  required by RFC 9110),
   `Connection`-nominated response fields and `103 Early Hints`
 - revalidation of a page that was cached unfiltered after a rule starts to
   apply

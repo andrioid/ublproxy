@@ -396,7 +396,7 @@ func TestTransparencyRequestHeaders(t *testing.T) {
 }
 
 // RFC 9110 sections 6.5 and 7.6.1, #46: responses keep their trailers, gain
-// no headers the origin left out, and lose Connection-nominated fields.
+// no Content-Type the origin left out, and lose Connection-nominated fields.
 func TestTransparencyResponseHeaders(t *testing.T) {
 	for _, tc := range transparencyMatrix() {
 		t.Run(tc.subtestN, func(t *testing.T) {
@@ -436,13 +436,13 @@ func TestTransparencyResponseHeaders(t *testing.T) {
 			direct, proxied = compareDirectAndProxied(t, env, tc, func() *http.Request {
 				return browserRequest(t, "example.com", "/untyped")
 			})
-			for _, name := range []string{"Content-Type", "Date"} {
-				if _, ok := direct.resp.Header[name]; ok {
-					t.Fatalf("fixture origin sent %s", name)
-				}
-				if v, ok := proxied.resp.Header[name]; ok {
-					t.Errorf("proxy synthesized %s: %q", name, v)
-				}
+			// Date is not checked: RFC 9110 section 6.6.1 requires a forwarding
+			// recipient with a clock to add one. Nothing licenses a sniffed type.
+			if _, ok := direct.resp.Header["Content-Type"]; ok {
+				t.Fatal("fixture origin sent Content-Type")
+			}
+			if v, ok := proxied.resp.Header["Content-Type"]; ok {
+				t.Errorf("proxy synthesized Content-Type: %q", v)
 			}
 
 			if !tc.upH2 {
