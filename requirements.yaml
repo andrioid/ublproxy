@@ -123,6 +123,8 @@ non_functional:
     MNT-01: third-party dependencies are pure Go and added only when the standard library falls short; so that a proxy that sees decrypted traffic depends on as little outside code as possible.
 
 deferred:
+  performance:
+    "[deferred] PERF-05": HTML filtering stays within a memory budget across concurrent responses; so that large pages do not exhaust the proxy’s memory or stall other people’s browsing.
   rules:
     "[deferred] RULE-10": users can apply their own CSS to chosen sites; so that they can restyle pages on every device they own.
     "[deferred] RULE-11": users can run their own scripts on chosen sites; so that they get userscripts where browser extensions aren't available.
