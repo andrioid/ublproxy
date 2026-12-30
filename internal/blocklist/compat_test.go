@@ -48,10 +48,10 @@ func TestClassifyEntry(t *testing.T) {
 		{"||ads.example^$replace=/a/b/", entryUnsupported, "option"},
 		{"/a[/", entryMalformed, "network"},
 		{"$third-party", entryUnsupported, "options-only"},
-		{"@@||shop.example^$removeparam=ref", entryUnsupported, "removeparam-exception-broadened"},
-		{"@@||shop.example^$removeparam", entryUnsupported, "removeparam-exception-broadened"},
+		{"@@||shop.example^$removeparam=ref", entryAccepted, "removeparam-exception"},
+		{"@@||shop.example^$removeparam", entryAccepted, "removeparam-exception"},
 		{"#@#+js(nostif, x)", entryUnsupported, "generic-scriptlet-exception"},
-		{"$removeparam=fbclid", entryUnsupported, "options-only"},
+		{"$removeparam=fbclid", entryAccepted, "removeparam"},
 		{"@@$generichide", entryUnsupported, "options-only"},
 		{"##.ad", entryAccepted, "element-hiding"},
 		{"example.com#@#.ad", entryAccepted, "element-hiding-exception"},
@@ -98,7 +98,7 @@ func TestClassifyEntryAgreesWithLoader(t *testing.T) {
 		stored := storedFilters(rs) > 0
 		got := classifyEntry(line)
 		// Distinguish storage from support for the requested action.
-		storedWithoutSupport := got.Kind == "removeparam-exception-broadened" || got.Kind == "scriptlet-unknown" || got.Kind == "scriptlet-exception-unknown" ||
+		storedWithoutSupport := got.Kind == "scriptlet-unknown" || got.Kind == "scriptlet-exception-unknown" ||
 			got.Kind == "scriptlet-arguments" || got.Kind == "popup" || (got.Kind == "hosts-local" && got.Detail != "") || got.Kind == "hosts"
 		if (got.Status == entryAccepted || storedWithoutSupport) != stored {
 			t.Errorf("%q classified %s/%s but stored=%v", line, got.Status, got.Kind, stored)

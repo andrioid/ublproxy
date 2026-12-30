@@ -16,10 +16,10 @@ The census shares the loader’s conditional preprocessing. After `scanSource` h
 Each status is broken down into kinds, such as `accepted/network-exception`, `unsupported/procedural-cosmetic` and `malformed/selector`. The corpus golden file lists every kind with an example. Some kinds to note:
 
 - `accepted/network-exception-broadened`: an exception with an option ublproxy can't evaluate is kept and applies as if the option were absent. That only means blocking less.
-- `unsupported/removeparam-exception-broadened` flags a parameter exception stored in the general allowlist. It can cancel an unrelated block while failing to protect the named parameter (issue #52).
+- `accepted/removeparam-exception` counts exceptions to query removal separately from ordinary network exceptions.
 - `unsupported/generic-scriptlet-exception` identifies a generic scriptlet exception dropped as a comment. A parseable name still counts in the scriptlet inventory.
 - `unsupported/popup`: `$popup`-only rules are stored, but no proxied request is a popup.
-- `unsupported/options-only`: valid elsewhere (`$removeparam=fbclid` applies to every URL), but `Compile` requires a pattern.
+- `unsupported/options-only`: options without a URL pattern still require an explicit wildcard unless the action is `$removeparam`.
 - `unsupported/scriptlet-unknown`, `scriptlet-exception-unknown`, `scriptlet-arguments`: the scriptlet is parsed but injects nothing. The census lists every unimplemented name with counts of rules and exceptions. An alias pointing at a missing implementation is shown as `rc -> remove-class`.
 - `unsupported/scriptlet-exception-all`: `example.com#@#+js()` is dropped.
 - `ignored/inactive-conditional`: lines inside a false `!#if` branch. The tokens are in `preparseTokens`.

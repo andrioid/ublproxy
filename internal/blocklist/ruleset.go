@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -30,6 +31,7 @@ type RuleSet struct {
 	exceptions       []*Rule             // generic exceptions
 	domainExc        map[string][]*Rule  // domain-anchored exceptions keyed by domain suffix
 	badfilters       map[string]struct{} // normalized targets of $badfilter rules
+	removeParamExc   []*Rule             // exceptions to query removal only
 	removeParamRules []*Rule             // rules with $removeparam option
 	cspRules         []*Rule             // rules with $csp= option (inject CSP headers)
 	cspExceptions    []*Rule             // exception rules with $csp or $csp= (disable CSP injection)
@@ -94,6 +96,13 @@ func (rs *RuleSet) AddException(pattern string) error {
 	// Preserve original line (with @@) for $badfilter matching
 	rule.raw = rawLine
 
+	// Parameter exceptions must never enter the allowlist used for
+	// request blocking, DNS or CONNECT passthrough.
+	if rule.options.removesParams() {
+		rs.removeParamExc = append(rs.removeParamExc, rule)
+		return nil
+	}
+
 	// CSP exceptions go to a separate list
 	if rule.options.CSP != "" || rule.options.CSPAll {
 		rs.cspExceptions = append(rs.cspExceptions, rule)
@@ -145,7 +154,7 @@ func (rs *RuleSet) AddRule(pattern string) error {
 	}
 
 	// $removeparam rules go to a separate list
-	if rule.options.RemoveParam != "" || rule.options.RemoveParamAll {
+	if rule.options.removesParams() {
 		rs.removeParamRules = append(rs.removeParamRules, rule)
 		return nil
 	}
@@ -399,7 +408,7 @@ func (rs *RuleSet) AddLine(line string) {
 	// The target is the same line with $badfilter (and ,badfilter) removed,
 	// which is the raw pattern of the rule being disabled.
 	// Check after the $ delimiter to avoid matching "badfilter" in URL patterns.
-	if idx := strings.LastIndexByte(line, '$'); idx >= 0 && strings.Contains(line[idx:], "badfilter") {
+	if strings.Contains(line, "badfilter") {
 		target := normalizeBadfilterTarget(line)
 		if target != "" {
 			rs.badfilters[target] = struct{}{}
@@ -476,27 +485,38 @@ func (rs *RuleSet) AddLine(line string) {
 // line. Returns the filter string that would be disabled. Returns "" if the
 // line does not contain $badfilter.
 func normalizeBadfilterTarget(line string) string {
-	// Remove $badfilter or ,badfilter from the options
-	idx := strings.LastIndexByte(line, '$')
-	if idx < 0 {
+	target, found := badfilterKey(line)
+	if !found {
 		return ""
+	}
+	return target
+}
+
+// Match parsed option spacing on both sides while preserving the original
+// text for activity reporting and whitespace inside option values.
+func badfilterKey(line string) (string, bool) {
+	idx := optionsIndex(line)
+	if idx < 0 {
+		return line, false
 	}
 	prefix := line[:idx]
 	optStr := line[idx+1:]
 
 	var opts []string
-	for _, opt := range strings.Split(optStr, ",") {
+	found := false
+	for _, opt := range splitOptions(optStr) {
 		opt = strings.TrimSpace(opt)
 		if opt == "badfilter" {
+			found = true
 			continue
 		}
 		opts = append(opts, opt)
 	}
 
 	if len(opts) == 0 {
-		return prefix
+		return prefix, found
 	}
-	return prefix + "$" + strings.Join(opts, ",")
+	return prefix + "$" + strings.Join(opts, ","), found
 }
 
 // extractHostnameRule checks if the pattern is a hostname-only rule
@@ -662,7 +682,14 @@ func (rs *RuleSet) matchDomainIndexedFiltered(index map[string][]*Rule, host, ra
 
 // isBadfiltered returns true if the rule has been disabled by a $badfilter entry.
 func (rs *RuleSet) isBadfiltered(rule *Rule) bool {
-	_, ok := rs.badfilters[rule.raw]
+	if len(rs.badfilters) == 0 {
+		return false
+	}
+	key := rule.raw
+	if strings.ContainsAny(key, " \t") {
+		key, _ = badfilterKey(key)
+	}
+	_, ok := rs.badfilters[key]
 	return ok
 }
 
@@ -830,13 +857,25 @@ func (rs *RuleSet) ApplyRemoveParams(rawURL string, ctx MatchContext) string {
 	lowerURL := strings.ToLower(rawURL)
 	lowerCtx := ctx.normalized()
 
+	// Exceptions cancel directives with the same modifier value, not
+	// arbitrary removals which happen to match the same parameter.
+	exempt := make(map[string]bool)
+	for _, rule := range rs.removeParamExc {
+		if rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) && !rs.isBadfiltered(rule) {
+			exempt[rule.options.RemoveParam] = true // empty means all
+		}
+	}
+
 	// Collect which params to remove
 	var stripAll bool
 	var literalParams []string
 	var regexParams []*regexp.Regexp
 
 	for _, rule := range rs.removeParamRules {
-		if !rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) {
+		if !rule.Important() && (exempt[""] || exempt[rule.options.RemoveParam]) {
+			continue
+		}
+		if !rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) || rs.isBadfiltered(rule) {
 			continue
 		}
 		if rule.options.RemoveParamAll {
@@ -863,10 +902,7 @@ func (rs *RuleSet) ApplyRemoveParams(rawURL string, ctx MatchContext) string {
 	query := rawURL[qIdx+1:]
 	var kept []string
 	for _, pair := range strings.Split(query, "&") {
-		paramName := pair
-		if eqIdx := strings.IndexByte(pair, '='); eqIdx >= 0 {
-			paramName = pair[:eqIdx]
-		}
+		paramName, value, _ := strings.Cut(pair, "=")
 
 		stripped := false
 		for _, lit := range literalParams {
@@ -875,9 +911,15 @@ func (rs *RuleSet) ApplyRemoveParams(rawURL string, ctx MatchContext) string {
 				break
 			}
 		}
-		if !stripped {
+		if !stripped && len(regexParams) != 0 {
+			// Like uBO, test key=decoded-value. PathUnescape preserves
+			// literal plus signs. Forward retained pairs byte-for-byte.
+			if decoded, err := url.PathUnescape(value); err == nil {
+				value = decoded
+			}
+			subject := paramName + "=" + value
 			for _, re := range regexParams {
-				if re.MatchString(paramName) {
+				if re.MatchString(subject) {
 					stripped = true
 					break
 				}
