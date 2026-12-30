@@ -984,10 +984,11 @@ func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 		{name: "changed validator", rules: []string{"example.com##.never-present"}, fresh: withETag(`"v2"`), want: 200, wantETag: `"v2"`, requests: 2},
 		{name: "weak validator", rules: []string{"example.com##.never-present"}, fresh: withETag(`W/"v1"`), want: 200, wantETag: `W/"v1"`, requests: 2},
 		{name: "missing validator", rules: []string{"example.com##.never-present"}, fresh: withETag(""), want: 200, requests: 2},
-		{name: "header modifier", rules: []string{"example.com##.never-present", "||example.com^$csp=script-src 'none'"}, want: 200, wantETag: `"v1"`, wantCSP: "script-src 'none'", requests: 2},
+		{name: "header modifier", rules: []string{"example.com##.never-present", "||example.com^$csp=script-src 'none'"}, want: 200, wantCSP: "script-src 'none'", requests: 2},
 		{name: "refetch answered 304", rules: []string{"example.com##.late"}, fresh: status(http.StatusNotModified), want: 304, wantETag: `"v1"`, requests: 2},
 		{name: "refetch answered 503", rules: []string{"example.com##.late"}, fresh: status(http.StatusServiceUnavailable), want: 503, requests: 2},
 		{name: "refetch answered 419", rules: []string{"example.com##.late"}, fresh: status(419), want: 419, requests: 2},
+		{name: "policy modifier without HTML rules", rules: []string{"||example.com^$permissions=camera=()"}, want: 200, requests: 2},
 		{name: "no rule can edit the page", rules: []string{"other.example##.late"}, want: 304, wantETag: `"v1"`, requests: 1},
 		{name: "sub-resource", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "script") }, want: 304, wantETag: `"v1"`, requests: 1},
 		{name: "range", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("Range", "bytes=0-10") }, want: 304, wantETag: `"v1"`, requests: 1},
@@ -1051,6 +1052,9 @@ func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 				if c.wantCSP != "" && !strings.Contains(strings.Join(got.resp.Header.Values("Content-Security-Policy"), ", "), c.wantCSP) {
 					t.Errorf("header modifier lost: %v", got.resp.Header)
 				}
+				if c.wantCSP != "" && got.resp.Header.Get("ETag") != "" {
+					t.Errorf("policy-modified response keeps its validator: %v", got.resp.Header)
+				}
 				if c.want == http.StatusOK {
 					edited := strings.Contains(string(got.body), ".late {")
 					if edited != c.edited || (!c.edited && string(got.body) != page) {
@@ -1093,7 +1097,7 @@ func TestTransparencyRevalidationRefetchFailures(t *testing.T) {
 						w.(http.Flusher).Flush()
 					}
 					panic(http.ErrAbortHandler)
-				}), streamRules("example.com##.late"))
+				}), streamRules("example.com##.late", "||example.com^$csp=script-src 'none'"))
 				req := browserRequest(t, "example.com", "/private/page?token=secret-query")
 				req.Header.Set("If-None-Match", `"v1"`)
 				got := roundTrip(t, dialProxyHost(t, env, "example.com", tc.downH2), req)
@@ -1116,6 +1120,9 @@ func TestTransparencyRevalidationRefetchFailures(t *testing.T) {
 				}
 				if got.err != nil || got.resp.StatusCode != http.StatusNotModified || got.resp.Header.Get("ETag") != `"v1"` {
 					t.Fatalf("want the origin's 304 after a failed refetch, got %v %v", got.resp, got.err)
+				}
+				if v := got.resp.Header.Values("Content-Security-Policy"); len(v) != 0 {
+					t.Errorf("304 fallback carries an added policy: %q", v)
 				}
 			})
 		}
@@ -1301,6 +1308,123 @@ func TestTransparencyKnownLengthTrailers(t *testing.T) {
 					t.Errorf("%s: known length lost: origin saw %s, client got %d", path, h.Get("X-Request-Length"), got.resp.ContentLength)
 				}
 			}
+		})
+	}
+}
+
+// #46 policy-safe revalidation (architect decision). A 304 updates the
+// header the browser stored (RFC 9111 section 4.3.4), so policies ublproxy
+// adds with $csp or $permissions must never ride on one: they would replace
+// the site's own. Instead a matching modifier makes an eligible document
+// revalidation fetch the full page once, and a response that carries an
+// added policy loses its validators, so the browser cannot later revalidate
+// that modified copy back into use after the rule changes or goes away.
+func TestTransparencyRevalidationPolicyModifiers(t *testing.T) {
+	const sitePolicy = "default-src 'self'"
+	const sitePermissions = "geolocation=()"
+	type seen struct{ inm string }
+	for _, tc := range transparencyMatrix() {
+		t.Run(tc.subtestN, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var requests []seen
+			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests = append(requests, seen{r.Header.Get("If-None-Match")})
+				mu.Unlock()
+				h := w.Header()
+				h.Set("ETag", `"v1"`)
+				h.Set("Last-Modified", "Mon, 28 Dec 2026 10:00:00 GMT")
+				h.Set("Content-Security-Policy", sitePolicy)
+				h.Set("Permissions-Policy", sitePermissions)
+				h.Set("Cache-Control", "no-cache")
+				if r.Header.Get("If-None-Match") == `"v1"` {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				h.Set("Content-Type", "text/html")
+				io.WriteString(w, `<html><head></head><body>page</body></html>`)
+			}), blocklist.NewRuleSet())
+			take := func() []seen {
+				mu.Lock()
+				defer mu.Unlock()
+				got := requests
+				requests = nil
+				return got
+			}
+			get := func(t *testing.T, conditional bool, edit func(*http.Request)) exchange {
+				t.Helper()
+				req := browserRequest(t, "example.com", "/")
+				if conditional {
+					req.Header.Set("If-None-Match", `"v1"`)
+				}
+				if edit != nil {
+					edit(req)
+				}
+				got := roundTrip(t, dialProxyHost(t, env, "example.com", tc.downH2), req)
+				if got.err != nil {
+					t.Fatal(got.err)
+				}
+				return got
+			}
+			// policies checks the site's values are kept and only want is added.
+			policies := func(t *testing.T, got exchange, wantCSP, wantPerm []string) {
+				t.Helper()
+				if v := got.resp.Header.Values("Content-Security-Policy"); !reflect.DeepEqual(v, wantCSP) {
+					t.Errorf("CSP %q, want %q", v, wantCSP)
+				}
+				if v := got.resp.Header.Values("Permissions-Policy"); !reflect.DeepEqual(v, wantPerm) {
+					t.Errorf("Permissions-Policy %q, want %q", v, wantPerm)
+				}
+			}
+			noValidators := func(t *testing.T, got exchange) {
+				t.Helper()
+				if got.resp.Header.Get("ETag") != "" || got.resp.Header.Get("Last-Modified") != "" {
+					t.Errorf("policy-modified response keeps validators: %v", got.resp.Header)
+				}
+			}
+			rules := func(lines ...string) { env.proxy.baselineRules.Store(streamRules(lines...)) }
+
+			t.Run("no rule: conditional forwarded, 304 untouched", func(t *testing.T) {
+				got := get(t, true, nil)
+				if got.resp.StatusCode != http.StatusNotModified || !reflect.DeepEqual(take(), []seen{{`"v1"`}}) {
+					t.Fatalf("got %d", got.resp.StatusCode)
+				}
+				policies(t, got, []string{sitePolicy}, []string{sitePermissions})
+			})
+			t.Run("add: revalidation fetches the full page", func(t *testing.T) {
+				rules("||example.com^$csp=script-src 'none'")
+				got := get(t, true, nil)
+				if got.resp.StatusCode != http.StatusOK || !reflect.DeepEqual(take(), []seen{{`"v1"`}, {""}}) {
+					t.Fatalf("got %d; want the refetched page", got.resp.StatusCode)
+				}
+				policies(t, got, []string{sitePolicy, "script-src 'none'"}, []string{sitePermissions})
+				noValidators(t, got)
+			})
+			t.Run("change: a full fetch gets the new policy", func(t *testing.T) {
+				rules("||example.com^$permissions=camera=()")
+				got := get(t, false, nil)
+				take()
+				policies(t, got, []string{sitePolicy}, []string{sitePermissions, "camera=()"})
+				noValidators(t, got)
+			})
+			t.Run("remove: the original page and validators return", func(t *testing.T) {
+				rules()
+				got := get(t, false, nil)
+				take()
+				policies(t, got, []string{sitePolicy}, []string{sitePermissions})
+				if got.resp.Header.Get("ETag") != `"v1"` {
+					t.Errorf("validator not restored: %v", got.resp.Header)
+				}
+			})
+			t.Run("304 that cannot be refetched gets no added policy", func(t *testing.T) {
+				rules("||example.com^$csp=script-src 'none'", "||example.com^$permissions=camera=()")
+				got := get(t, true, func(r *http.Request) { r.Header.Set("Range", "bytes=0-5") })
+				if got.resp.StatusCode != http.StatusNotModified || len(take()) != 1 {
+					t.Fatalf("got %d", got.resp.StatusCode)
+				}
+				policies(t, got, []string{sitePolicy}, []string{sitePermissions})
+			})
 		})
 	}
 }

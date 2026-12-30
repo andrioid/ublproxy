@@ -115,6 +115,8 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 |--------|--------|-------|
 | `$csp=` | Supported | Injects `Content-Security-Policy` response header. Exceptions with `@@...$csp` (blanket) or `@@...$csp=value` (specific). The injected policy restricts the site, not ublproxy: element hiding CSS and scriptlets still run (see [Sites with a content security policy](#sites-with-a-content-security-policy)) |
 | `$permissions=` | Supported | Injects `Permissions-Policy` response header. `\|` separator converted to `, ` internally |
+
+`$csp=` and `$permissions=` add their header beside the site's own policies, never in place of them. A response that gets an added policy loses its `ETag` and `Last-Modified`, so the browser fetches it in full next time rather than revalidating a copy whose added policy may be out of date. A `304 Not Modified` never gets an added policy, because the browser would store it in place of the site's own. When a browser revalidates a page that such a rule now matches, ublproxy fetches the full page instead (see [HTTP semantics](CONTRIBUTING.md#http-semantics)).
 | `$removeparam=` | Supported | Strips query parameters (literal or `/regex/`). `$removeparam` without value strips all params |
 | `$redirect=` | Supported | 19 neutered resources (GIF, PNG, JS, CSS, HTML, JSON, TXT, MP3, MP4, VAST/VMAP XML, empty/none) with aliases. Exception handling (blanket + specific) |
 | `$redirect-rule=` | Supported | Creates redirect directive only (no blocking rule) |

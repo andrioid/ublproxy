@@ -130,12 +130,14 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// The browser's copy may predate a rule that now applies to the page,
 	// and the proxy cannot tell whether it was filtered. So a 304 for a
-	// page that filtering may change is fetched once more without the
-	// client's validators, and whatever that returns goes through normal
-	// handling, even when the body or validators turn out unchanged
-	// (#46 decision). Only a refetch that fails before any response
-	// leaves the origin's 304 in place.
-	if resp.StatusCode == http.StatusNotModified && revalidationRefetchEligible(r) && p.htmlFilteringMayApply(r.URL.Hostname(), clientIP) {
+	// page that filtering or a $csp/$permissions policy may change is
+	// fetched once more without the client's validators, and whatever that
+	// returns goes through normal handling, even when the body or
+	// validators turn out unchanged (#46 decision). Only a refetch that
+	// fails before any response leaves the origin's 304 in place, and a 304
+	// never gets added policies (see modifierPolicies.applyTo).
+	policies := p.modifierPoliciesFor(clientIP, r.URL.String(), ctx)
+	if resp.StatusCode == http.StatusNotModified && revalidationRefetchEligible(r) && (policies.any() || p.htmlFilteringMayApply(r.URL.Hostname(), clientIP)) {
 		if fresh, err := p.transport.RoundTrip(withUpstreamTrace(unconditionalRequest(outReq, r.Context()), w)); err == nil {
 			defer fresh.Body.Close()
 			resp = fresh
@@ -154,9 +156,11 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Inject $csp and $permissions response headers
+	// Inject $csp and $permissions response headers, never into a 304.
 	p.allowedHosts.Add(r.URL.Hostname())
-	p.applyModifierHeaders(resp, clientIP, r.URL.String(), ctx)
+	if resp.StatusCode != http.StatusNotModified {
+		policies.applyTo(resp)
+	}
 
 	// Filter HTML responses as they stream (skip HEAD — no body to modify).
 	if r.Method != http.MethodHead {

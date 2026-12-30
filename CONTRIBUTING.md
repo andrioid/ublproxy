@@ -212,7 +212,8 @@ HTTP):
   browser may hold a validator for a page it cached before a rule applied,
   so a 304 for a bodiless document `GET` (`Sec-Fetch-Dest` document, iframe
   or frame, or `text/html` in `Accept` without `Sec-Fetch-Dest`) is followed
-  by one unconditional fetch when some rule could edit the page. The proxy
+  by one unconditional fetch when some rule could edit the page or a
+  `$csp`/`$permissions` rule matches it, even without HTML rules. The proxy
   cannot tell whether the browser's copy was filtered, so whatever that
   refetch returns goes to the client through normal handling (filtering and
   header modifiers included), even when the body and validators are
@@ -228,6 +229,15 @@ HTTP):
   download instead of a 304. Limit: a page the browser still considers
   fresh is reused without contacting the proxy, so a new rule reaches it
   only when it expires or is reloaded.
+- Policy-safe revalidation: a 304 updates the header the browser stored
+  (RFC 9111 section 4.3.4), so `$csp`/`$permissions` values are never added
+  to one, including the refetch-failure fallback and 304s that cannot be
+  refetched; they would replace the site's own policies. A full response
+  that gets added policies loses `ETag` and `Last-Modified`, so the browser
+  cannot revalidate that modified copy back into use after the rule changes
+  or is removed (`modifierPolicies.applyTo`). Copies cached by earlier
+  versions, which did add policies to 304s, stay stale until the browser
+  fetches the page in full.
 
 ### Intercepted HTTP protocols
 
