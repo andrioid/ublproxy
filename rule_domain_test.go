@@ -36,7 +36,7 @@ func TestUserRuleDomainLimitsRule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rs := (&proxyHandler{store: db}).loadUserRules(cred)
+	rs, _ := (&proxyHandler{store: db}).loadUserRules(cred)
 
 	if css := rs.ElementHidingForDomain("example.com").CSS; !strings.Contains(css, ".scoped-ad") || !strings.Contains(css, ".global-ad") {
 		t.Errorf("example.com CSS = %q, want both rules", css)

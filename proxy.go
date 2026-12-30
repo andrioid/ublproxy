@@ -54,8 +54,9 @@ type proxyHandler struct {
 
 	// Guard cache publication and invalidation together. Never hold this lock
 	// while loading rules: a slow subscription must not delay other users.
-	userRulesMu       sync.Mutex
-	userRulesVersions map[string]uint64
+	userRulesMu         sync.Mutex
+	userRulesVersions   map[string]uint64
+	userRulesRetryAfter map[string]time.Time
 
 	// blocklistSources are the static blocklist file paths/URLs loaded at
 	// startup (from CLI --blocklist flags).
@@ -105,8 +106,13 @@ func (p *proxyHandler) getUserRules(credentialID string) *blocklist.RuleSet {
 	for {
 		p.userRulesMu.Lock()
 		if cached, ok := p.userRules.Load(credentialID); ok {
-			p.userRulesMu.Unlock()
-			return cached.(*blocklist.RuleSet)
+			retry, pending := p.userRulesRetryAfter[credentialID]
+			if !pending || time.Now().Before(retry) {
+				p.userRulesMu.Unlock()
+				return cached.(*blocklist.RuleSet)
+			}
+			// Let concurrent requests use the partial snapshot during retry.
+			p.userRulesRetryAfter[credentialID] = time.Now().Add(time.Minute)
 		}
 		version := p.userRulesVersions[credentialID]
 		p.userRulesMu.Unlock()
@@ -114,10 +120,25 @@ func (p *proxyHandler) getUserRules(credentialID string) *blocklist.RuleSet {
 		if p.store == nil {
 			return nil
 		}
-		rs := p.loadUserRules(credentialID)
+		rs, retry := p.loadUserRules(credentialID)
 
 		p.userRulesMu.Lock()
 		if p.userRulesVersions[credentialID] == version {
+			// A concurrent load may already have published a complete result.
+			if cached, ok := p.userRules.Load(credentialID); ok {
+				if _, pending := p.userRulesRetryAfter[credentialID]; !pending {
+					p.userRulesMu.Unlock()
+					return cached.(*blocklist.RuleSet)
+				}
+			}
+			if retry {
+				if p.userRulesRetryAfter == nil {
+					p.userRulesRetryAfter = make(map[string]time.Time)
+				}
+				p.userRulesRetryAfter[credentialID] = time.Now().Add(time.Minute)
+			} else {
+				delete(p.userRulesRetryAfter, credentialID)
+			}
 			p.userRules.Store(credentialID, rs)
 			p.userRulesMu.Unlock()
 			return rs
@@ -129,7 +150,9 @@ func (p *proxyHandler) getUserRules(credentialID string) *blocklist.RuleSet {
 }
 
 // loadUserRules builds a RuleSet from a user's DB rules and subscriptions.
-func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
+// The second result requests a retry after a transient load failure.
+func (p *proxyHandler) loadUserRules(credentialID string) (*blocklist.RuleSet, bool) {
+	complete := true
 	rs := blocklist.NewRuleSet()
 	rs.OnWarning = func(msg string) {
 		slog.Warn("filter parse", "user", shortUserID(credentialID), "msg", msg)
@@ -137,10 +160,12 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 
 	subURLs, err := p.store.ListEnabledSubscriptionURLs(credentialID)
 	if err != nil {
+		complete = false
 		slog.Warn("user-rules: failed to load subscriptions", "user", shortUserID(credentialID), "err", err)
 	} else {
 		for _, url := range subURLs {
 			if err := p.loadBlocklistSource(rs, url); err != nil {
+				complete = false
 				slog.Warn("user-rules: failed to load subscription", "url", url, "err", err)
 			}
 		}
@@ -148,6 +173,7 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 
 	dbRules, err := p.store.ListEnabledRules(credentialID)
 	if err != nil {
+		complete = false
 		slog.Warn("user-rules: failed to load rules", "user", shortUserID(credentialID), "err", err)
 	} else {
 		for _, r := range dbRules {
@@ -167,9 +193,16 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 		}
 	}
 
+	// RULE-13: an unavailable personal list may contain an exception.
+	// Leave the switch inactive until all its exceptions can be read.
+	enabled, err := p.store.TrackingCleanup(credentialID)
+	if err != nil {
+		slog.Warn("user-rules: failed to load tracking cleanup", "user", shortUserID(credentialID), "err", err)
+	}
+	rs.TrackingCleanup = err == nil && enabled && complete
 	// Derived before the rule set is published (see getUserRules).
 	prepareRuleSet(rs)
-	return rs
+	return rs, err != nil || (enabled && !complete)
 }
 
 // invalidateUserRules evicts the cached RuleSet for a user so it will be
@@ -181,6 +214,7 @@ func (p *proxyHandler) invalidateUserRules(credentialID string) {
 		p.userRulesVersions = make(map[string]uint64)
 	}
 	p.userRulesVersions[credentialID]++
+	delete(p.userRulesRetryAfter, credentialID)
 	p.userRules.Delete(credentialID)
 }
 

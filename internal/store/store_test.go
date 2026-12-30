@@ -413,3 +413,29 @@ func TestSessionRevocationOnUpgrade(t *testing.T) {
 		t.Errorf("new session lost on restart: %v", err)
 	}
 }
+
+func TestTrackingCleanupPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prefs.db")
+	for i, enabled := range []bool{false, true, false} {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := s.SaveCredential("alice", []byte("key")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.TrackingCleanup("alice"); err != nil || got != enabled {
+			t.Fatalf("open %d: got %v, %v, want %v", i, got, err, enabled)
+		}
+		for range 2 {
+			if err := s.SetTrackingCleanup("alice", !enabled); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
