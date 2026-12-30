@@ -72,7 +72,7 @@ The proxy listens on two ports:
 - **HTTP** (default `8080`) — Setup page, CA certificate download, and mobile proxy (plain HTTP CONNECT for iOS/Android)
 - **HTTPS** (default `8443`) — Proxy, management portal, and API
 
-Both proxy ports are TCP only; ublproxy does not listen for QUIC/HTTP/3 on UDP. The optional DNS resolver adds UDP and TCP port 53.
+Both proxy ports are TCP only; ublproxy does not listen for QUIC/HTTP/3 on UDP. The optional DNS resolver listens over UDP and TCP on the configured `--dns-port` (53 in the examples below; `0` disables it).
 
 ```mermaid
 graph TB
@@ -127,7 +127,7 @@ Clients that honor the proxy send ordinary HTTP requests to it and HTTPS through
 
 ### DNS resolver only
 
-The built-in DNS resolver must be enabled with `--dns-port` (the default `0` disables it) and only affects fresh DNS lookups sent to that resolver. For a blocked hostname it returns an authoritative answer: `0.0.0.0` for A, `::` for AAAA, and an empty authoritative answer for other query types. This is independent of transport or HTTP version, so a fresh blocked lookup can prevent a client from starting TCP or QUIC. Cached answers (including browser, OS, and upstream caches), existing connections, and clients using another resolver are not covered. Allowed hosts are forwarded without HTTP-layer filtering; URL-path blocking, cosmetic filtering, and scriptlets require the proxy.
+The built-in DNS resolver must be enabled with `--dns-port` (the default `0` disables it) and only affects fresh DNS lookups sent to that resolver. For a blocked hostname it returns an authoritative answer: `0.0.0.0` for A, `::` for AAAA, and an empty authoritative answer for other query types. This is independent of transport or HTTP version, so a fresh blocked lookup can prevent a client from starting TCP or QUIC. Cached answers reused without contacting ublproxy bypass it, as do existing connections and clients using another resolver; upstream caches do not bypass filtering for fresh lookups sent to ublproxy, because blocked hostnames are answered locally rather than forwarded. Allowed hosts are forwarded without HTTP-layer filtering; URL-path blocking, cosmetic filtering, and scriptlets require the proxy.
 
 ### Local evidence
 
