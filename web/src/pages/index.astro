@@ -1,6 +1,6 @@
 ---
 import "../styles/site.css";
-import ProxyComparison from "../components/ProxyComparison.astro";
+import BlockerComparison from "../components/BlockerComparison.astro";
 const asset = (name) => `${import.meta.env.BASE_URL.replace(/\/$/, "")}/${name}`;
 ---
 <!DOCTYPE html>
@@ -278,73 +278,12 @@ const asset = (name) => `${import.meta.env.BASE_URL.replace(/\/$/, "")}/${name}`
 <section class="compare-section" id="comparison">
   <div class="container">
     <div class="section-header">
-      <div class="section-label neon-yellow">Comparison</div>
-      <h2 class="section-title">Choosing for a home network</h2>
-      <p class="section-desc">Compare ready-made filtering, programmable interception, and DNS blocking.</p>
+      <div class="section-label neon-yellow">Ad blockers</div>
+      <h2 class="section-title">How we compare</h2>
+      <p class="comparison-note">Browser columns cover full uBlock Origin and desktop Brave Shields.</p>
     </div>
 
-    <ProxyComparison />
-    <h3>How DNS blocking fits</h3>
-    <div class="compare-table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Capability</th>
-            <th>ublproxy</th>
-            <th>DNS blockers</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>URL-path blocking</td>
-            <td><span class="check">Yes</span></td>
-            <td><span class="cross">No</span> &mdash; hostname only</td>
-          </tr>
-          <tr>
-            <td>Cosmetic filtering (hide elements)</td>
-            <td><span class="check">Yes</span> &mdash; CSS injection</td>
-            <td><span class="cross">No</span> &mdash; leaves placeholders</td>
-          </tr>
-          <tr>
-            <td>Adblock filter syntax</td>
-            <td><span class="check">ABP + uBO extensions</span></td>
-            <td><span class="partial">Domain lists only</span></td>
-          </tr>
-          <tr>
-            <td>Anti-adblock resilience</td>
-            <td><span class="check">Content-level modification</span></td>
-            <td><span class="partial">No page-level countermeasures</span></td>
-          </tr>
-          <tr>
-            <td>Per-user rules</td>
-            <td><span class="check">Passkey auth</span></td>
-            <td><span class="partial">Client/group policies in some tools</span></td>
-          </tr>
-          <tr>
-            <td>Setup complexity</td>
-            <td><span class="partial">CA cert + proxy config</span></td>
-            <td><span class="check">Change DNS server</span></td>
-          </tr>
-          <tr>
-            <td>Devices without CA support</td>
-            <td><span class="check">Built-in DNS resolver</span></td>
-            <td><span class="check">Native</span></td>
-          </tr>
-          <tr>
-            <td>Non-HTTP protocols</td>
-            <td><span class="cross">HTTP/HTTPS only</span></td>
-            <td><span class="partial">Hostname blocking across protocols; clients must use the resolver</span></td>
-          </tr>
-          <tr>
-            <td>Resource usage</td>
-            <td><span class="partial">Higher</span> &mdash; TLS decrypt/re-encrypt</td>
-            <td><span class="check">Minimal</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p class="compare-note">These approaches aren't mutually exclusive. A DNS blocker handles the bulk of known ad domains cheaply, while ublproxy handles the cases DNS blocking can't reach. ublproxy's built-in DNS resolver (<code style="background:var(--bg-elevated);padding:0.1rem 0.35rem;border-radius:2px;font-family:var(--font-mono);font-size:0.85em;border:1px solid var(--border);color:var(--yellow)">--dns-port</code>) covers devices that can't install a CA cert.</p>
+    <BlockerComparison />
   </div>
 </section>
 
