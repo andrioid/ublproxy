@@ -154,6 +154,8 @@ ublproxy intercepts HTTPS over TCP; HTTP/2 also runs over TCP, so the HTTP versi
 
 ## How we compare
 
+Browser columns cover full uBlock Origin and desktop Brave Shields.
+
 | Feature | **ublproxy** | Privaxy | uBlock Origin | Brave Shields | Pi-hole | AdGuard Home |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Approach | Proxy + DNS | Proxy | Extension | Browser | DNS | DNS |
@@ -162,7 +164,7 @@ ublproxy intercepts HTTPS over TCP; HTTP/2 also runs over TCP, so the HTTP versi
 | URL paths | ✓ | ✓ | ✓ | ✓ | — | — |
 | Cosmetic filtering | ✓ | ✓ | ✓ | ✓ | — | — |
 | Scriptlets | ✓ | ✓ | ✓ | ✓ | — | — |
-| Custom lists | ✓ | Built-in lists | ✓ | ✓ | ✓ | ✓ |
+| Custom lists | ✓ | Unverified | ✓ | ✓ | ✓ | ✓ |
 | **Coverage** | | | | | | |
 | Network-wide | ✓ | ✓ | — | — | ✓ | ✓ |
 | Other mobile apps | Partial | Partial | — | — | DNS | DNS |
@@ -176,9 +178,8 @@ ublproxy intercepts HTTPS over TCP; HTTP/2 also runs over TCP, so the HTTP versi
 | CA required | HTTPS only | HTTPS only | No | No | No | No |
 | Fingerprint randomization | — | — | — | ✓ | — | — |
 
-✓ Supported · — Outside scope · DNS blocks hostnames only.
-
-Full uBlock Origin and desktop Brave Shields. Privaxy supports custom rules.
+✓ Supported · — Outside scope · DNS blocks hostnames only.<br>
+Privaxy supports custom rules. Custom list imports are unverified.
 
 ### Which one fits?
 

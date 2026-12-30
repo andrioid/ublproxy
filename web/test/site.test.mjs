@@ -100,6 +100,8 @@ test('six ad blockers share a compact matrix and choice guide', () => {
     assert.ok(row[0].split(/\s+/).length <= 4);
     for (const value of row.slice(1)) assert.ok(value && value.split(/\s+/).length <= 3, value);
   }
+  assert.equal(matrix.find(row => row[0] === 'Custom lists')[2], 'Unverified');
+  for (const content of [html, md]) assert.ok(content.includes('Privaxy supports custom rules'));
   const rows = md.split('\n').filter(line => /^\|/.test(line) && !/^\|[ :|-]+$/.test(line))
     .map(line => line.slice(1, -1).split('|').map(cell =>
       cell.trim().replaceAll('**', '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')).filter(Boolean));

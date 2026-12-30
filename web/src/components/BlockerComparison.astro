@@ -2,11 +2,13 @@
 // SITE-01: render the two plain-text Markdown tables from the root README.
 import readme from '../../../README.md?raw';
 
-const comparison = readme.replaceAll('\r\n', '\n').split('## How we compare\n')[1].split('\n## ')[0];
+const comparison = readme.replaceAll('\r\n', '\n').split('## How we compare\n')[1]?.split('\n## ')[0];
+if (!comparison) throw new Error('Missing "How we compare" section in README.md');
 const [matrix, guide] = comparison.trim().split(/\n\s*\n/).filter(block => block.startsWith('|'))
   .map(block => block.trim().split('\n').filter((_, i) => i !== 1)
     .map(row => row.slice(1, -1).split('|').map(cell => cell.trim().replaceAll('**', ''))));
 
+if (!matrix || !guide) throw new Error('Expected a comparison table and product guide in README.md');
 const [[feature, ...products], approach, ...features] = matrix;
 const groups: { title: string; rows: string[][] }[] = [];
 for (const row of features) {
@@ -49,7 +51,7 @@ const links = [
           <tr>
             <th scope="row">{label}</th>
             {values.map((value, i) => (
-              <td data-product={i} class:list={{supported: value === '✓', limited: ['Partial', 'DNS', 'If compatible', 'Built-in lists'].includes(value)}}>
+              <td data-product={i} class:list={{supported: value === '✓', limited: ['Partial', 'DNS', 'If compatible', 'Unverified'].includes(value)}}>
                 {value === '✓' || value === '—'
                   ? <span role="img" aria-label={value === '✓' ? 'Supported' : 'Outside scope'}>{value}</span>
                   : value}
@@ -61,7 +63,8 @@ const links = [
     ))}
   </table>
 </div>
-<p class="comparison-note">DNS blocks hostnames only. Apps and TVs need proxy support for full filtering.</p>
+<p class="comparison-note">DNS blocks hostnames only. Apps can bypass proxies.<br />
+  Privaxy supports custom rules. Custom list imports are unverified.</p>
 
 <h3 id="product-guide">Which one fits?</h3>
 <table class="choice-guide" aria-labelledby="product-guide">
@@ -73,7 +76,7 @@ const links = [
   </tbody>
 </table>
 <p class="comparison-note">
-  Full uBlock Origin and desktop Brave Shields. Devices on one IP share a ublproxy session.{" "}
+  Devices on one IP share a ublproxy session. Sites can detect interception.{" "}
   <a href="https://github.com/andrioid/ublproxy#how-we-compare">Limits and sources</a>
 </p>
 
