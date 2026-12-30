@@ -364,11 +364,15 @@ func checkNetworkRule(w http.ResponseWriter, rule store.NetworkRule, confirmed b
 	line, _ := blocklist.ScopeRule(rule.Rule, rule.Domain)
 	broad, _ := blocklist.ValidateEntry(line)
 	if broad && rule.Enabled && !confirmed {
+		effect := "May match every request within at least one protocol in its declared scope. Blocking can break access for every affected device; exceptions can broadly bypass filtering and HTTPS inspection. Review exact text and scope before explicitly confirming."
+		if blocklist.IsWholePageHiding(line) {
+			effect = "Can hide entire pages or all elements on every matched site, leaving pages blank and controls unusable. Review exact text and site scope before explicitly confirming."
+		}
 		writeJSON(w, 422, struct {
 			Error                     string `json:"error"`
 			RequiresBroadConfirmation bool   `json:"requiresBroadConfirmation"`
 			Effect                    string `json:"effect"`
-		}{"explicit confirmation required for a broad network rule", true, "May match every request within at least one protocol in its declared scope. Blocking can break access for every affected device; exceptions can broadly bypass filtering and HTTPS inspection. Review exact text and scope before explicitly confirming."})
+		}{"explicit confirmation required for a broad network rule", true, effect})
 		return false
 	}
 	return true

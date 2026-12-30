@@ -116,9 +116,16 @@ or fabricated display patterns are never valid disable targets.
 Verified custom network rules are paused by their stable ID through the normal
 rule edit endpoint. A source exclusion cannot target a custom rule or another
 person's personal rule. Allowed traffic never enters that detailed activity
-buffer. A separate bounded in-memory list retains only the latest 200 allowed
+buffer. A separate bounded in-memory list retains only the 200 most recent distinct allowed
 destination hostnames, timestamps and server event references, available only
-to admins. HTTP, intercepted HTTPS and DNS pass only a hostname to that collector,
+to admins. Repeated hosts update their last-seen timestamp and move to the top
+without consuming another slot or evicting unrelated hosts. Only a new distinct
+hostname at capacity evicts the least recently seen host. Case and a trailing
+dot are normalized before deduplication. Within this in-memory list's lifetime,
+retained hosts keep their review ID;
+evicted IDs expire and are never reassigned, including when the same host
+returns, so a stale draft target cannot silently become another host.
+HTTP, intercepted HTTPS and DNS pass only a hostname to that collector,
 which owns a copy of the hostname bytes and retains no backing URL allocation.
 No path, query, client address, account or client identifier can be represented
 in its entries. IP-literal destinations are omitted. Existing activity retention
@@ -184,6 +191,24 @@ This catches spellings such as `/https?/`, `/^https?:\/\//`, `/.{0,}/`,
 Type/method options do not excuse a broadly matching URL pattern; the effective
 single-site exemption below still applies. These checks do not change the
 subscription matcher or its parsing semantics.
+
+The literal request patterns `.` and `*.*`, and their `@@` exception forms,
+explicitly require confirmation even though dot-free URLs prevent them matching
+every probe. The effective single-site exemption still applies. These are exact
+additional spellings, not a lower probe threshold: ordinary `.com` and `.js`
+patterns retain their prior handling.
+
+Obvious whole-page cosmetic hiding also requires confirmation, including
+`##body`, `##html`, `##*` and `##:root`, case/whitespace variants, and top-level
+selector lists containing such an arm (for example `##.ad, body`). The existing
+positive domain list supplies the same one-effective-site exemption; exclusions
+alone, suffix-only scopes and multiple effective sites do not. Creation, edits,+widening and enabling paused rules all use the same server checks. Refusals save
+neither settings nor history. Its warning explains that whole pages/elements can
+disappear and controls become unusable. Ordinary selectors such as `##.ad`,
+`##body .ad` and quoted attribute values retain their handling. Cosmetic
+exceptions (`#@#`) unhide rather than hide and retain their existing handling.
+Detection recognizes obvious unqualified root/universal selectors; it is not a
+complete CSS evaluator for arbitrary functional or conditional selectors.
 
 Finite probes are a warning heuristic, not a complete classification or proof
 that an arbitrary regex is universal. A narrower pattern can match every sample;

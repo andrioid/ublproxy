@@ -47,6 +47,24 @@ func (l *AllowedHostLog) Add(host string) {
 	host = strings.Clone(host)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	for i := range l.count {
+		index := (l.head - 1 - i + len(l.entries)) % len(l.entries)
+		if l.entries[index].Host != host {
+			continue
+		}
+		// Move the retained hostname to newest without consuming capacity or
+		// changing its draft target ID. IDs are never reassigned after eviction.
+		entry := l.entries[index]
+		entry.Timestamp = time.Now()
+		newest := (l.head - 1 + len(l.entries)) % len(l.entries)
+		for index != newest {
+			next := (index + 1) % len(l.entries)
+			l.entries[index] = l.entries[next]
+			index = next
+		}
+		l.entries[newest] = entry
+		return
+	}
 	l.sequence++
 	l.entries[l.head] = AllowedHostEntry{ID: l.sequence, Host: host, Timestamp: time.Now()}
 	l.head = (l.head + 1) % len(l.entries)

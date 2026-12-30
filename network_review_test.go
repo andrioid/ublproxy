@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/miekg/dns"
 	"io"
 	"log/slog"
@@ -252,7 +253,7 @@ func TestNetworkMultiSiteWildcardNeedsConfirmation(t *testing.T) {
 // NET-10: both rule polarities use the same matcher-based broad confirmation
 // on creation, widening and enabling; rejection cannot alter state or history.
 func TestNetworkProtocolWideRuleConfirmation(t *testing.T) {
-	for _, pattern := range []string{`/https?/`, `/^https?:\/\//`, `/.{0,}/`, `/(.*)/`, `/.?/`, ":", "*/*", "|h"} {
+	for _, pattern := range []string{`/https?/`, `/^https?:\/\//`, `/.{0,}/`, `/(.*)/`, `/.?/`, ":", "*/*", "|h", ".", "*.*"} {
 		for _, prefix := range []string{"", "@@"} {
 			t.Run(prefix+pattern, func(t *testing.T) {
 				a, admin, _ := networkTestAPI(t)
@@ -311,6 +312,144 @@ func TestNetworkProtocolWideRuleConfirmation(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// NET-10: cosmetic warnings describe page visibility, not request blocking or
+// TLS passthrough. Every refused mutation leaves both settings and audit intact.
+func TestNetworkWholePageHidingConfirmation(t *testing.T) {
+	for _, line := range []string{"##body", "##html", "##*", "##:root", "##.ad, body"} {
+		t.Run(line, func(t *testing.T) {
+			a, admin, _ := networkTestAPI(t)
+			reject := func(method, path string, body map[string]any) {
+				t.Helper()
+				before, _ := a.store.NetworkState()
+				history, _ := a.store.NetworkHistory(0, 100)
+				r := doRequest(t, a, method, path, body, admin)
+				if r.Code != 422 || !strings.Contains(r.Body.String(), "requiresBroadConfirmation") || !strings.Contains(r.Body.String(), "hide entire pages") || strings.Contains(r.Body.String(), "HTTPS inspection") {
+					t.Fatalf("cosmetic refusal=%d %s", r.Code, r.Body.String())
+				}
+				after, _ := a.store.NetworkState()
+				afterHistory, _ := a.store.NetworkHistory(0, 100)
+				oldJSON, _ := json.Marshal([]any{before, history})
+				newJSON, _ := json.Marshal([]any{after, afterHistory})
+				if !bytes.Equal(oldJSON, newJSON) {
+					t.Fatal("refused cosmetic mutation changed settings or history")
+				}
+			}
+			reject("POST", "/api/network/rules", map[string]any{"revision": 0, "rule": line})
+			r := doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 0, "rule": "##.ad"}, admin)
+			if r.Code != 201 {
+				t.Fatal(r.Body.String())
+			}
+			var state store.NetworkState
+			decodeJSON(t, r, &state)
+			path := "/api/network/rules/" + state.Rules[0].ID
+			reject("PATCH", path, map[string]any{"revision": 1, "rule": line})
+			r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 1, "rule": line, "domain": "example.com"}, admin)
+			if r.Code != 200 {
+				t.Fatalf("single-site hiding=%d %s", r.Code, r.Body.String())
+			}
+			reject("PATCH", path, map[string]any{"revision": 2, "domain": ""})
+			r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 2, "domain": "", "enabled": false}, admin)
+			if r.Code != 200 {
+				t.Fatal(r.Body.String())
+			}
+			reject("PATCH", path, map[string]any{"revision": 3, "enabled": true})
+			r = doRequest(t, a, "PATCH", path, map[string]any{"revision": 3, "enabled": true, "confirmBroad": true}, admin)
+			if r.Code != 200 {
+				t.Fatal(r.Body.String())
+			}
+			r = doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 4, "rule": line, "confirmBroad": true}, admin)
+			if r.Code != 201 {
+				t.Fatal(r.Body.String())
+			}
+		})
+	}
+}
+
+func TestNetworkOrdinaryDotAndCosmeticRulesNeedNoConfirmation(t *testing.T) {
+	for _, line := range []string{".com", ".js", "@@.com", "@@.js", "##.ad", "##body .ad", "##body.ad", "##[data-label=',body,']"} {
+		t.Run(line, func(t *testing.T) {
+			a, admin, _ := networkTestAPI(t)
+			r := doRequest(t, a, "POST", "/api/network/rules", map[string]any{"revision": 0, "rule": line}, admin)
+			if r.Code != 201 {
+				t.Fatal(r.Body.String())
+			}
+			var state store.NetworkState
+			decodeJSON(t, r, &state)
+			path := "/api/network/rules/" + state.Rules[0].ID
+			for i, enabled := range []bool{false, true} {
+				r = doRequest(t, a, "PATCH", path, map[string]any{"revision": i + 1, "enabled": enabled, "rule": line}, admin)
+				if r.Code != 200 {
+					t.Fatal(r.Body.String())
+				}
+			}
+		})
+	}
+}
+
+// NET-09: recency is per distinct hostname, not per request. A retained entry's
+// ID must keep targeting that hostname, and an evicted ID can never retarget.
+func TestAllowedHostsDistinctRecencyAndDraftTargets(t *testing.T) {
+	a, admin, ordinary := networkTestAPI(t)
+	a.allowedHosts = NewAllowedHostLog(200)
+	a.activityLog = NewActivityLog(1)
+	a.activityLog.Add(ActivityEntry{Type: ActivityBlocked, Host: "keep.example"})
+	for i := 0; i < 200; i++ {
+		a.allowedHosts.Add(fmt.Sprintf("host%d.example", i))
+	}
+	oldest := a.allowedHosts.Recent()[199]
+	for i := 0; i < 500; i++ {
+		a.allowedHosts.Add("HOST0.EXAMPLE.")
+	}
+	hosts := a.allowedHosts.Recent()
+	if len(hosts) != 200 || hosts[0].Host != "host0.example" || hosts[0].ID != oldest.ID || hosts[0].Timestamp.Before(oldest.Timestamp) {
+		t.Fatalf("repeat displaced distinct hosts or changed target: %+v", hosts)
+	}
+	seen := map[string]bool{}
+	for _, host := range hosts {
+		if seen[host.Host] {
+			t.Fatalf("duplicate %s", host.Host)
+		}
+		seen[host.Host] = true
+	}
+	r := doRequest(t, a, "POST", "/api/network/draft", map[string]any{"feed": "allowed-hosts", "entryId": oldest.ID, "scope": "network", "action": "block"}, admin)
+	var draft activityDraft
+	decodeJSON(t, r, &draft)
+	if r.Code != 200 || draft.Rule != "||host0.example^" {
+		t.Fatalf("repeat retargeted draft: %d %+v", r.Code, draft)
+	}
+	evicted := hosts[199]
+	a.allowedHosts.Add("new.example")
+	if _, ok := a.allowedHosts.Entry(evicted.ID); ok {
+		t.Fatal("oldest distinct host was not evicted")
+	}
+	r = doRequest(t, a, "POST", "/api/network/draft", map[string]any{"feed": "allowed-hosts", "entryId": evicted.ID, "scope": "network", "action": "block"}, admin)
+	if r.Code != 409 {
+		t.Fatalf("evicted draft=%d", r.Code)
+	}
+	a.allowedHosts.Add(evicted.Host)
+	if a.allowedHosts.Recent()[0].ID == evicted.ID {
+		t.Fatal("evicted target ID was reused")
+	}
+	r = doRequest(t, a, "GET", "/api/activity/allowed-hosts", nil, ordinary)
+	if r.Code != 403 {
+		t.Fatal("distinct hostname list exposed")
+	}
+	r = doRequest(t, a, "GET", "/api/activity/allowed-hosts", nil, admin)
+	var payload []map[string]any
+	decodeJSON(t, r, &payload)
+	if len(payload) != 200 {
+		t.Fatalf("capacity=%d", len(payload))
+	}
+	for _, host := range payload {
+		if len(host) != 3 || host["host"] == nil || host["id"] == nil || host["timestamp"] == nil {
+			t.Fatalf("extra identity fields: %v", host)
+		}
+	}
+	if a.activityLog.Stats()[ActivityBlocked] != 1 || len(a.activityLog.Recent(10)) != 1 {
+		t.Fatal("host recency displaced Activity")
 	}
 }
 

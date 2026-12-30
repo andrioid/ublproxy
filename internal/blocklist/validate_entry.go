@@ -45,6 +45,9 @@ func ValidateEntry(line string) (bool, error) {
 			return false, errors.New("scriptlet name or arguments are unsupported")
 		}
 	}
+	for _, r := range rs.elemHideRules {
+		return IsWholePageHiding(line) && !oneEffectiveSite(r.IncludeDomains), nil
+	}
 	if target := normalizeBadfilterTarget(line); target != "" && target != line {
 		if _, err := ValidateEntry(target); err != nil {
 			return false, err
@@ -67,7 +70,10 @@ func ValidateEntry(line string) (bool, error) {
 			return false, errors.New("domain anchor cannot match a supported hostname")
 		}
 	}
-	broad := strings.Trim(pattern, "*") == ""
+	// These two explicitly approved spellings need confirmation even though
+	// dot-free hosts/paths prevent them passing every URL probe. Keep the
+	// existing probe threshold and other literal handling unchanged.
+	broad := strings.Trim(pattern, "*") == "" || pattern == "." || pattern == "*.*"
 	switch strings.ToLower(strings.Trim(pattern, "|*")) {
 	case "", "^", "://", "http", "https", "http:", "https:", "http://", "https://", "ws://", "wss://", "//":
 		broad = true
@@ -87,6 +93,56 @@ func ValidateEntry(line string) (bool, error) {
 	}
 
 	return broad, nil
+}
+
+// IsWholePageHiding identifies obvious unqualified root/universal selectors,
+// including top-level selector-list arms. It is not a full CSS evaluator;
+// quoted attributes, nested functions and scoped descendants are not roots.
+// Cosmetic exceptions unhide elements and retain their existing handling.
+func IsWholePageHiding(line string) bool {
+	rule := parseElementHideRule(strings.TrimSpace(line))
+	if rule == nil || rule.Exception {
+		return false
+	}
+	selector := rule.Selector
+	root := func(part string) bool {
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case "body", "html", "*", ":root":
+			return true
+		}
+		return false
+	}
+	start, depth := 0, 0
+	var quote byte
+	for i := 0; i < len(selector); i++ {
+		c := selector[i]
+		if c == '\\' {
+			i++
+			continue
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '[', '(':
+			depth++
+		case ']', ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				if root(selector[start:i]) {
+					return true
+				}
+				start = i + 1
+			}
+		}
+	}
+	return root(selector[start:])
 }
 
 // Supplement obvious spellings with the actual URL matcher (NET-10). Requiring

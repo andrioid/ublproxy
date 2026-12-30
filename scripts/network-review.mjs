@@ -53,6 +53,7 @@ try{
    if(failSave)return reply({error:'Fixture stale revision; reload before retrying'},409);
    if(path==='/api/network/subscriptions/refresh')return reply({status:'partial',refreshed:1,failed:1,superseded:0,results:[{url:'https://easylist.to/easylist/easyprivacy.txt',status:'failed',cachedFallback:true,error:'Fixture offline'},{url:'https://lists.example.test/list',status:'refreshed'}]});
    if(path==='/api/network/rules'&&body.rule==='*'&&!body.confirmBroad)return reply(fixture.broad,422);
+   if(path==='/api/network/rules'&&body.rule==='##body'&&!body.confirmBroad)return reply(fixture.cosmeticBroad,422);
    if(path.startsWith('/api/network')){
     assert.equal(body.revision,state.revision);
     if(path==='/api/network/rules')state.rules.push({id:'new',rule:body.rule,domain:body.domain||'',enabled:true});
@@ -99,6 +100,13 @@ try{
    await visit('/network');await page.locator('#network-sources .item').first().waitFor();
   }
 
+  if(width!==320){
+   await page.locator('#network-rule').fill('##body');await page.locator('#network-save-rule').click();
+   var cosmeticDialog=page.getByRole('dialog',{name:'Confirm broad network rule'});await cosmeticDialog.waitFor();
+   assert.match(await cosmeticDialog.textContent(),/hide entire pages/);assert.doesNotMatch(await cosmeticDialog.textContent(),/HTTPS inspection/);
+   assert.equal(await cosmeticDialog.getByRole('button',{name:'Confirm broad rule',exact:true}).isEnabled(),false);
+   await capture(`${width}-admin-cosmetic-confirmation`,cosmeticDialog);await cosmeticDialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  }
   await page.locator('#network-find-entries').click();await page.locator('#network-entries code').waitFor();
   assert.match(await page.locator('#network-entries').textContent(),/0.0.0.0 ads.example.test/);
   if(width===390)await capture('390-admin-source-entries',page.locator('section').filter({has:page.locator('#network-entries')}));
@@ -111,6 +119,8 @@ try{
   assert.equal(await page.locator('#network-rule').inputValue(),'||ads.example.test^');
   await capture(`${width}-admin-failed-save`,page.locator('section').filter({has:page.locator('#network-rule')}));failSave=false;
   await visit('/activity');await page.getByRole('button',{name:'Review host-wide block for news.example.test'}).waitFor();
+  assert.equal(await page.locator('#allowed-hosts-list .item').count(),2);
+  assert.deepEqual(await page.locator('#allowed-hosts-list code').allTextContents(),['news.example.test','docs.example.test']);
   if(width!==320)await capture(`${width}-admin-allowed-hostnames`,page.locator('section').filter({has:page.locator('#allowed-hosts-list')}));
   await page.getByRole('button',{name:'Review filtering change for ads.example.test',exact:true}).click();
   assert.equal(await page.locator('#activity-editor-scope').inputValue(),'');assert.equal(await page.locator('#activity-editor-source-group').isVisible(),false);

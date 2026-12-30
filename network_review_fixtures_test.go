@@ -60,15 +60,19 @@ func TestNetworkReviewFixtures(t *testing.T) {
 	p.networkBuilds.Wait()
 	p.reloadBaseline()
 	p.logActivity(ActivityBlocked, "ads.example.test", "https://ads.example.test/assets/banner.js?campaign=synthetic", networkDecision(p.getBaselineRules(), "||ads.example.test^"), "192.0.2.10", "synthetic-fixture")
+	p.allowedHosts.Add("docs.example.test")
+	p.allowedHosts.Add("news.example.test")
+	p.allowedHosts.Add("docs.example.test")
 	p.allowedHosts.Add("news.example.test")
 	drafts := map[string]json.RawMessage{}
 	for _, scope := range []string{"network", "personal"} {
 		drafts[scope+"Allow"] = call("POST", "/api/network/draft", map[string]any{"entryId": 1, "scope": scope, "action": "allow"}, 200)
 	}
 	drafts["networkDisable"] = call("POST", "/api/network/draft", map[string]any{"entryId": 1, "scope": "network", "action": "disable", "source": source, "text": "0.0.0.0 ads.example.test # synthetic fixture"}, 200)
-	drafts["allowedHostBlock"] = call("POST", "/api/network/draft", map[string]any{"feed": "allowed-hosts", "entryId": 1, "scope": "network", "action": "block"}, 200)
+	drafts["allowedHostBlock"] = call("POST", "/api/network/draft", map[string]any{"feed": "allowed-hosts", "entryId": p.allowedHosts.Recent()[0].ID, "scope": "network", "action": "block"}, 200)
 	broad := call("POST", "/api/network/rules", map[string]any{"revision": 6, "rule": "*"}, 422)
-	result := map[string]any{"state": call("GET", "/api/network", nil, 200), "history": call("GET", "/api/network/history", nil, 200), "stats": call("GET", "/api/activity/stats", nil, 200), "entries": a.activityLog.Recent(20), "allowedHosts": a.allowedHosts.Recent(), "drafts": drafts, "broad": broad, "source": source}
+	cosmeticBroad := call("POST", "/api/network/rules", map[string]any{"revision": 6, "rule": "##body"}, 422)
+	result := map[string]any{"state": call("GET", "/api/network", nil, 200), "history": call("GET", "/api/network/history", nil, 200), "stats": call("GET", "/api/activity/stats", nil, 200), "entries": a.activityLog.Recent(20), "allowedHosts": a.allowedHosts.Recent(), "drafts": drafts, "broad": broad, "cosmeticBroad": cosmeticBroad, "source": source}
 	first, token, _ := networkTestAPI(t)
 	first.network = newTestProxyHandler()
 	first.network.store = first.store
