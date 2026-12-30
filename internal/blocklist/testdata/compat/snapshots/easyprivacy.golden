@@ -1,0 +1,22 @@
+lines 57726
+accepted    57207
+ignored     515
+unsupported 4
+malformed   0
+
+accepted/badfilter                           1
+accepted/element-hiding                      2
+accepted/hostname                            43830
+accepted/network                             12499
+accepted/network-exception                   862
+accepted/redirect                            6
+accepted/scriptlet                           7
+ignored/blank                                26
+ignored/comment                              385
+ignored/directive                            9
+ignored/header                               1
+ignored/inactive-conditional                 94
+unsupported/options-only                     3
+unsupported/procedural-cosmetic              1
+
+unimplemented scriptlets 0 (name [-> alias target] rules exceptions)

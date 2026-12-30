@@ -1,2 +1,4 @@
 # Compared byte for byte by scripts/diagrams --check
 web/public/arch-*.svg text eol=lf
+# Filter compatibility corpus and golden files are compared line by line
+internal/blocklist/testdata/compat/** text eol=lf

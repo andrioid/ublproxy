@@ -7,6 +7,15 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// storedFilters counts everything the loader kept, of every kind.
+func storedFilters(rs *RuleSet) int {
+	count := rs.HostCount() + rs.RuleCount() + len(rs.exceptions) + len(rs.badfilters) + len(rs.removeParamRules) + len(rs.cspRules) + len(rs.cspExceptions) + len(rs.permRules) + len(rs.permExceptions) + len(rs.headerRules) + len(rs.headerExceptions) + len(rs.redirectRules) + len(rs.redirectExc) + len(rs.elemHideRules) + len(rs.scriptletRules)
+	for _, entries := range rs.domainExc {
+		count += len(entries)
+	}
+	return count
+}
+
 // ValidateEntry accepts one entry the loader can actually apply (NET-10), not
 // comments, directives, ignored syntax or a scanner-truncated custom entry.
 // Public list parsing remains tolerant; this is only for administrator edits.
@@ -29,11 +38,7 @@ func ValidateEntry(line string) (bool, error) {
 	if rs.ParseErrors() > 0 {
 		return false, errors.New("rule is invalid or uses unsupported filter syntax")
 	}
-	count := rs.HostCount() + rs.RuleCount() + len(rs.exceptions) + len(rs.badfilters) + len(rs.removeParamRules) + len(rs.cspRules) + len(rs.cspExceptions) + len(rs.permRules) + len(rs.permExceptions) + len(rs.headerRules) + len(rs.headerExceptions) + len(rs.redirectRules) + len(rs.redirectExc) + len(rs.elemHideRules) + len(rs.scriptletRules)
-	for _, entries := range rs.domainExc {
-		count += len(entries)
-	}
-	if count == 0 {
+	if storedFilters(rs) == 0 {
 		return false, errors.New("entry does not produce an applicable filter rule")
 	}
 	for _, r := range rs.scriptletRules {
