@@ -169,6 +169,23 @@ allocates nothing that grows with the page. Only class and id values that
 some selector names are tracked, as token numbers, so long or numerous
 unrelated values cost nothing. Encoders of completed responses are reused.
 
+Selector data: each rule set's generic selectors (no domain constraint, the
+bulk of a list) are indexed by the tokens they need once, when the rule set
+is published (`ruleSelectors` in `selector_index.go`, kept in
+`RuleSet.Derived`): the baseline before its snapshot is stored, a personal
+rule set when it is loaded. The index is built from rules alone and never
+changes, and it is dropped with its rule set, so a reload, an edited
+personal list or a new exception takes effect from the next response. A
+response's plan shares the index and applies that site's exceptions as a
+mask: the baseline's own `#@#` rules and the client's personal ones for
+baseline selectors, the personal rule set's own for personal selectors.
+Domain-specific selectors are still indexed per response. Order and
+duplicates are those of `mergeElementHidingSelectors`, which tests compare
+against. Cost: loading a rule set takes longer (about 4.5 ms for 20,000
+selectors) and each one, personal ones included, retains its index (about
+760 KiB for 20,000). Per response, filtering no longer grows with the list's
+size, apart from one counter per selector for the page being filtered.
+
 Errors before commit forward the original response, so corrupt bytes pass
 through as received and an upstream failure is reproduced. After commit, an
 upstream, decoding or client failure aborts the response
@@ -643,6 +660,7 @@ graph TB
 | `elemhide_inject.go` | Element hiding selector merging, CSS and scriptlet tags, and the buffered `applyElementHiding` |
 | `html_stream.go` | Streaming HTML filter: plans edits, holds undecided pages, strips embeds, injects CSS and scriptlets, re-encodes |
 | `chunk_buffer.go` | Buffer that grows without copying, for held pages and their replay |
+| `selector_index.go` | Per-rule-set index of generic hiding selectors, and per-response exception masks |
 | `html_encoding.go` | Output encoding negotiation, wire-byte recording and representation headers |
 | `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |

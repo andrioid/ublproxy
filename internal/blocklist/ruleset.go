@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,6 +43,8 @@ type RuleSet struct {
 	elemHideIdx      *elemHideIndex
 	OnWarning        WarnFunc // optional callback for parse warnings
 	parseErrors      int      // count of rules that failed to compile
+	derivedOnce      sync.Once
+	derived          any // see Derived
 }
 
 func NewRuleSet() *RuleSet {

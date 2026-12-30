@@ -335,3 +335,49 @@ func (rs *RuleSet) ScriptletsForDomainWithExceptions(domain string, overrides *R
 
 	return result
 }
+
+// Derived returns data a caller derives from the rule set, built by build on
+// the first call and shared by every later one, so it lives exactly as long
+// as the rule set. The rule set must not change once it is in use, as for
+// the per-domain element hiding cache. One caller (the HTML filter) owns
+// the slot; build must not keep request or browsing state.
+func (rs *RuleSet) Derived(build func(*RuleSet) any) any {
+	rs.derivedOnce.Do(func() { rs.derived = build(rs) })
+	return rs.derived
+}
+
+// GenericElementHideSelectors returns the selectors of hiding rules with no
+// domain constraint, in rule order, before any exception: the generic part
+// of every domain's ElementHiding, which then drops the selectors
+// ElementHideExceptionSelectors names for that domain.
+func (rs *RuleSet) GenericElementHideSelectors() []string {
+	if rs == nil {
+		return nil
+	}
+	var sels []string
+	for _, rule := range rs.elemHideRules {
+		if !rule.Exception && len(rule.IncludeDomains) == 0 && len(rule.ExcludeDomains) == 0 {
+			sels = append(sels, rule.Selector)
+		}
+	}
+	return sels
+}
+
+// ElementHideExceptionSelectors returns the selectors with a #@# exception
+// that applies on domain (IsElementHideExcepted for each), in no order.
+func (rs *RuleSet) ElementHideExceptionSelectors(domain string) []string {
+	if rs == nil || rs.elemHideIdx == nil {
+		return nil
+	}
+	domain = strings.ToLower(domain)
+	var sels []string
+	for sel, rules := range rs.elemHideIdx.exceptions {
+		for _, exc := range rules {
+			if exc.appliesTo(domain) {
+				sels = append(sels, sel)
+				break
+			}
+		}
+	}
+	return sels
+}

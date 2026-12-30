@@ -167,6 +167,8 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 		}
 	}
 
+	// Derived before the rule set is published (see getUserRules).
+	ruleSelectors(rs)
 	return rs
 }
 

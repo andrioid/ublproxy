@@ -62,15 +62,14 @@ type htmlPlan struct {
 	credID   string
 	encoding string // output Content-Encoding, "" for identity
 	strip    bool   // URL rules exist, so embeds may be stripped
-	always   []string
-	simple   []simpleSelector
-	// classTok and idTok number the tokens simple selectors need;
-	// tokenSelectors lists, per token, the selectors that need it.
-	classTok, idTok map[string]int
-	tokenSelectors  [][]int
-	scriptletTag    string
-	headerPolicy    bool
-	kinds           injectedKinds // what may be injected, for CSP nonces
+	// always are the selectors that cannot be pre-checked, in order;
+	// segments hold the rest (see planSegment).
+	always       []string
+	segments     []planSegment
+	selectors    int // simple selectors the segments still apply
+	scriptletTag string
+	headerPolicy bool
+	kinds        injectedKinds // what may be injected, for CSP nonces
 }
 
 // simpleSelector needs every listed class (or the id) somewhere in the page,
@@ -131,46 +130,58 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 	if baselineEH != nil || userEH != nil {
 		pageURL := "https://" + host + "/"
 		cosmeticExc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
-		for _, sel := range mergeElementHidingSelectors(baselineEH, userEH, userRS, host, cosmeticExc) {
-			plan.addSelector(sel)
-		}
+		plan.addElementHiding(baseline, userRS, baselineEH, userEH, cosmeticExc)
 	}
-	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+len(plan.simple) > 0}
+	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+plan.selectors > 0}
 	if !plan.strip && !plan.kinds.script && !plan.kinds.style {
 		return nil
 	}
 	return plan
 }
 
-// addSelector indexes a simple selector by the tokens it needs, or keeps a
-// selector that cannot be pre-checked for every page.
-func (plan *htmlPlan) addSelector(sel string) {
-	simple, ok := splitSelector(sel)
-	if !ok {
-		plan.always = append(plan.always, sel)
+// addElementHiding adds the selectors mergeElementHidingSelectors would,
+// in its order. Generic selectors come from each rule set's derived index;
+// the site's exceptions only mask them. User #@# exceptions remove baseline
+// selectors; baseline exceptions never remove personal ones (RULE-04).
+func (plan *htmlPlan) addElementHiding(baseline, userRS *blocklist.RuleSet, baselineEH, userEH *blocklist.ElementHiding, exc blocklist.CosmeticFilter) {
+	if exc&blocklist.CosmeticElemHide != 0 {
 		return
 	}
-	i := len(plan.simple)
-	plan.simple = append(plan.simple, simple)
-	if simple.id != "" {
-		plan.indexToken(&plan.idTok, simple.id, i)
+	generic, specific := exc&blocklist.CosmeticGenericHide == 0, exc&blocklist.CosmeticSpecificHide == 0
+	if baselineEH != nil {
+		if generic {
+			idx := ruleSelectors(baseline)
+			var own []string
+			// The domain's list already lacks the baseline's own exceptions:
+			// look for them only when it is shorter than the derived one.
+			if len(baselineEH.GenericSelectors) != idx.selectors {
+				own = baseline.ElementHideExceptionSelectors(plan.host)
+			}
+			plan.addDerived(idx, own, userRS.ElementHideExceptionSelectors(plan.host))
+		}
+		if specific {
+			for _, sel := range baselineEH.SpecificSelectors {
+				if !userRS.IsElementHideExcepted(sel, plan.host) {
+					plan.addSelector(sel)
+				}
+			}
+		}
 	}
-	for _, c := range simple.classes {
-		plan.indexToken(&plan.classTok, c, i)
+	if userEH != nil {
+		if generic {
+			idx := ruleSelectors(userRS)
+			var own []string
+			if len(userEH.GenericSelectors) != idx.selectors {
+				own = userRS.ElementHideExceptionSelectors(plan.host)
+			}
+			plan.addDerived(idx, own)
+		}
+		if specific {
+			for _, sel := range userEH.SpecificSelectors {
+				plan.addSelector(sel)
+			}
+		}
 	}
-}
-
-func (plan *htmlPlan) indexToken(tokens *map[string]int, token string, selector int) {
-	if *tokens == nil {
-		*tokens = map[string]int{}
-	}
-	n, ok := (*tokens)[token]
-	if !ok {
-		n = len(plan.tokenSelectors)
-		(*tokens)[token] = n
-		plan.tokenSelectors = append(plan.tokenSelectors, nil)
-	}
-	plan.tokenSelectors[n] = append(plan.tokenSelectors[n], selector)
 }
 
 // bodyless reports whether a response cannot have content, whatever its
@@ -526,8 +537,9 @@ type htmlFilter struct {
 	// so the held page is never copied or moved to change it.
 	edits []bufferEdit
 
-	seen              []bool   // per plan token: already seen on this page
-	remaining         []int    // per simple selector: tokens still missing
+	seen              []bool  // per plan token: already seen on this page
+	remaining         []int32 // per simple selector: tokens still missing
+	offsets           []segmentOffsets
 	pending           []string // matched, not yet injected
 	injectedSelectors []string
 	alwaysPlaced      bool
@@ -549,12 +561,29 @@ type htmlFilter struct {
 
 type span struct{ start, end int }
 
+// segmentOffsets place a plan segment's tokens and selectors in seen and
+// remaining.
+type segmentOffsets struct{ token, simple int }
+
 func newHTMLFilter(plan *htmlPlan) *htmlFilter {
-	f := &htmlFilter{plan: plan, seen: make([]bool, len(plan.tokenSelectors)), remaining: make([]int, len(plan.simple))}
-	for i, s := range plan.simple {
-		f.remaining[i] = len(s.classes)
-		if s.id != "" {
-			f.remaining[i] = 1
+	f := &htmlFilter{plan: plan}
+	var tokens, simple int
+	for _, seg := range plan.segments {
+		if seg.owned {
+			seg.idx.finish()
+		}
+		f.offsets = append(f.offsets, segmentOffsets{token: tokens, simple: simple})
+		tokens += seg.idx.tokens()
+		simple += len(seg.idx.simple)
+	}
+	f.seen, f.remaining = make([]bool, tokens), make([]int32, simple)
+	for k, seg := range plan.segments {
+		r := f.remaining[f.offsets[k].simple:]
+		for i, s := range seg.idx.simple {
+			r[i] = s.need
+		}
+		for i := range seg.excluded {
+			r[i] = -1 // never reaches 0
 		}
 	}
 	return f
@@ -569,16 +598,25 @@ func (f *htmlFilter) stats() elementHidingStats {
 // looked up and forgotten, so tracking never grows with the page.
 func (f *htmlFilter) observe(class, id []byte) bool {
 	matched := false
-	mark := func(n int, indexed bool) {
-		if !indexed || f.seen[n] {
-			return
-		}
-		f.seen[n] = true
-		for _, i := range f.plan.tokenSelectors[n] {
-			f.remaining[i]--
-			if f.remaining[i] == 0 {
-				f.pending = append(f.pending, f.plan.simple[i].text)
-				matched = true
+	// Segments in plan order for each token, as one merged list would be.
+	mark := func(field []byte, isID bool) {
+		for k, seg := range f.plan.segments {
+			tokens := seg.idx.classTok
+			if isID {
+				tokens = seg.idx.idTok
+			}
+			n, ok := tokens[string(field)]
+			off := f.offsets[k]
+			if !ok || f.seen[off.token+int(n)] {
+				continue
+			}
+			f.seen[off.token+int(n)] = true
+			for _, i := range seg.idx.selectorsFor(n) {
+				f.remaining[off.simple+int(i)]--
+				if f.remaining[off.simple+int(i)] == 0 {
+					f.pending = append(f.pending, seg.idx.simple[i].text)
+					matched = true
+				}
 			}
 		}
 	}
@@ -586,13 +624,11 @@ func (f *htmlFilter) observe(class, id []byte) bool {
 		var field []byte
 		field, rest = nextField(rest)
 		if len(field) > 0 {
-			n, ok := f.plan.classTok[string(field)]
-			mark(n, ok)
+			mark(field, false)
 		}
 	}
 	if id = bytes.TrimSpace(id); len(id) > 0 {
-		n, ok := f.plan.idTok[string(id)]
-		mark(n, ok)
+		mark(id, true)
 	}
 	return matched
 }
