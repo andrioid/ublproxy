@@ -268,9 +268,11 @@
     <div id="verify-detail" style="margin-top:0.75rem; font-size:0.85rem; color:var(--color-text-muted); display:none"></div>
 
     {{else}}
-    <p class="verify-status" id="verify-unavailable">Certificate installation has not been verified.
-      Open an HTTPS site after installing the certificate to check that browsing works.</p>
-    <p>For automatic verification and passkey registration, ask the operator to configure
+    <div class="verify-status unavailable" id="verify-unavailable" role="status">
+      <strong>Certificate installation has not been verified.</strong>
+      <p class="help-text">Open an HTTPS site after installing the certificate to check that browsing works.</p>
+    </div>
+    <p class="help-text" id="verify-hostname-guidance">For automatic verification and passkey registration, ask the operator to configure
       <code>--hostname</code> with a domain name that resolves to this proxy on your network,
       then reopen setup using that name. A remote device cannot use the proxy's localhost;
       an IP address cannot be used for passkey registration.</p>
@@ -278,8 +280,8 @@
     <div class="wizard-nav">
       <button class="btn btn-secondary" onclick="wizardPrev()">Back</button>
       <div class="wizard-actions">
-        {{if .PortalURL}}<button class="btn btn-secondary" onclick="runVerify()">Check again</button>{{end}}
-        <button class="btn btn-primary" onclick="wizardNext()">Next</button>
+        {{if .PortalURL}}<button class="btn btn-secondary" id="btn-verify-retry" onclick="runVerify()">Check again</button>{{end}}
+        <button class="btn btn-primary" id="btn-verify-next" onclick="wizardNext()">Next</button>
       </div>
     </div>
   </div>
@@ -462,6 +464,9 @@
     var status = document.getElementById('verify-status');
     var text = document.getElementById('verify-text');
     var detail = document.getElementById('verify-detail');
+    var retryButton = document.getElementById('btn-verify-retry');
+    var nextButton = document.getElementById('btn-verify-next');
+    retryButton.disabled = true;
 
     status.className = 'verify-status pending';
     text.textContent = 'Checking certificate trust\u2026';
@@ -480,6 +485,9 @@
         var spinner = status.querySelector('.verify-spinner');
         if (spinner) spinner.remove();
 
+        retryButton.disabled = false;
+        retryButton.className = 'btn btn-secondary';
+        nextButton.className = 'btn btn-primary';
         status.className = 'verify-status success';
         text.textContent = 'CA certificate is trusted. Your browser can connect to the proxy.';
       })
@@ -487,6 +495,9 @@
         var spinner = status.querySelector('.verify-spinner');
         if (spinner) spinner.remove();
 
+        retryButton.disabled = false;
+        retryButton.className = 'btn btn-primary';
+        nextButton.className = 'btn btn-secondary';
         status.className = 'verify-status error';
         text.textContent = 'Could not verify certificate trust.';
         detail.style.display = '';

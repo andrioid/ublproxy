@@ -47,10 +47,11 @@
 
   function setTechnicalText(el, text) {
     el.textContent = '';
-    var parts = text.split(/(?<=[./^$,_-])/);
+    var parts = text.split(/([./^$,_-])/);
     parts.forEach(function(part, index) {
+      if (!part) return;
       el.appendChild(document.createTextNode(part));
-      if (index < parts.length - 1) el.appendChild(document.createElement('wbr'));
+      if (index % 2 === 1 && index < parts.length - 1) el.appendChild(document.createElement('wbr'));
     });
   }
 
@@ -101,7 +102,7 @@
     });
     var navStatus = document.getElementById('nav-status');
     var navLogout = document.getElementById('nav-logout');
-    var authLinks = document.querySelectorAll('.nav-link[data-auth]');
+    var authLinks = document.querySelectorAll('[data-auth]');
     var adminLinks = document.querySelectorAll('[data-admin]');
 
     function hideAll() {

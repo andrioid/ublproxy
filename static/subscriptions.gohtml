@@ -57,7 +57,7 @@
       <h3 class="card-title">Add a custom list</h3>
       <div class="form-row">
         <label class="field" for="sub-url"><span>Blocklist URL</span><input type="text" class="form-input" id="sub-url" placeholder="https://lists.example.com/ads.txt"></label>
-        <label class="field" for="sub-name"><span>Name (optional)</span><input type="text" class="form-input form-input-narrow" id="sub-name" placeholder="My blocklist"></label>
+        <label class="field field-narrow" for="sub-name"><span>Name (optional)</span><input type="text" class="form-input form-input-narrow" id="sub-name" placeholder="My blocklist"></label>
         <button class="btn btn-primary btn-sm" id="btn-add-sub">Add</button>
       </div>
 
@@ -134,7 +134,8 @@
 
       var nameRow = document.createElement('div');
       nameRow.className = s.name ? 'item-name' : 'item-name technical';
-      U.setTechnicalText(nameRow, s.name || s.url);
+      if (s.name) nameRow.textContent = s.name;
+      else U.setTechnicalText(nameRow, s.url);
       info.appendChild(nameRow);
       var state = document.createElement('span');
       state.className = 'state-text';

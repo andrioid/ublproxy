@@ -41,7 +41,11 @@ the same entry. Users has a separate row layout, with no switch column. The
 current account has one “Admin · you” label and no self-revocation action.
 Rule text, URLs and IDs receive `<wbr>` opportunities at logical punctuation;
 rendering uses text nodes, and selection/copy preserves the exact source text.
-Unbroken tokens can still wrap as a last resort to avoid page overflow.
+Soft breaks are applied only to technical values, not explanatory prose. The
+wrapping helper uses a classic capturing-group regexp rather than lookbehind,
+and Menu visibility uses its adjacent expanded-state selector without requiring
+CSS relational selectors. Unbroken tokens can still wrap as a last resort to
+avoid page overflow.
 
 Suggestions use equal secondary actions and bottom-aligned buttons, with an
 explicit “✓ Added” state. Each list explains its coverage before subscribing.
@@ -93,8 +97,12 @@ explanation. Android, Windows, Linux and Firefox instructions remain distinct.
 Platform buttons expose the selected state. Changing steps moves focus to the
 new heading; keyboard focus is visible without adding a decorative outline to
 pointer navigation. Selected platform and step persist in session storage.
-Pending, failed, retried and successful verification remain separate. When the
-portal origin is unavailable, the wizard explains the hostname requirement and
+Pending, failed, retried and successful verification remain separate. After a
+failure, Check again is the primary action and Next remains available as a
+secondary action. Retry is disabled while a check is pending; success restores
+primary Next. When the portal origin is unavailable, a neutral information
+surface explains that verification has not happened, with smaller muted
+hostname guidance underneath. The wizard explains the hostname requirement and
 omits automatic verification and the portal link, as before.
 
 ## Local verification
@@ -117,7 +125,11 @@ node scripts/portal-review.mjs
 ```
 
 The executable overrides are optional when matching tools are on PATH.
-`--polish-only` runs the focused review regressions and dense portal matrix.
+`--polish-only` runs the focused review regressions and dense portal matrix;
+`--followup-only` runs the second-review checks. An unmeasured focus contrast is
+reported as `null`, never as a measured zero. Set
+`PORTAL_REVIEW_DIR=tmp/portal-review-followup` to preserve an earlier evidence
+set while writing the new run to another directory under `tmp/`.
 `scripts/render-portal-fixtures.go` renders the actual Go setup template with
 synthetic explicit, transparent and unavailable-origin configurations. The
 loopback fixture server serves the actual portal templates, CSS and JavaScript.

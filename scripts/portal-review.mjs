@@ -6,16 +6,20 @@ import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { reviewPortalPolish } from './portal-polish-checks.mjs';
+import { reviewFollowup } from './portal-followup-checks.mjs';
 import { reviewSetup } from './portal-setup-checks.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-await mkdir('tmp/portal-review', { recursive: true });
+const reviewDir=process.env.PORTAL_REVIEW_DIR || 'tmp/portal-review';
+assert.ok(reviewDir.startsWith('tmp/') && !reviewDir.split('/').includes('..'),'evidence must stay in tmp/');
+const followupOnly=process.argv.includes('--followup-only');
+await mkdir(reviewDir, { recursive: true });
 execFileSync(process.env.GO_BINARY || 'go',['run','scripts/render-portal-fixtures.go'],{stdio:'inherit'});
 const fragments=await readFile('static/nav.gohtml','utf8');
 const nav=fragments.match(/{{ define "nav" }}([\s\S]*?){{ end }}/)[1];
 const sessionError=fragments.match(/{{ define "session-error" }}([\s\S]*?){{ end }}/)[1];
 const routes = { '/': 'portal', '/rules': 'rules', '/subscriptions': 'subscriptions', '/activity': 'activity', '/users': 'users' };
 const server = createServer(async (req, res) => {
-  const file = req.url.startsWith('/setup') ? 'tmp/portal-review/setup-'+(new URL(req.url,'http://fixture').searchParams.get('mode') || 'explicit')+'.html' : routes[req.url] ? `static/${routes[req.url]}.gohtml` : req.url === '/static/shared.css' ? 'static/shared.css' : req.url === '/static/shared.js' ? 'static/shared.js' : null;
+  const file = req.url.startsWith('/setup') ? reviewDir+'/setup-'+(new URL(req.url,'http://fixture').searchParams.get('mode') || 'explicit')+'.html' : routes[req.url] ? `static/${routes[req.url]}.gohtml` : req.url === '/static/shared.css' ? 'static/shared.css' : req.url === '/static/shared.js' ? 'static/shared.js' : null;
   if (req.url==='/qr.png') { res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="white"/><text x="20" y="80">Local fixture</text></svg>');return;}
   if (!file) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'application/javascript' : 'text/html');
@@ -25,7 +29,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 const results = [];
 let minimumTextContrast = Infinity;
-let focusContrast = 0;
+let focusContrast = null;
 try {
   browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_EXECUTABLE});
   const page = await browser.newPage();
@@ -70,7 +74,7 @@ try {
       await Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})));
       await new Promise(requestAnimationFrame);
     });
-    await page.screenshot({path:`tmp/portal-review/${name}.png`,fullPage:true});
+    await page.screenshot({path:`${reviewDir}/${name}.png`,fullPage:true});
     const dimensions = await page.evaluate(() => ({width:innerWidth,scroll:document.documentElement.scrollWidth}));
     if (dimensions.width<=390 && name.includes('-rules-populated')) {
       const available=await page.locator('#rules-list .item').first().evaluate(el=>({row:el.clientWidth,text:el.querySelector('.item-text').clientWidth}));
@@ -82,7 +86,7 @@ try {
     for (const node of tree.nodes.filter(n=>!n.ignored && ['link','button','checkbox','textbox'].includes(n.role?.value))) {
       assert.ok(node.name?.value?.trim(), `${name}: unnamed ${node.role.value}`);
     }
-    await writeFile(`tmp/portal-review/${name}-accessibility.json`,JSON.stringify(tree,null,2));
+    await writeFile(`${reviewDir}/${name}-accessibility.json`,JSON.stringify(tree,null,2));
     await cdp.detach();
     const contrast = await page.evaluate(() => {
       function rgb(color) { return color.match(/[\d.]+/g).slice(0,3).map(Number); }
@@ -93,12 +97,12 @@ try {
         return {text:el.textContent.trim().slice(0,90),fg,bg,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
       });
     });
-    await writeFile(`tmp/portal-review/${name}-contrast.json`,JSON.stringify(contrast,null,2));
+    await writeFile(`${reviewDir}/${name}-contrast.json`,JSON.stringify(contrast,null,2));
     for (const item of contrast) minimumTextContrast=Math.min(minimumTextContrast,item.ratio);
     for (const item of contrast) assert.ok(item.ratio>=4.5, `${name}: text contrast ${JSON.stringify(item)}`);
     results.push({name,...dimensions});
   }
-  if (!process.argv.includes('--polish-only')) {
+  if (!process.argv.includes('--polish-only') && !followupOnly) {
   for (const width of [1280,390,320]) {
     await page.setViewportSize({width,height:900});
     for (role of ['guest','user','admin']) {
@@ -198,7 +202,7 @@ try {
   assert.ok(reached.some(el=>el.id==='nav-logout'));
   assert.ok(reached.some(el=>el.text==='Users'));
   assert.equal(reached.at(-1).type,'checkbox');
-  await writeFile('tmp/portal-review/keyboard.json',JSON.stringify(reached,null,2));
+  await writeFile(reviewDir+'/keyboard.json',JSON.stringify(reached,null,2));
   await page.keyboard.press('Escape');
   await page.getByRole('checkbox').first().focus();
   await capture('320-admin-rules-keyboard-focus');
@@ -215,20 +219,22 @@ try {
   await page.keyboard.press('Space');
   await page.getByRole('status').filter({hasText:'Saved.'}).waitFor();
   assert.equal(await page.getByRole('checkbox').first().isChecked(),false);
-  await writeFile('tmp/portal-review/focus.json',JSON.stringify(focus,null,2));
+  await writeFile(reviewDir+'/focus.json',JSON.stringify(focus,null,2));
   assert.ok(await page.getByRole('textbox',{name:'Rule text',exact:true}).count());
   assert.ok(await page.getByRole('textbox',{name:'Site restriction (optional)',exact:true}).count());
   focusContrast=focus.contrast;
   }
-  await reviewPortalPolish({page,visit,capture,setState(state) {
+  const reviewState={page,visit,capture,setState(state) {
     if ('role' in state) role=state.role;
     if ('empty' in state) empty=state.empty;
     if ('dense' in state) dense=state.dense;
     if ('sessionFailure' in state) sessionFailure=state.sessionFailure;
     if ('patchFailure' in state) patchFailure=state.patchFailure;
-  }});
-  if (!process.argv.includes('--polish-only')) await reviewSetup({page,capture});
-  await writeFile('tmp/portal-review/matrix.json',JSON.stringify(results,null,2));
-  await writeFile('tmp/portal-review/summary.json',JSON.stringify({views:results.length,browser:browser.version(),node:process.version,minimumTextContrast,focusContrast},null,2));
+  }};
+  if (!followupOnly) await reviewPortalPolish(reviewState);
+  await reviewFollowup(reviewState);
+  if (!process.argv.includes('--polish-only') && !followupOnly) await reviewSetup({page,capture});
+  await writeFile(reviewDir+'/matrix.json',JSON.stringify(results,null,2));
+  await writeFile(reviewDir+'/summary.json',JSON.stringify({views:results.length,browser:browser.version(),node:process.version,minimumTextContrast,focusContrast,focusContrastMeasured:focusContrast!==null},null,2));
   console.log(`Verified ${results.length} views with screenshots and Chromium accessibility trees.`);
 } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }

@@ -30,7 +30,7 @@
       </div>
       <div class="form-row">
         <label class="field" for="rule-input"><span>Rule text</span><input type="text" class="form-input" id="rule-input" placeholder="||ads.example.com^"></label>
-        <label class="field" for="rule-domain"><span>Site restriction (optional)</span><input type="text" class="form-input form-input-narrow" id="rule-domain" placeholder="news.example.com"></label>
+        <label class="field field-narrow" for="rule-domain"><span>Site restriction (optional)</span><input type="text" class="form-input form-input-narrow" id="rule-domain" placeholder="news.example.com"></label>
         <button class="btn btn-primary btn-sm" id="btn-add-rule">Add</button>
       </div>
       <p class="help-text" id="rule-preview" role="status">Changes affect your traffic only. Exceptions can turn off HTTPS inspection.</p>
@@ -140,7 +140,7 @@
 
       var meta = document.createElement('span');
       meta.className = 'item-meta';
-      U.setTechnicalText(meta, U.ruleEffect(r));
+      meta.textContent = U.ruleEffect(r);
 
       var del = document.createElement('button');
       del.className = 'btn btn-danger btn-sm';
@@ -217,7 +217,7 @@
   }
 
   function previewRule() {
-    U.setTechnicalText(document.getElementById('rule-preview'), ruleInput.value.trim() ? U.ruleEffect({rule:ruleInput.value.trim(),domain:ruleDomain.value.trim()}) : 'Changes affect your traffic only. Exceptions can turn off HTTPS inspection.');
+    document.getElementById('rule-preview').textContent = ruleInput.value.trim() ? U.ruleEffect({rule:ruleInput.value.trim(),domain:ruleDomain.value.trim()}) : 'Changes affect your traffic only. Exceptions can turn off HTTPS inspection.';
   }
   ruleInput.addEventListener('input', previewRule);
   ruleDomain.addEventListener('input', previewRule);

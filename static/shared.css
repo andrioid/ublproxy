@@ -803,7 +803,7 @@ kbd {
 .portal-ui .nav-right { flex-wrap: wrap; }
 .portal-ui .main { max-width: 1120px; padding: 2.5rem 2rem; }
 .portal-ui .page-header { margin-bottom: 2rem; }
-.portal-ui .page-title { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.04em; }
+.portal-ui .page-title { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.02em; line-height: 1.2; }
 .portal-ui .page-subtitle { max-width: 80ch; margin-top: .5rem; }
 .portal-ui :is(h2, h3) { font-size: 1.1rem; line-height: 1.5; }
 .portal-ui .card { padding: 1.5rem; margin-bottom: 1.5rem; }
@@ -827,7 +827,7 @@ kbd {
 .portal-ui .btn-danger:hover:not(:disabled) { background: #301723; color: var(--color-danger-hover); }
 .portal-ui .btn:disabled { opacity: 1; background: #30303e; color: #b0b0c0; }
 .portal-ui .field { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: .5rem; font-size: .85rem; color: var(--color-text-muted); }
-.portal-ui .field:has(.form-input-narrow) { flex: .65; }
+.portal-ui .field-narrow { flex: .65; }
 .portal-ui .form-row { align-items: flex-end; gap: 1rem; }
 .portal-ui :is(.form-input, .search-input) { width: 100%; max-width: none; min-width: 0; min-height: 44px; border-color: #77778c; color: var(--color-text); }
 .portal-ui input::placeholder { color: var(--color-text-faint); opacity: 1; }
@@ -888,7 +888,7 @@ kbd {
 .portal-ui .item-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .portal-ui .item > .msg { grid-column: 1 / -1; margin: 0; }
 .portal-ui .user-item .badge { display: inline-block; margin: .5rem 0 .25rem; }
-.portal-ui .user-item > .btn { align-self: center; }
+.portal-ui .user-item > .btn { align-self: center; width: 9rem; justify-content: flex-start; }
 .portal-ui .msg.muted { padding: 0; border: 0; background: transparent; color: var(--color-text-faint); }
 .portal-ui .activity-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; margin-bottom: 1rem; }
 .portal-ui .activity-toolbar .filter-bar { margin: 0; }
@@ -918,16 +918,15 @@ kbd {
   .portal-ui .nav-current { display: block; flex: 1; text-align: center; font-size: .85rem; }
   .portal-ui .nav-menu { display: inline-flex; }
   .portal-ui .nav-destinations { display: none; flex-basis: 100%; align-items: stretch; flex-direction: column; padding: .5rem 0; }
-  .portal-ui .nav:has(#nav-menu[aria-expanded="true"]) .nav-destinations { display: flex; }
+  .portal-ui #nav-menu[aria-expanded="true"] + .nav-destinations { display: flex; }
   .portal-ui .nav-links { flex-direction: column; }
-  .portal-ui .nav-links li:has(.hidden) { display: none; }
   .portal-ui .nav-link { width: 100%; }
   .portal-ui .nav-right { margin: 0; justify-content: space-between; border-top: 1px solid var(--color-border); padding-top: .75rem; }
   .portal-ui .form-row > .btn { align-self: flex-start; }
   .portal-ui .activity-toolbar { align-items: stretch; flex-direction: column; }
 }
 /* The setup wizard shares colours and controls while retaining mode behaviour. */
-.portal-ui .setup-main { max-width: 800px; padding: 2rem 1rem; }
+.portal-ui .setup-main { max-width: 720px; padding: 2rem 1rem; }
 .portal-ui .setup-header { text-align: left; margin-bottom: 1.5rem; }
 .portal-ui .setup-header .wordmark { color: #00ff41; font-size: 1.25rem; font-weight: 700; }
 .portal-ui .setup-header h1 { margin-top: .5rem; }
@@ -954,3 +953,13 @@ kbd {
 .portal-ui .help-text { overflow-wrap: break-word; }
 .portal-ui dialog { width: min(480px, calc(100% - 2rem)); margin: auto; padding: 1.5rem; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); color: var(--color-text); }
 .portal-ui dialog::backdrop { background: rgba(8,8,12,.8); }
+
+.portal-ui .verify-status.unavailable { display: block; font-size: .95rem; background: var(--color-code-bg); border: 1px solid var(--color-border); color: var(--color-text); }
+.portal-ui .setup-main h2[tabindex="-1"] { width: fit-content; max-width: 100%; }
+@media (min-width: 761px) and (max-width: 1000px) {
+  .portal-ui .item { grid-template-columns: minmax(0,1fr); }
+  .portal-ui .item > .item-info, .portal-ui .item > .item-controls, .portal-ui .item > .msg { grid-column: 1; }
+  .portal-ui .user-item { grid-template-columns: minmax(0,1fr) auto; }
+  .portal-ui .user-item > .item-info { grid-column: 1; }
+  .portal-ui .suggestions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
