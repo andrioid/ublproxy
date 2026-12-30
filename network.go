@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -13,6 +16,7 @@ import (
 )
 
 type networkSource struct {
+	Reference      string                       `json:"reference"`
 	Source         string                       `json:"source"`
 	Origin         string                       `json:"origin"`
 	SubscriptionID string                       `json:"subscriptionId,omitempty"`
@@ -51,12 +55,12 @@ func (p *proxyHandler) networkSources(state store.NetworkState) []networkSource 
 	seen := map[string]bool{}
 	for _, source := range p.blocklistSources {
 		if !seen[source] {
-			result = append(result, networkSource{Source: source, Origin: "deployment", Enabled: true})
+			result = append(result, networkSource{Reference: networkSourceReference(source), Source: source, Origin: "deployment", Enabled: true})
 			seen[source] = true
 		}
 	}
 	for _, sub := range state.Subscriptions {
-		result = append(result, networkSource{Source: sub.URL, Origin: "portal", SubscriptionID: sub.ID, Enabled: sub.Enabled})
+		result = append(result, networkSource{Reference: networkSourceReference(sub.URL), Source: sub.URL, Origin: "portal", SubscriptionID: sub.ID, Enabled: sub.Enabled})
 	}
 	return result
 }
@@ -92,12 +96,14 @@ func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 		var err error
 		state, err = p.store.NetworkState()
 		if err != nil {
+			warnNetworkStorage("load_settings")
 			return
 		} // A database failure must not publish an empty baseline.
 		retained := p.retainNetworkExclusions(state)
 		if len(retained) != len(state.Exclusions) {
 			state.Exclusions = retained
 			if err := p.store.SaveNetworkState("deployment", state.Revision, state, "sources.reconcile"); err != nil {
+				warnNetworkStorage("reconcile_sources")
 				return
 			}
 			state.Revision++
@@ -132,6 +138,7 @@ func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 		source.Status = "ready"
 		if err != nil {
 			source.Status = "failed"
+			slog.Warn("network source failed", "source_ref", source.Reference, "origin", source.Origin, "reason", "load_failed")
 			source.Error = err.Error()
 			if content == nil && previous != nil {
 				content = previous.content[source.Source]
@@ -146,6 +153,7 @@ func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 				_ = snapshot.rules.LoadSource(bytes.NewReader(content), source.Source, excluded)
 			} else {
 				source.Status = "failed"
+				slog.Warn("network source failed", "source_ref", source.Reference, "origin", source.Origin, "reason", "validation_failed")
 				source.Error = err.Error()
 			}
 		}
@@ -157,6 +165,7 @@ func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 		}
 		line, err := blocklist.ScopeRule(rule.Rule, rule.Domain)
 		if err != nil {
+			slog.Warn("network custom rule skipped", "rule_id", rule.ID, "reason", "scope_invalid")
 			continue
 		}
 		_ = snapshot.rules.LoadSource(strings.NewReader(line), "custom:"+rule.ID, nil)
@@ -176,11 +185,16 @@ func (p *proxyHandler) buildNetwork(generation uint64, cacheOnly bool) {
 	}
 	if p.store != nil {
 		current, err := p.store.NetworkState()
-		if err != nil || current.Revision != state.Revision {
+		if err != nil {
+			warnNetworkStorage("recheck_settings")
+			return
+		}
+		if current.Revision != state.Revision {
 			return
 		}
 	}
 	p.networkSnapshot.Store(snapshot)
+	slog.Info("baseline loaded", "revision", state.Revision, "sources", len(snapshot.sources), "hostnames", snapshot.rules.HostCount(), "rules", snapshot.rules.RuleCount(), "parse_errors", snapshot.rules.ParseErrors())
 }
 
 func (p *proxyHandler) networkSourceContent(source string, publicOnly, cacheOnly bool) ([]byte, string, error) {
@@ -279,6 +293,7 @@ func (p *proxyHandler) withNetworkRefreshStatuses(sources []networkSource) []net
 	}
 	statuses, err := p.store.NetworkRefreshStatuses()
 	if err != nil {
+		warnNetworkStorage("refresh_status")
 		return result
 	}
 	for i := range result {
@@ -332,6 +347,7 @@ func (a *apiHandler) handleNetworkRefresh(w http.ResponseWriter, r *http.Request
 	}
 	outcomes, err := a.store.PublishNetworkRefresh(sess.CredentialID, attempts)
 	if err != nil {
+		warnNetworkStorage("refresh_commit")
 		writeJSON(w, 500, errorResponse{"refresh cache and history could not be saved"})
 		return
 	}
@@ -362,4 +378,14 @@ func (a *apiHandler) handleNetworkRefresh(w http.ResponseWriter, r *http.Request
 	}
 	a.network.rebuildNetwork(true)
 	writeJSON(w, code, result)
+}
+
+// Diagnostics identify a source without logging URL credentials, paths, queries,
+// rule bodies or storage errors that could contain those values.
+func networkSourceReference(source string) string {
+	sum := sha256.Sum256([]byte(source))
+	return hex.EncodeToString(sum[:6])
+}
+func warnNetworkStorage(stage string) {
+	slog.Warn("network snapshot retained", "stage", stage, "reason", "storage_unavailable")
 }

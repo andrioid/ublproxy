@@ -14,14 +14,16 @@ import (
 )
 
 type networkEdit struct {
-	Revision   *int64  `json:"revision"`
-	Rule       *string `json:"rule"`
-	Domain     *string `json:"domain"`
-	Enabled    *bool   `json:"enabled"`
-	URL        string  `json:"url"`
-	Name       string  `json:"name"`
-	Source     string  `json:"source"`
-	Onboarding string  `json:"onboarding"`
+	ConfirmBroad  bool                        `json:"confirmBroad"`
+	Subscriptions []networkSubscriptionChoice `json:"subscriptions"`
+	Revision      *int64                      `json:"revision"`
+	Rule          *string                     `json:"rule"`
+	Domain        *string                     `json:"domain"`
+	Enabled       *bool                       `json:"enabled"`
+	URL           string                      `json:"url"`
+	Name          string                      `json:"name"`
+	Source        string                      `json:"source"`
+	Onboarding    string                      `json:"onboarding"`
 }
 
 func networkID() string {
@@ -53,6 +55,7 @@ func (a *apiHandler) routeNetwork(w http.ResponseWriter, r *http.Request, path s
 	}
 	state, err := a.store.NetworkState()
 	if err != nil {
+		warnNetworkStorage("api_load_settings")
 		writeJSON(w, 500, errorResponse{"failed to load network settings"})
 		return
 	}
@@ -143,8 +146,7 @@ func (a *apiHandler) routeNetwork(w http.ResponseWriter, r *http.Request, path s
 		if edit.Enabled != nil {
 			rule.Enabled = *edit.Enabled
 		}
-		if err := validateNetworkRule(rule); err != nil {
-			writeJSON(w, 400, errorResponse{err.Error()})
+		if !checkNetworkRule(w, rule, edit.ConfirmBroad) {
 			return
 		}
 		state.Rules = append(state.Rules, rule)
@@ -177,12 +179,21 @@ func (a *apiHandler) routeNetwork(w http.ResponseWriter, r *http.Request, path s
 			if edit.Enabled != nil {
 				rule.Enabled = *edit.Enabled
 			}
-			if err := validateNetworkRule(*rule); err != nil {
-				writeJSON(w, 400, errorResponse{err.Error()})
+			if !checkNetworkRule(w, *rule, edit.ConfirmBroad) {
 				return
 			}
 			action = "rule.edit"
 		}
+	case path == "/network/subscriptions/batch" && r.Method == http.MethodPost:
+		if len(edit.Subscriptions) == 0 {
+			writeJSON(w, 400, errorResponse{"choose at least one list"})
+			return
+		}
+		if err := appendNetworkChoices(&state, edit.Subscriptions); err != nil {
+			writeJSON(w, 400, errorResponse{err.Error()})
+			return
+		}
+		action = "subscriptions.create"
 	case path == "/network/subscriptions" && r.Method == http.MethodPost:
 		if err := validateNetworkURL(edit.URL); err != nil {
 			writeJSON(w, 400, errorResponse{err.Error()})
@@ -265,8 +276,20 @@ func (a *apiHandler) routeNetwork(w http.ResponseWriter, r *http.Request, path s
 			writeJSON(w, 403, errorResponse{"first-run offer unavailable"})
 			return
 		}
+		if state.Onboarding != "pending" && state.Onboarding != "deferred" {
+			writeJSON(w, 409, errorResponse{"first-run selection is already answered"})
+			return
+		}
 		if edit.Onboarding != "skipped" && edit.Onboarding != "deferred" && edit.Onboarding != "complete" {
 			writeJSON(w, 400, errorResponse{"choose skipped, deferred or complete"})
+			return
+		}
+		if len(edit.Subscriptions) > 0 && edit.Onboarding != "complete" {
+			writeJSON(w, 400, errorResponse{"subscription selection requires completion"})
+			return
+		}
+		if err := appendNetworkChoices(&state, edit.Subscriptions); err != nil {
+			writeJSON(w, 400, errorResponse{err.Error()})
 			return
 		}
 		state.Onboarding = edit.Onboarding
@@ -283,6 +306,7 @@ func (a *apiHandler) routeNetwork(w http.ResponseWriter, r *http.Request, path s
 			writeJSON(w, 409, errorResponse{err.Error()})
 			return
 		}
+		warnNetworkStorage("save_change")
 		writeJSON(w, 500, errorResponse{"settings and history could not be saved"})
 		return
 	}
@@ -300,6 +324,52 @@ func validateNetworkRule(rule store.NetworkRule) error {
 	if err := blocklist.ValidateElementHidingRule(rule.Rule); err != nil {
 		return err
 	}
-	_, err := blocklist.ScopeRule(rule.Rule, rule.Domain)
+	line, err := blocklist.ScopeRule(rule.Rule, rule.Domain)
+	if err != nil {
+		return err
+	}
+	_, err = blocklist.ValidateEntry(line)
 	return err
+}
+
+type networkSubscriptionChoice struct {
+	URL  string `json:"url"`
+	Name string `json:"name"`
+}
+
+func appendNetworkChoices(state *store.NetworkState, choices []networkSubscriptionChoice) error {
+	seen := map[string]bool{}
+	for _, sub := range state.Subscriptions {
+		seen[sub.URL] = true
+	}
+	for _, choice := range choices {
+		if err := validateNetworkURL(choice.URL); err != nil {
+			return err
+		}
+		if seen[choice.URL] {
+			return errors.New("selected subscription already exists")
+		}
+		seen[choice.URL] = true
+	}
+	for _, choice := range choices {
+		state.Subscriptions = append(state.Subscriptions, store.NetworkSubscription{ID: networkID(), URL: choice.URL, Name: choice.Name, Enabled: true})
+	}
+	return nil
+}
+func checkNetworkRule(w http.ResponseWriter, rule store.NetworkRule, confirmed bool) bool {
+	if err := validateNetworkRule(rule); err != nil {
+		writeJSON(w, 400, errorResponse{err.Error()})
+		return false
+	}
+	line, _ := blocklist.ScopeRule(rule.Rule, rule.Domain)
+	broad, _ := blocklist.ValidateEntry(line)
+	if broad && rule.Enabled && !confirmed {
+		writeJSON(w, 422, struct {
+			Error                     string `json:"error"`
+			RequiresBroadConfirmation bool   `json:"requiresBroadConfirmation"`
+			Effect                    string `json:"effect"`
+		}{"explicit confirmation required for a match-all network rule", true, "Matches all requests within its declared scope. Blocking can break access for every affected device; exceptions can broadly bypass filtering and HTTPS inspection. Review exact text and scope before explicitly confirming."})
+		return false
+	}
+	return true
 }

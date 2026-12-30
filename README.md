@@ -82,7 +82,9 @@ in the portal, including exceptions, disabled list entries and an administrative
 change history. Guests receive these defaults; signed-in users retain personal
 precedence. Deployment lists stay operator-controlled. New installations offer
 suggested lists to the first administrator without selecting any automatically.
-See [shared network filtering](NETWORK_FILTERING.md) for safety and timing details.
+Allowed destinations appear only as recent hostnames in a separate admin-only
+list, without paths, queries or client identities. Custom network rules are
+validated and broad matches need explicit review. See [shared network filtering](NETWORK_FILTERING.md) for safety and timing details.
 
 ### Invisible to websites
 

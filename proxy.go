@@ -20,12 +20,13 @@ import (
 )
 
 type proxyHandler struct {
-	certs     *ca.Cache
-	caCertPEM []byte
-	transport *http.Transport
-	store     *store.Store
-	api       *apiHandler
-	sessions  *sessionMap
+	allowedHosts *AllowedHostLog
+	certs        *ca.Cache
+	caCertPEM    []byte
+	transport    *http.Transport
+	store        *store.Store
+	api          *apiHandler
+	sessions     *sessionMap
 
 	transparent bool // Setup presentation only; never alters filtering.
 
@@ -70,8 +71,9 @@ type proxyHandler struct {
 
 func newProxyHandler(certs *ca.Cache, caCertPEM []byte) *proxyHandler {
 	return &proxyHandler{
-		certs:     certs,
-		caCertPEM: caCertPEM,
+		allowedHosts: NewAllowedHostLog(200),
+		certs:        certs,
+		caCertPEM:    caCertPEM,
 		transport: &http.Transport{
 			// INT-02: preserve the client header, including its absence, and wire body.
 			DisableCompression: true,

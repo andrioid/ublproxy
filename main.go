@@ -159,6 +159,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 	api.onRulesChanged = handler.invalidateUserRules
 	api.network = handler
 	api.activityLog = activityLog
+	api.allowedHosts = handler.allowedHosts
 	handler.api = api
 	handler.sessions = sm
 	handler.portalOrigin = portalOrigin

@@ -7,6 +7,7 @@
  function empty(list,text){list.innerHTML='';list.appendChild(node('li',text,'help-text'));}
  function message(text,type){U.showMsg(el('network-msg'),text,type||'info');}
  async function api(path,method,body){
+  if(method&&U.networkRequest)return U.networkRequest(path,method,body);
   var options={headers:U.authHeaders()};
   if(method){options.method=method;options.body=JSON.stringify(body);}
   var response=await fetch(path,options),data;
@@ -23,7 +24,7 @@
   if(busy)return false;
   busy=true;message('Saving shared settings…');
   try{await action();if(!await load())throw Error('Saved response received, but refreshed settings are unavailable.');message('Saved. Check the applied revision below; pending changes are still rebuilding.','success');return true;}
-  catch(err){revision=null;message('Change could not be confirmed. Your input and last displayed settings are preserved. Reload settings before retrying. '+err.message,'error');return false;}
+  catch(err){if(err.cancelled||err.status===400||err.status===422){message(err.message+' Your input is preserved; no change was saved.','error');return false;}revision=null;message('Change could not be confirmed. Your input and last displayed settings are preserved. Reload settings before retrying. '+err.message,'error');return false;}
   finally{busy=false;}
  }
  async function load(){
@@ -51,6 +52,7 @@
    if(sub&&sub.name)info.appendChild(node('div',source.source,'item-url'));
    info.appendChild(node('div',(source.origin==='deployment'?'Deployment · operator controlled':'Portal · network-wide')+' · '+(source.enabled?'Enabled':'Paused')+' · '+(source.status||'Pending'),'item-meta'));
    if(source.error)info.appendChild(node('div',source.error,'msg error'));
+   if(source.reference)info.appendChild(node('div','Operator reference: '+source.reference,'item-meta'));
    if(source.fetchedAt)info.appendChild(node('div','Last good download: '+source.fetchedAt,'item-meta'));
    if(source.lastRefresh)info.appendChild(node('div','Last manual refresh: '+source.lastRefresh.status+' · '+source.lastRefresh.attemptedAt+(source.lastRefresh.error?' · '+source.lastRefresh.error:''),'item-meta'));
    li.appendChild(info);
@@ -97,8 +99,9 @@
  el('network-enable-selected').addEventListener('click',function(){return mutation(async function(){
   var selected=Array.from(el('network-suggestions').querySelectorAll('input')).filter(function(i){return i.checked&&!i.disabled;});
   if(!selected.length)throw Error('Select at least one list, or choose none in the first-run offer.');
-  for(var input of selected)await write('/subscriptions','POST',{url:input.dataset.url,name:input.dataset.name});
-  if(state.offerSubscriptions)await write('/onboarding','PATCH',{onboarding:'complete'});
+  var choices=selected.map(function(input){return {url:input.dataset.url,name:input.dataset.name};});
+  if(state.offerSubscriptions)await write('/onboarding','PATCH',{onboarding:'complete',subscriptions:choices});
+  else await write('/subscriptions/batch','POST',{subscriptions:choices});
  });});
  el('network-choose-none').addEventListener('click',function(){return mutation(function(){return write('/onboarding','PATCH',{onboarding:'skipped'});});});
  el('network-defer').addEventListener('click',function(){return mutation(function(){return write('/onboarding','PATCH',{onboarding:'deferred'});});});
@@ -133,7 +136,7 @@
    var changes=await api('/api/network/history?before='+historyCursor),list=el('network-changes');if(!more)list.innerHTML='';
    if(!changes.length&&!more)empty(list,'No administrative changes yet.');
    changes.forEach(function(change){
-    var li=node('li',undefined,'network-change');li.appendChild(node('strong',change.action));li.appendChild(node('p',change.time+' · '+change.actor,'item-meta'));
+    var li=node('li',undefined,'network-change');li.appendChild(node('strong',change.action));li.appendChild(node('p',change.time+' · '+(change.action==='sources.reconcile'?'Deployment configuration':'Administrator credential: '+change.actor),'item-meta'));
     var details=node('details'),summary=node('summary','Previous and new values');details.appendChild(summary);
     details.appendChild(node('h3','Previous'));details.appendChild(node('pre',format(change.before)));details.appendChild(node('h3','New'));details.appendChild(node('pre',format(change.after)));li.appendChild(details);list.appendChild(li);
    });

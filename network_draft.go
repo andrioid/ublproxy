@@ -25,6 +25,7 @@ type activityDraft struct {
 func (a *apiHandler) handleNetworkDraft(w http.ResponseWriter, r *http.Request, sess *store.Session) {
 	var request struct {
 		EntryID uint64 `json:"entryId"`
+		Feed    string `json:"feed"`
 		Scope   string `json:"scope"`
 		Action  string `json:"action"`
 		Source  string `json:"source"`
@@ -35,6 +36,17 @@ func (a *apiHandler) handleNetworkDraft(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	entry, ok := a.activityLog.Entry(request.EntryID)
+	if request.Feed == "allowed-hosts" {
+		host, found := a.allowedHosts.Entry(request.EntryID)
+		if request.Action != "block" {
+			writeJSON(w, 400, errorResponse{"allowed hostnames support reviewed host-wide blocking only"})
+			return
+		}
+		entry, ok = ActivityEntry{Host: host.Host, Type: "allowed-host"}, found
+	} else if request.Feed != "" {
+		writeJSON(w, 400, errorResponse{"unknown activity list"})
+		return
+	}
 	if !ok {
 		writeJSON(w, 409, errorResponse{"activity entry expired; reload"})
 		return
@@ -101,7 +113,9 @@ func (a *apiHandler) handleNetworkDraft(w http.ResponseWriter, r *http.Request, 
 		if u.Path == "" {
 			u.Path = "/"
 		}
-		draft.Rule = "/^" + regexp.QuoteMeta(u.String()) + `(?:\?.*)?$/` + "$match-case"
+		pattern := regexp.QuoteMeta(u.String())
+		pattern = strings.ReplaceAll(strings.ReplaceAll(pattern, "%7C", `(?:%7[Cc]|\|)`), "%7c", `(?:%7[Cc]|\|)`)
+		draft.Rule = "/^" + pattern + `(?:\?.*)?$/` + "$match-case"
 		draft.Effect = fmt.Sprintf("Matches this exact URL path on %s with any query values. Query values and credentials are omitted; all requests to this path can be affected. Review before saving.", u.Host)
 	} else {
 		u, err := url.Parse("https://" + entry.Host)
@@ -112,7 +126,13 @@ func (a *apiHandler) handleNetworkDraft(w http.ResponseWriter, r *http.Request, 
 		draft.Rule = "||" + u.Hostname() + "^"
 		draft.Effect = "Matches the whole host and its subdomains, including every path. No URL path was available. Review before saving."
 	}
+	if request.Action == "block" && request.Feed == "allowed-hosts" {
+		draft.Effect = "Host-wide block: matches this hostname and its subdomains on every URL path, including HTTPS CONNECT/SNI and DNS-only devices. No path, query or client information was collected. Review these broader consequences before saving."
+	}
 	if request.Action == "allow" {
+		if entry.URL != "" && decisionRulesForDraft(entry.Rule).IsHostBlocked(entry.Host) {
+			draft.Effect += " This path exception does not remove host-level CONNECT/SNI/DNS blocks. Other connections may remain blocked; a host-wide exception has broader effects and requires separate review."
+		}
 		draft.Rule = "@@" + draft.Rule
 		rs := decisionRulesForDraft(draft.Rule)
 		draft.Passthrough = rs.MatchesExceptionHost(entry.Host)

@@ -1,0 +1,139 @@
+package blocklist
+
+import (
+	"errors"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+)
+
+// ValidateEntry accepts one entry the loader can actually apply (NET-10), not
+// comments, directives, ignored syntax or a scanner-truncated custom entry.
+// Public list parsing remains tolerant; this is only for administrator edits.
+func ValidateEntry(line string) (bool, error) {
+	line = strings.TrimSpace(line)
+	if line == "" || strings.ContainsAny(line, "\r\n") {
+		return false, errors.New("one applicable rule is required")
+	}
+	// An invalid hosts-file entry otherwise falls through to a literal URL
+	// pattern containing spaces, which cannot match ordinary request URLs.
+	if strings.HasPrefix(line, "0.0.0.0 ") || strings.HasPrefix(line, "127.0.0.1 ") {
+		if _, ok := parseHostsFileLine(line); !ok {
+			return false, errors.New("hosts-file entry does not block a supported hostname")
+		}
+	}
+	rs := NewRuleSet()
+	if err := rs.LoadReader(strings.NewReader(line)); err != nil {
+		return false, errors.New("rule exceeds the supported line length")
+	}
+	if rs.ParseErrors() > 0 {
+		return false, errors.New("rule is invalid or uses unsupported filter syntax")
+	}
+	count := rs.HostCount() + rs.RuleCount() + len(rs.exceptions) + len(rs.badfilters) + len(rs.removeParamRules) + len(rs.cspRules) + len(rs.cspExceptions) + len(rs.permRules) + len(rs.permExceptions) + len(rs.headerRules) + len(rs.headerExceptions) + len(rs.redirectRules) + len(rs.redirectExc) + len(rs.elemHideRules) + len(rs.scriptletRules)
+	for _, entries := range rs.domainExc {
+		count += len(entries)
+	}
+	if count == 0 {
+		return false, errors.New("entry does not produce an applicable filter rule")
+	}
+	for _, r := range rs.scriptletRules {
+		name := r.Name
+		if canonical, ok := scriptletAliases[name]; ok {
+			name = canonical
+		}
+		if _, ok := scriptletLibrary[name]; !ok || (!r.Exception && ScriptletSource(r.Name, r.Args) == "") {
+			return false, errors.New("scriptlet name or arguments are unsupported")
+		}
+	}
+	if target := normalizeBadfilterTarget(line); target != "" && target != line {
+		if _, err := ValidateEntry(target); err != nil {
+			return false, err
+		}
+	}
+	pattern := strings.TrimPrefix(line, "@@")
+	if index := optionsIndex(pattern); index >= 0 {
+		// Tolerant subscriptions keep some exceptions with unknown options.
+		// Administrator edits must describe behavior this proxy can enforce.
+		if rule, err := Compile(pattern); err == nil {
+			if rule.options.Unsupported != "" || rule.options.IncludeTypes == ResourcePopup {
+				return false, errors.New("rule options cannot be enforced by this proxy")
+			}
+		}
+		pattern = pattern[:index]
+	}
+	if strings.HasPrefix(pattern, "||") {
+		rule, err := Compile(pattern)
+		if err != nil || !singleHost(rule.domainSuffix) {
+			return false, errors.New("domain anchor cannot match a supported hostname")
+		}
+	}
+	broad := strings.Trim(pattern, "*") == ""
+	switch strings.ToLower(strings.Trim(pattern, "|*")) {
+	case "", "^", "://", "http", "https", "http:", "https:", "http://", "https://", "ws://", "wss://", "//":
+		broad = true
+	}
+	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
+		expr := strings.TrimSuffix(strings.TrimPrefix(pattern, "/"), "/")
+		switch expr {
+		case "", ".", ".*", ".+", "^", "$", "^.*", ".*$", "^.*$", "^.+$":
+			broad = true
+		}
+	}
+	if broad {
+		rule, err := Compile(strings.TrimPrefix(line, "@@"))
+		if err == nil && (oneEffectiveSite(rule.options.IncludeDomains) || oneEffectiveSite(rule.options.IncludeTo)) {
+			broad = false
+		}
+	}
+
+	return broad, nil
+}
+
+func singleHost(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+		return false
+	}
+	for _, c := range host {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// A public suffix (including a private hosting suffix) is not one site. Unknown
+// suffixes are ambiguous and keep the confirmation requirement. Reuse the
+// project's pinned x/net data instead of changing subscription matching.
+func effectiveSite(host string) bool {
+	host = strings.ToLower(host)
+	if !singleHost(host) {
+		return false
+	}
+	suffix, icann := publicsuffix.PublicSuffix(host)
+	if !icann && !strings.Contains(suffix, ".") {
+		return false
+	}
+	_, err := publicsuffix.EffectiveTLDPlusOne(host)
+	return err == nil
+}
+
+func oneEffectiveSite(hosts []string) bool {
+	if len(hosts) == 0 {
+		return false
+	}
+	site := ""
+	for _, host := range hosts {
+		if !effectiveSite(host) {
+			return false
+		}
+		current, err := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(host))
+		if err != nil {
+			return false
+		}
+		if site != "" && site != current {
+			return false
+		}
+		site = current
+	}
+	return true
+}

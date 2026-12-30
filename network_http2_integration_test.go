@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -83,6 +84,18 @@ func TestNetworkHTTP2Integration(t *testing.T) {
 					if response.StatusCode != 204 {
 						t.Fatal("personal exception leaked into guest filtering")
 					}
+					for _, host := range p.allowedHosts.Recent() {
+						b, _ := json.Marshal(host)
+						var fields map[string]any
+						json.Unmarshal(b, &fields)
+						if host.Host != "example.com" || len(fields) != 3 {
+							t.Fatalf("intercepted allowed privacy=%s", b)
+						}
+					}
+					if len(p.allowedHosts.Recent()) == 0 || p.activityLog.Stats()[ActivityAllowed] != 0 {
+						t.Fatal("intercepted traffic did not use independent hostname collection")
+					}
+
 				})
 			}
 		}

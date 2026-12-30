@@ -3,11 +3,16 @@
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {resolve} from 'node:path';
 // A relative scratch path also keeps Chromium's Unix socket names below
 // sockaddr_un's path limit in deeply nested worktrees. Data still stays in tmp/.
 const scratch='tmp/.network-browser';await mkdir(scratch,{recursive:true});process.env.TMPDIR=scratch;
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const out='tmp/network-review';await mkdir(out,{recursive:true});
+await mkdir('tmp/.go-tmp',{recursive:true});process.env.GOTMPDIR=resolve('tmp/.go-tmp');
+execFileSync(process.env.GO_BINARY||'go',['test','.','-run','^TestNetworkReviewFixtures$','-count=1'],{stdio:'inherit',env:{...process.env,NETWORK_REVIEW_FIXTURES:out+'/backend.json'}});
+const fixture=JSON.parse(await readFile(out+'/backend.json','utf8'));
 const fragments=await readFile('static/nav.gohtml','utf8');
 const nav=fragments.match(/{{ define "nav" }}([\s\S]*?){{ end }}/)[1];
 const sessionError=fragments.match(/{{ define "session-error" }}([\s\S]*?){{ end }}/)[1];
@@ -30,32 +35,27 @@ try{
  const page=await browser.newPage();
  const errors=[];page.on('pageerror',err=>errors.push(String(err)));
  let role='admin',firstRun=false,failSave=false,saveRequests=0;
- let state={revision:9,appliedRevision:9,onboarding:'complete',offerSubscriptions:false,
-  rules:[{id:'one',rule:'||ads.example.test^',domain:'',enabled:true},{id:'two',rule:'@@||bank.example.test^',domain:'',enabled:false}],
-  subscriptions:[{id:'privacy',url:'https://easylist.to/easylist/easyprivacy.txt',name:'EasyPrivacy',enabled:true},{id:'social',url:'https://easylist.to/easylist/fanboy-social.txt',name:'Fanboy Social',enabled:false}],
-  exclusions:[{source:'examples/network.rules',rule:'||obsolete-ad.example.test^'}],
-  sources:[{source:'examples/network.rules',origin:'deployment',enabled:true,status:'ready',missing:['||obsolete-ad.example.test^']},{source:'https://easylist.to/easylist/easyprivacy.txt',subscriptionId:'privacy',origin:'portal',enabled:true,status:'cached',error:'Fixture download unavailable · using last-good copy',fetchedAt:'2026-12-30T09:00:00Z'},{source:'https://easylist.to/easylist/fanboy-social.txt',subscriptionId:'social',origin:'portal',enabled:false,status:'disabled'}]};
- const entries=[{id:1,timestamp:'2026-12-30T09:00:00Z',type:'blocked',host:'ads.example.test',url:'https://ads.example.test/assets/banner.js?campaign=synthetic',rule:'||ads.example.test^',scope:'network',revision:9,sources:[{source:'examples/network.rules',text:'0.0.0.0 ads.example.test # synthetic fixture'}],ip:'192.0.2.10',user:'fixture'},
-  {id:2,timestamp:'2026-12-30T08:59:00Z',type:'allowed',host:'news.example.test',url:'https://news.example.test/story',ip:'192.0.2.11',user:'fixture'}];
- const history=[{id:9,actor:'synthetic-admin-credential',time:'2026-12-30T09:00:00Z',action:'rule.edit',before:JSON.stringify({revision:8,rules:[{id:'two',rule:'@@||bank.example.test^',enabled:true}]}),after:JSON.stringify({revision:9,rules:[{id:'two',rule:'@@||bank.example.test^',enabled:false}]})},
-  {id:8,actor:'synthetic-admin-credential',time:'2026-12-30T08:50:00Z',action:'subscriptions.refresh',before:JSON.stringify([{url:'https://easylist.to/easylist/easyprivacy.txt',revision:2}]),after:JSON.stringify([{url:'https://easylist.to/easylist/easyprivacy.txt',status:'failed',cachedFallback:true}])}];
+ let state=fixture.state;
+ const entries=fixture.entries,history=fixture.history;
  await page.route('**/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname,body=req.postDataJSON();
   const reply=(data,status=200)=>route.fulfill({status,json:data});
   if(path==='/api/whoami')return reply({is_admin:role==='admin',credential_id:'synthetic-admin-credential'});
   if(path==='/api/network/draft'){
    assert.ok(body.scope==='personal'||body.scope==='network');
-   const disable=body.action==='disable';
-   return reply({scope:body.scope,action:body.action,revision:state.revision,source:disable?body.source:undefined,rule:disable?body.text:(body.action==='allow'?'@@':'')+'/^https://ads\\.example\\.test/assets/banner\\.js(?:\\?.*)?$/',effect:disable?'Disables every identical entry in this source for the network. Another source or personal rule may still apply. Review before saving.':'Matches this exact path with any query values; query values are omitted. Applies to '+body.scope+' settings. Review before saving.',passthrough:false});
+   const key=body.feed==='allowed-hosts'?'allowedHostBlock':body.action==='disable'?'networkDisable':body.scope+'Allow';
+   return reply({...fixture.drafts[key],revision:state.revision,scope:body.scope});
   }
+  if(path==='/api/activity/allowed-hosts')return reply(fixture.allowedHosts);
   if(req.method()!=='GET'){
    saveRequests++;
    if(failSave)return reply({error:'Fixture stale revision; reload before retrying'},409);
    if(path==='/api/network/subscriptions/refresh')return reply({status:'partial',refreshed:1,failed:1,superseded:0,results:[{url:'https://easylist.to/easylist/easyprivacy.txt',status:'failed',cachedFallback:true,error:'Fixture offline'},{url:'https://lists.example.test/list',status:'refreshed'}]});
+   if(path==='/api/network/rules'&&body.rule==='*'&&!body.confirmBroad)return reply(fixture.broad,422);
    if(path.startsWith('/api/network')){
     assert.equal(body.revision,state.revision);
     if(path==='/api/network/rules')state.rules.push({id:'new',rule:body.rule,domain:body.domain||'',enabled:true});
-    if(path==='/api/network/rules/one')Object.assign(state.rules[0],body);
+    if(path==='/api/network/rules/'+state.rules[0].id)Object.assign(state.rules[0],body);
     if(path==='/api/network/onboarding')state.onboarding=body.onboarding;
     if(path==='/api/network/subscriptions')state.subscriptions.push({id:'chosen-'+saveRequests,url:body.url,name:body.name,enabled:true});
     state.revision++;state.appliedRevision=state.revision;
@@ -63,11 +63,11 @@ try{
    }
    return reply({status:'ok'},201);
   }
-  if(path==='/api/network')return reply({...state,offerSubscriptions:firstRun});
+  if(path==='/api/network')return reply(firstRun?fixture.firstRunState:state);
   if(path==='/api/network/history')return reply(history);
-  if(path==='/api/network/entries')return reply({entries:[{source:'examples/network.rules',text:'0.0.0.0 ads.example.test # synthetic fixture',disabled:false}],next:''});
+  if(path==='/api/network/entries')return reply({entries:[{source:fixture.source,text:'0.0.0.0 ads.example.test # synthetic fixture',disabled:false}],next:''});
   if(path==='/api/activity')return reply(entries);
-  if(path==='/api/activity/stats')return reply({blocked:42,allowed:8});
+  if(path==='/api/activity/stats')return reply(fixture.stats);
   return reply([]);
  });
  await page.goto(origin);await page.evaluate(()=>localStorage.setItem('ublproxy_token','synthetic-fixture-token'));
@@ -86,6 +86,14 @@ try{
   assert.match(await page.locator('#network-suggestions .suggestion').filter({has:page.locator('input:disabled')}).first().textContent(),/✓ Added/);
   if(width<=390){assert.equal(await page.locator('#nav-current').textContent(),'Network');await page.locator('#nav-menu').click();await page.getByRole('link',{name:'Network',exact:true}).waitFor({state:'visible'});await page.keyboard.press('Escape');assert.equal(await page.locator('#nav-menu').getAttribute('aria-expanded'),'false');}
   await capture(`${width}-admin-network`);
+  if(width===1280){
+   await page.locator('#network-rule').fill('*');await page.locator('#network-save-rule').click();
+   var dialog=page.getByRole('dialog',{name:'Confirm broad network rule'});await dialog.waitFor();assert.equal(await dialog.getByRole('button',{name:'Confirm broad rule',exact:true}).isEnabled(),false);
+   await capture('1280-admin-broad-confirmation',dialog);
+   await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+   await page.locator('#network-save-rule').click();await dialog.waitFor();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'Confirm broad rule',exact:true}).click();await dialog.waitFor({state:'hidden'});
+  }
+
   await page.locator('#network-find-entries').click();await page.locator('#network-entries code').waitFor();
   assert.match(await page.locator('#network-entries').textContent(),/0.0.0.0 ads.example.test/);
   if(width===390)await capture('390-admin-source-entries',page.locator('section').filter({has:page.locator('#network-entries')}));
@@ -97,18 +105,32 @@ try{
   await page.locator('#network-msg').filter({hasText:'could not be confirmed'}).waitFor();
   assert.equal(await page.locator('#network-rule').inputValue(),'||ads.example.test^');
   await capture(`${width}-admin-failed-save`,page.locator('section').filter({has:page.locator('#network-rule')}));failSave=false;
-  await visit('/activity');await page.getByRole('button',{name:'Review filtering change for ads.example.test',exact:true}).click();
-  assert.equal(await page.locator('#activity-editor-scope').inputValue(),'');
+  await visit('/activity');await page.getByRole('button',{name:'Review host-wide block for news.example.test'}).waitFor();
+  if(width!==320)await capture(`${width}-admin-allowed-hostnames`,page.locator('section').filter({has:page.locator('#allowed-hosts-list')}));
+  await page.getByRole('button',{name:'Review filtering change for ads.example.test',exact:true}).click();
+  assert.equal(await page.locator('#activity-editor-scope').inputValue(),'');assert.equal(await page.locator('#activity-editor-source-group').isVisible(),false);
   const before=saveRequests;await page.locator('#activity-editor-preview').click();assert.equal(saveRequests,before);
   await page.locator('#activity-editor-scope').selectOption('network');await page.locator('#activity-editor-preview').click();await page.locator('#activity-editor-draft').waitFor({state:'visible'});
   assert.doesNotMatch(await page.locator('#activity-editor-rule').inputValue(),/synthetic|campaign=/);
+  assert.match(await page.locator('#activity-editor-rule').inputValue(),/\$match-case$/);
   await capture(`${width}-admin-activity-network`,page.locator('#activity-editor'));
+  if(width===390){
+   await page.locator('#activity-editor-rule').fill('*');await page.locator('#activity-editor-apply').click();
+   var activityConfirmation=page.getByRole('dialog',{name:'Confirm broad network rule'});await activityConfirmation.waitFor();
+   assert.equal(await activityConfirmation.getByRole('button',{name:'Confirm broad rule',exact:true}).isEnabled(),false);
+   await capture('390-admin-activity-broad-confirmation',activityConfirmation);await activityConfirmation.getByRole('button',{name:'Cancel',exact:true}).click();
+  }
+
   await page.locator('#activity-editor-scope').selectOption('personal');assert.equal(await page.locator('#activity-editor-draft').isVisible(),false);
   await page.locator('#activity-editor-preview').click();await page.locator('#activity-editor-draft').waitFor({state:'visible'});
   if(width===390)await capture('390-admin-activity-personal',page.locator('#activity-editor'));
   await page.locator('#activity-editor-scope').selectOption('network');await page.locator('#activity-editor-action').selectOption('disable');await page.locator('#activity-editor-preview').click();await page.locator('#activity-editor-draft').waitFor({state:'visible'});
   assert.equal(await page.locator('#activity-editor-rule').getAttribute('readonly'),'');
   if(width===1280)await capture('1280-admin-disable-source',page.locator('#activity-editor'));
+  await page.getByRole('button',{name:'Review host-wide block for news.example.test'}).click();await page.locator('#activity-editor-scope').selectOption('network');await page.locator('#activity-editor-preview').click();await page.locator('#activity-editor-draft').waitFor({state:'visible'});
+  assert.equal(await page.locator('#activity-editor-rule').inputValue(),'||news.example.test^');assert.match(await page.locator('#activity-editor-effect').textContent(),/Host-wide block/);
+  if(width===390)await capture('390-admin-allowed-host-block',page.locator('#activity-editor'));
+
  }
  await page.setViewportSize({width:1280,height:960});firstRun=true;await visit('/network');await page.locator('#network-first-run').waitFor({state:'visible'});
  assert.equal(await page.locator('#network-suggestions input:checked').count(),0);

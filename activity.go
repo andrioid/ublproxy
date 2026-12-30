@@ -50,6 +50,10 @@ func NewActivityLog(capacity int) *ActivityLog {
 
 // Add records a new event in the ring buffer.
 func (l *ActivityLog) Add(entry ActivityEntry) {
+	// NET-09: legacy callers cannot retain full allowed events in this buffer.
+	if entry.Type == ActivityAllowed {
+		return
+	}
 	if entry.Timestamp.IsZero() {
 		entry.Timestamp = time.Now()
 	}

@@ -32,3 +32,10 @@ test('failed activity save preserves the reviewed draft and reports uncertainty'
  assert.equal(p.elements.get('activity-editor-rule').value,'||example.test^');
  assert.ok(p.messages.some(m=>m.type==='error' && /not.*confirmed|could not.*confirm/i.test(m.text)));
 });
+
+test('matching source is hidden for Allow and shown only for Disable',()=>{
+ const p=editor(async()=>({}));p.open({id:1,host:'example.test',type:'blocked',sources:[{source:'list',text:'||example.test^'}]});
+ assert.equal(p.elements.get('activity-editor-source-group').hidden,true);
+ p.elements.get('activity-editor-action').value='disable';p.elements.get('activity-editor-action').change();
+ assert.equal(p.elements.get('activity-editor-source-group').hidden,false);
+});

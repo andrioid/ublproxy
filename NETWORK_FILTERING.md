@@ -73,6 +73,7 @@ results and does not issue an unrecorded second download.
 Every endpoint below requires a bearer session belonging to a current admin.
 Personal `/api/rules` and `/api/subscriptions` endpoints retain their meaning.
 
+- `GET /api/activity/allowed-hosts`: the independent admin-only recent-host list.
 - `GET /api/network`: saved configuration, source origins/status, applied
   revision and whether to offer first-run subscription selection.
 - `GET /api/network/entries?source=...&query=...&after=...`: up to 100 original
@@ -92,22 +93,38 @@ Personal `/api/rules` and `/api/subscriptions` endpoints retain their meaning.
 - `GET /api/network/history?before={id}`: up to 100 newest entries before the
   cursor, or the latest page when omitted.
 - `PATCH /api/network/onboarding`: `revision`, `onboarding` set to `skipped`,
-  `deferred` or `complete`.
-- `POST /api/network/draft`: activity `entryId`, explicit `scope` (`personal` or
+  `deferred` or `complete`, and optional selected `subscriptions` (`url`, `name`)
+  when completing. Only `pending` or `deferred` can transition. Validation, all
+  selected subscriptions, completion and history commit in one revision. A stale
+  edit, duplicate or invalid selection changes nothing.
+- `POST /api/network/subscriptions/batch`: `revision` and selected `subscriptions`;
+  one atomic save for bulk choices outside first-run onboarding.
+- `POST /api/network/draft`: activity `entryId`, optional `feed: "allowed-hosts"`, explicit `scope` (`personal` or
   `network`), `action` (`allow`, `block`, `disable`); disabling also requires
   `source` and original `text`. Returns a draft and effect explanation, saves
   nothing. Expired activity or an unavailable source target must be reloaded.
 
 URL drafts match the exact URL path with any query values, omitting query values
-and URL credentials. Host-only events produce broader whole-host drafts. The
+and URL credentials. A raw pipe in a URL matches both raw and percent-encoded
+representations. A path Allow warns when a host rule can still block CONNECT,
+SNI or DNS; it is never silently expanded into a host exception. Host-only events
+produce broader whole-host drafts. The
 review explains subdomains, query widening and passthrough effects. Activity
 carries provenance captured by the deciding rule snapshot; truncated summaries
 or fabricated display patterns are never valid disable targets.
 
 Verified custom network rules are paused by their stable ID through the normal
 rule edit endpoint. A source exclusion cannot target a custom rule or another
-person's personal rule. Allowed HTTP and DNS decisions also enter the existing
-in-memory activity buffer so they can initiate reviewed blocking drafts.
+person's personal rule. Allowed traffic never enters that detailed activity
+buffer. A separate bounded in-memory list retains only the latest 200 allowed
+destination hostnames, timestamps and server event references, available only
+to admins. HTTP, intercepted HTTPS and DNS pass only a hostname to that collector,
+which owns a copy of the hostname bytes and retains no backing URL allocation.
+No path, query, client address, account or client identifier can be represented
+in its entries. IP-literal destinations are omitted. Existing activity retention
+and statistics are unchanged. Allowed-host drafts are explicitly host-wide
+blocks for all paths and subdomains, require a scope and consequence review,
+and never recover a URL or client from the hostname list.
 
 ## Verification
 
@@ -130,22 +147,64 @@ path to avoid Unix socket-length limits in nested worktrees. Use the same `PLAYW
 contact subscription hosts or use real browsing data. Physical phones, other
 browser engines and screen-reader testing remain manual review gaps.
 
-## Compatibility with updated main
+## Intercepted HTTPS
 
-The stack base is issue #45, so main's merged HTTP/2 and QUIC changes (#43/#44)
-are checked separately in a combined tree under `tmp/`; their commits are not
-included in this PR's stack diff. The only prospective conflict is `connect.go`,
-where main replaces the old HTTP/1.1 request loop with its shared `net/http`
-server. Retain main's `proxyTLSRequests` implementation and its call signatures,
-while retaining this change's host decision and actual passthrough provenance
-in `handleConnect`. Request filtering and source attribution then use the shared
-`handleHTTP` path. Preserve main's verified TLS, canonical destination routing,
-streaming and cancellation behavior.
+HTTP/1.1 and HTTP/2 interception use the same `handleHTTP` filtering path.
+Host decisions and passthrough retain the actual source attribution at the
+connection boundary. The shared `net/http` server owns framing, canonical
+routing, verified TLS, streaming, cancellation and upload lengths.
 
-`network_http2_integration_test.go` uses the `network_main` build tag because it
-depends on the HTTP/2 fixtures that are not in the #45 base. In the combined tree,
-run `go test -tags network_main -race ./... -count=1 -timeout=240s`. Its eight
-mode/hop combinations verify original-source attribution for URL and response
-header blocks, live exclusions on the same connection, personal precedence,
-guest isolation and retained personal snapshots. The inherited HTTP/2 protocol,
-streaming, TLS, cancellation and upload regressions run in the same full suite.
+`network_http2_integration_test.go` runs in the normal suite. Its eight
+mode/hop combinations verify
+URL/header source attribution, live exclusions on the same connection,
+personal precedence, guest isolation, retained personal snapshots and allowed
+hostname privacy. Use `go test . -run TestNetworkHTTP2Integration -count=1` for
+the focused matrix; `go test -race ./...` includes it and the inherited protocol,
+streaming, TLS, cancellation and upload regressions.
+
+## Custom rule validation and confirmation
+
+Only custom network entries use strict validation. Comments, headers, malformed
+regexes, unsupported options, popup-only entries, unsupported scriptlets and entries the
+loader cannot apply are rejected, even with confirmation. This includes
+ineffective hosts-file entries such as `0.0.0.0 localhost`. Entries must fit the
+loader's line limit. `||*` has no effective hostname in the current matcher and
+is rejected rather than described as a wildcard. Subscription parsing retains
+its existing tolerant behavior (REL-03).
+
+Obvious broad patterns include `*`, `http`, `^`, `://`, `/./`, whole-protocol
+patterns (including `|ws://` and `|wss://`) and network-wide type matches such as
+`*$script`. Saving, editing or
+enabling one requires `confirmBroad: true` after an explicit informed review.
+The server returns HTTP 422 with `requiresBroadConfirmation` and the effect
+explanation first; the portal presents a themed dialog with an unchecked
+acknowledgment and disabled confirmation action. Cancel saves nothing. Invalid
+entries return 400 and can never be approved through this dialog.
+
+An effective positive restriction to one registrable site suppresses the broad
+confirmation. The pinned `golang.org/x/net/publicsuffix` data recognizes public
+and private hosting suffixes; suffix-only or unknown/ambiguous restrictions
+keep confirmation, for example `*$domain=co.uk`, `*$domain=github.io` and
+`*$domain=example.test`. Multiple subdomains beneath the same registrable site count
+as one site; separate sites or separate private-hosting tenants do not. Removing
+or widening a restriction to more than one effective site requires confirmation.
+For example `*$domain=example.com` is restricted, while
+`*$domain=example.com|example.org` requires confirmation. Rejected changes leave
+both settings and history intact. Pausing an applicable broad rule does not
+activate it and requires no broad confirmation.
+
+## Operator diagnostics
+
+Successful publication logs a baseline summary with revision, source/rule/host
+counts and parser-warning count. Failed sources log their origin and a stable
+short source reference, also shown in Network, without URL credentials, paths,
+queries, list bodies or raw storage errors. Database/snapshot failures log a safe
+stage/reason and retain the prior snapshot. Full source and before/after settings
+remain available through the authenticated administration API.
+
+Browser fixtures for drafts, effects (including `$match-case`) and complete
+history records are exported by `TestNetworkReviewFixtures` through the actual
+backend handlers. The browser review does not maintain independent copies of
+those responses. It additionally exercises confirmation/cancellation and the
+hostname-only host-wide workflow. Selection/copy preserves exact rule text; the
+matching-source selector appears only for source disabling.

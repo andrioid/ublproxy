@@ -49,3 +49,10 @@ test('network load failures stay distinct from empty lists',async()=>{
  await p.ready();
  assert.ok(p.messages.some(m=>m.type==='error' && /load/i.test(m.text)));
 });
+
+test('first-run selections and completion use one atomic request',async()=>{
+ const writes=[];const p=page(async(path,options)=>{if(options?.method)writes.push({path,body:JSON.parse(options.body),method:options.method});return {ok:true,json:async()=>path.includes('/history')?[]:{...state,offerSubscriptions:true}};});
+ await p.ready();p.elements.get('network-suggestions').querySelectorAll=()=>[{checked:true,disabled:false,dataset:{url:'https://one.example/list',name:'One'}},{checked:true,disabled:false,dataset:{url:'https://two.example/list',name:'Two'}}];
+ await p.elements.get('network-enable-selected').click();
+ assert.equal(writes.length,1);assert.equal(writes[0].path,'/api/network/onboarding');assert.equal(writes[0].body.onboarding,'complete');assert.equal(writes[0].body.subscriptions.length,2);
+});

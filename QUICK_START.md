@@ -226,10 +226,17 @@ reload settings to check completion. A failed or conflicting save preserves the
 draft and asks you to reload before retrying.
 
 On a new installation the first administrator can enable selected suggested
-lists, choose none, or decide later. Existing installations are not prompted.
+lists, choose none, or decide later. Existing installations are not prompted. Selected lists and first-run completion
+are saved atomically, and an answered offer cannot be reopened.
 In **Activity**, use **Review filtering change**, choose personal or network scope,
 prepare a draft, then review its exact text and effects before applying it.
-URL drafts omit query values and can match other requests to the same path.
+Blocked-request URL drafts omit query values and can match other requests to
+the same path. A path Allow warns if CONNECT, SNI or DNS can remain blocked.
+Recent allowed destinations are a separate admin-only hostname list with no
+client information; their blocking drafts cover every path and subdomain.
+Invalid custom network entries are refused. Broad rules need explicit informed
+confirmation unless effectively restricted to one registrable site; widening
+that scope or enabling a paused broad rule requires confirmation as well.
 Host exceptions can turn off HTTPS inspection for the host and its subdomains.
 
 Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then network baseline blocks from deployment sources and portal-managed network settings. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.

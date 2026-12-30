@@ -299,6 +299,39 @@
     return 'Block matching requests. ' + scope;
   }
 
+  // NET-10: the server classifies the exact submitted rule, including edits
+  // and enable operations. No confirmation can bypass an invalid-entry error.
+  async function networkRequest(path, method, body) {
+    async function send(payload) {
+      var response=await fetch(path,{method:method,headers:window.ublproxy.authHeaders(),body:JSON.stringify(payload)});
+      var data;try{data=await response.json();}catch(_){data={};}
+      return {response:response,data:data};
+    }
+    var result=await send(body);
+    if(result.response.status===422 && result.data.requiresBroadConfirmation && !body.confirmBroad) {
+      if(!await window.ublproxy.confirmBroadRule(result.data.effect)){var cancelled=Error('Broad rule confirmation cancelled; no change saved.');cancelled.cancelled=true;throw cancelled;}
+      result=await send(Object.assign({},body,{confirmBroad:true}));
+    }
+    if(!result.response.ok){var failure=Error(result.data.error||'HTTP '+result.response.status);failure.status=result.response.status;throw failure;}
+    return result.data;
+  }
+  function confirmBroadRule(effect) {
+    return new Promise(function(resolve){
+      var dialog=document.createElement('dialog');dialog.setAttribute('aria-labelledby','broad-rule-title');
+      var heading=document.createElement('h2');heading.id='broad-rule-title';heading.textContent='Confirm broad network rule';dialog.appendChild(heading);
+      var description=document.createElement('p');description.textContent=effect;dialog.appendChild(description);
+      var label=document.createElement('label');label.className='field';var acknowledge=document.createElement('input');acknowledge.type='checkbox';
+      label.appendChild(acknowledge);label.appendChild(document.createTextNode('I understand the broader effects beyond one site.'));dialog.appendChild(label);
+      var actions=document.createElement('div');actions.className='card-actions';var cancel=document.createElement('button');cancel.className='btn btn-secondary';cancel.textContent='Cancel';
+      var confirm=document.createElement('button');confirm.className='btn btn-primary';confirm.textContent='Confirm broad rule';confirm.disabled=true;
+      actions.appendChild(cancel);actions.appendChild(confirm);dialog.appendChild(actions);
+      var previous=document.activeElement;function finish(value){dialog.close();dialog.remove();if(previous&&previous.focus)previous.focus();resolve(value);}
+      acknowledge.addEventListener('change',function(){confirm.disabled=!acknowledge.checked;});
+      cancel.addEventListener('click',function(){finish(false);});confirm.addEventListener('click',function(){if(acknowledge.checked)finish(true);});
+      dialog.addEventListener('cancel',function(event){event.preventDefault();finish(false);});document.body.appendChild(dialog);dialog.showModal();cancel.focus();
+    });
+  }
+
   // --- Logout ---
   async function logout() {
     try {
@@ -330,6 +363,8 @@
     login: login,
     logout: logout,
     apiPatch: apiPatch,
+    networkRequest: networkRequest,
+    confirmBroadRule: confirmBroadRule,
     createToggle: createToggle,
     setTechnicalText: setTechnicalText,
     initNav: initNav

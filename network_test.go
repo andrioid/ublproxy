@@ -210,7 +210,7 @@ func TestNetworkActivitySourceIdentity(t *testing.T) {
 func TestNetworkActivityDraftReview(t *testing.T) {
 	a, admin, _ := networkTestAPI(t)
 	a.activityLog = NewActivityLog(10)
-	a.activityLog.Add(ActivityEntry{Type: ActivityAllowed, URL: "https://example.com/ad.js?token=secret&email=private", Host: "example.com"})
+	a.activityLog.Add(ActivityEntry{Type: ActivityBlocked, URL: "https://example.com/ad.js?token=secret&email=private", Host: "example.com"})
 	r := doRequest(t, a, "POST", "/api/network/draft", map[string]any{"entryId": 1, "action": "block"}, admin)
 	if r.Code != 400 {
 		t.Fatalf("missing scope=%d %s", r.Code, r.Body.String())
@@ -257,24 +257,6 @@ func TestNetworkActivityCanPauseCustomRule(t *testing.T) {
 	if r.Code != 200 || !strings.Contains(r.Body.String(), `"customRuleId":"custom"`) {
 		t.Fatalf("custom draft=%d %s", r.Code, r.Body.String())
 	}
-}
-
-func TestNetworkAllowedRequestHasActivityActionTarget(t *testing.T) {
-	env := startTestEnv(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("content")) }), nil)
-	env.handler.activityLog = NewActivityLog(10)
-	response, err := env.httpClient(t).Get(env.httpURL + "/content?token=secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	io.Copy(io.Discard, response.Body)
-	response.Body.Close()
-	entries := env.handler.activityLog.Recent(10)
-	for _, entry := range entries {
-		if entry.Type == ActivityAllowed && strings.Contains(entry.URL, "/content") && entry.ID != 0 {
-			return
-		}
-	}
-	t.Fatalf("no allowed activity action target: %+v", entries)
 }
 
 type networkTransport func(*http.Request) (*http.Response, error)

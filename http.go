@@ -81,6 +81,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// WebSocket and other protocol upgrades need special handling
 	if isWebSocketUpgrade(r.Header) {
+		p.allowedHosts.Add(r.URL.Hostname())
 		p.handleHTTPUpgrade(w, r)
 		return
 	}
@@ -123,7 +124,7 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Inject $csp and $permissions response headers
-	p.logActivity(ActivityAllowed, r.URL.Hostname(), r.URL.String(), "", clientIP, credID)
+	p.allowedHosts.Add(r.URL.Hostname())
 	p.applyModifierHeaders(resp, clientIP, r.URL.String(), ctx)
 
 	// Replace ad elements in HTML responses (skip HEAD — no body to modify).

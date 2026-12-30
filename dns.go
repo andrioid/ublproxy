@@ -48,7 +48,7 @@ func (s *dnsServer) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	}
 
 	s.forwardUpstream(w, r)
-	s.logActivity(ActivityAllowed, hostname, ruleDecision{}, clientIP)
+	s.proxy.allowedHosts.Add(hostname)
 	slog.Debug("dns forwarded", "host", hostname, "client", clientIP)
 }
 

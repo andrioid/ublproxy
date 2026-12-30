@@ -2,9 +2,11 @@
  'use strict';
  var U=window.ublproxy,entry=null,draft=null,sequence=0;
  function el(id){return document.getElementById('activity-editor'+(id?'-'+id:''));}
- function invalidate(){draft=null;sequence++;U.hide(el('draft'));}
+ function sourceVisibility(){(entry&&el('action').value==='disable'&&(entry.sources||[]).length?U.show:U.hide)(el('source-group'));}
+ function invalidate(){draft=null;sequence++;U.hide(el('draft'));sourceVisibility();}
  function feedback(text,type){U.showMsg(el('msg'),text,type||'info');}
  async function request(path,body,method){
+  if(path.indexOf('/api/network/rules')===0&&U.networkRequest)return U.networkRequest(path,method||'POST',body);
   var response=await fetch(path,{method:method||'POST',headers:U.authHeaders(),body:JSON.stringify(body)}),data;
   try{data=await response.json();}catch(_){data={};}
   if(!response.ok)throw Error(data.error||'HTTP '+response.status);
@@ -17,13 +19,14 @@
   el('scope').value='';el('action').value=(item.type==='blocked'||item.type==='dns-blocked')?'allow':'block';
   var sources=el('source');sources.innerHTML='';
   (item.sources||[]).forEach(function(source,index){var option=document.createElement('option');option.value=String(index);option.textContent=source.source+' · '+source.text;sources.appendChild(option);});
+  if(el('action').options)Array.from(el('action').options).forEach(function(option){option.disabled=item.feed==='allowed-hosts'&&option.value!=='block';});sourceVisibility();
   U.clearMsg(el('msg'));U.show(el(''));el('').scrollIntoView({block:'center',behavior:'smooth'});el('scope').focus();
  }
  ['scope','action','source'].forEach(function(id){el(id).addEventListener('change',invalidate);});
  el('close').addEventListener('click',function(){invalidate();U.hide(el(''));});
  el('preview').addEventListener('click',async function(){
   if(!entry||!el('scope').value){feedback('Choose personal or network scope explicitly.','error');return;}
-  var body={entryId:entry.id,scope:el('scope').value,action:el('action').value},source=(entry.sources||[])[Number(el('source').value)];
+  var body={entryId:entry.id,scope:el('scope').value,action:el('action').value,feed:entry.feed||''},source=(entry.sources||[])[Number(el('source').value)];
   if(body.action==='disable'&&source){body.source=source.source;body.text=source.text;}
   invalidate();var version=sequence;el('preview').disabled=true;feedback('Preparing draft…');
   try{
@@ -47,7 +50,7 @@
     await request(reviewed.scope==='network'?'/api/network/rules':'/api/rules',body);
    }
    invalidate();feedback('Applied to '+reviewed.scope+' settings. Network changes may still be rebuilding. Reload the page or open network settings to check the applied revision.','success');
-  }catch(err){feedback('Change could not be confirmed. Your reviewed draft is preserved. Reload settings and prepare it again before retrying. '+err.message,'error');draft=null;}
+  }catch(err){if(err.cancelled||err.status===400||err.status===422){feedback(err.message+' Your draft is preserved; no change was saved.','error');return;}feedback('Change could not be confirmed. Your reviewed draft is preserved. Reload settings and prepare it again before retrying. '+err.message,'error');draft=null;}
   finally{el('apply').disabled=false;}
  });
  window.ublproxyActivityEditor={open:open};
