@@ -115,6 +115,8 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 |--------|--------|-------|
 | `$csp=` | Supported | Injects `Content-Security-Policy` response header. Exceptions with `@@...$csp` (blanket) or `@@...$csp=value` (specific). The injected policy restricts the site, not ublproxy: element hiding CSS and scriptlets still run (see [Sites with a content security policy](#sites-with-a-content-security-policy)) |
 | `$permissions=` | Supported | Injects `Permissions-Policy` response header. `\|` separator converted to `, ` internally |
+
+`$csp=` and `$permissions=` add their header beside the site's own policies, never in place of them. A response that gets an added policy loses its `ETag` and `Last-Modified`, also when the site sends them as trailers, so the browser fetches it in full next time rather than revalidating a copy whose added policy may be out of date. A `304 Not Modified` never gets an added policy, because the browser would store it in place of the site's own. When a browser revalidates a page that such a rule now matches, ublproxy fetches the full page instead (see [HTTP semantics](CONTRIBUTING.md#http-semantics)).
 | `$removeparam=` | Supported | Strips query parameters (literal or `/regex/`). `$removeparam` without value strips all params |
 | `$redirect=` | Supported | 19 neutered resources (GIF, PNG, JS, CSS, HTML, JSON, TXT, MP3, MP4, VAST/VMAP XML, empty/none) with aliases. Exception handling (blanket + specific) |
 | `$redirect-rule=` | Supported | Creates redirect directive only (no blocking rule) |
@@ -149,7 +151,7 @@ A blocking rule with any option not listed in this document (for example `$repla
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Basic element hiding `##selector` | Supported | CSS injection with `display: none !important` |
-| Element hiding exceptions `#@#selector` | Supported | |
+| Element hiding exceptions `#@#selector` | Supported (site-specific) | `example.com#@#.ad` works. A generic `#@#.ad` with no domain is currently read as a comment (any line starting with `#` other than `##`) and has no effect. Personal rules saved for a site are scoped to it, so they are unaffected |
 | Domain-scoped (`example.com##.ad`) | Supported | Include/exclude with `~` negation |
 | Generic selectors (`##.ad-class`) | Supported | Pre-filtered by HTML class/ID token extraction |
 | Entity matching (`google.*##.ad`) | Supported | Via `domainMatchesOrIsSubdomain` |
@@ -187,7 +189,7 @@ Use literal `<` characters in scriptlet arguments as usual. ublproxy escapes the
 
 ### Sites with a content security policy
 
-Many sites send a `Content-Security-Policy` that blocks inline `<script>` and `<style>` elements, which is how ublproxy injects element hiding CSS and scriptlets. When a page has a policy, in a header or a `<meta http-equiv>` tag, ublproxy gives the response a fresh random nonce, puts it on its own tags and adds it to each policy that would otherwise block them, including `Content-Security-Policy-Report-Only` so the browser doesn't report ublproxy's code to the site. Only the directives for what was injected change: a page that only gets CSS keeps its script policy as the site wrote it, and a page that only gets scriptlets keeps its style policy. Policies that already allow inline code are left as they are, and nothing else in the policy is relaxed. Policies added by `$csp=` rules are handled the same way.
+Many sites send a `Content-Security-Policy` that blocks inline `<script>` and `<style>` elements, which is how ublproxy injects element hiding CSS and scriptlets. When a page has a policy, in a header or a `<meta http-equiv>` tag, ublproxy gives the response a fresh random nonce, puts it on its own tags and adds it to each policy that would otherwise block them, including `Content-Security-Policy-Report-Only` so the browser doesn't report ublproxy's code to the site. Only the directives for what ublproxy may inject change: a page that only gets CSS keeps its script policy as the site wrote it, and a page without hiding rules keeps its style policy. Because edited pages stream, the policy is set before the rest of the page is read. A page that already has an edit (a scriptlet or a stripped element) and could still match a hiding selector further down gets the style nonce even if, in the end, no CSS is injected. The nonce still admits only ublproxy's own tags. A page that ends up unedited keeps its policies exactly as sent, and a page without any policy gets no nonce. A `<meta>` policy that arrives after the edited page has started streaming gets the nonce then: it governs only what follows it, so ublproxy's tags after it carry the nonce. CSS is never injected inside `<template>`, where it would hide nothing. Policies that already allow inline code are left as they are, and nothing else in the policy is relaxed. Policies added by `$csp=` rules are handled the same way.
 
 Scriptlets can still fail on such sites when they use something the policy blocks at runtime, such as `eval` or, on sites that require Trusted Types, writing strings into script sinks.
 

@@ -346,6 +346,24 @@ Exception rules match the domain and all subdomains (e.g. `@@||bankofamerica.com
 
 Per-user exceptions only affect that user's traffic. Other users still get normal MITM filtering for the same domain unless they also add an exception.
 
+### What decides whether a connection is decrypted
+
+Before decryption the proxy knows only the device's IP address (and so whose rules apply) and the host from `CONNECT` or the TLS SNI. With that, each HTTPS connection gets one of four outcomes, in this order:
+
+1. **Blocked**: a host-level block (`||ads.example^`, a hosts-file entry) refuses the connection. Nothing is decrypted.
+2. **Explicit passthrough**: a personal or network `@@||host^` exception tunnels the encrypted bytes unchanged. Nothing on that host is filtered for those devices.
+3. **Automatic passthrough**: a device that rejected ublproxy's certificate for the host is tunneled for a while (see [Passthrough behavior](#passthrough-behavior)).
+4. **Interception**: everything else is decrypted so path rules, `$header`/`$csp`/`$removeparam` options, element hiding, resource stripping and scriptlets can apply.
+
+ublproxy has no other switch between these. It never passes a host through by itself because the host has no named rule, because a site returned an unexpected response, or because of what kind of client connected.
+
+Tradeoffs to weigh when adding `@@||host^`:
+
+- Passthrough removes ublproxy from the host's traffic entirely: the site sees the device's own TLS and HTTP, and ublproxy decrypts less. It also turns off every rule for that host, including path blocks, element hiding and the stripping of blocked third-party `<script>`/`<iframe>` tags from its pages.
+- Rules for *other* hosts still apply to requests a passed-through page makes, provided those other hosts are intercepted or host-blocked. Only the passed-through page itself stops being edited. A blocked third-party script then fails to load, which detection scripts can observe, instead of disappearing from the markup.
+- Passing a host through because it "has no named rule" is rarely lossless. Generic path rules and generic element hiding in typical lists can apply to any host, and a page on an unnamed host can embed resources blocked by host rules. The offline measurement in `TestSelectiveInterceptionEligibility` shows this on synthetic fixtures. With host-only lists, a news page on an unnamed host was a heuristic candidate before decryption, but inspection modified it by stripping its embedded tracker script. A host is only safe to pass through when no loaded rule of any kind, including `$removeparam`, `$csp` and personal rules, can act on it. With mixed lists, no fixture was eligible, although an unrelated script and a plain page came through with their content unchanged. These are synthetic fixtures, not measurements of real browsing, and they don't model rule changes during long-lived connections.
+- DNS-level blocking (`--dns-port`) is the cheapest and least visible layer, but works only per host and only for devices that use ublproxy's resolver.
+
 ## Transparent proxy mode
 
 Transparent mode intercepts traffic redirected by a firewall without requiring any proxy configuration on client devices. Clients only need to install the CA certificate — the captive portal guides them through this.

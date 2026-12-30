@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 func TestExtractHTMLTokens(t *testing.T) {
@@ -190,4 +193,77 @@ func TestBuildElementHidingCSSEmpty(t *testing.T) {
 	if css != "" {
 		t.Errorf("expected empty string for nil selectors, got %q", css)
 	}
+}
+
+// extractHTMLTokens does a fast pass over the HTML to collect all class
+// names and id attribute values. It uses the tokenizer (not a full DOM
+// parse) so it's O(n) in document size with minimal allocation.
+func extractHTMLTokens(src []byte) htmlTokens {
+	tokens := htmlTokens{
+		classes: make(map[string]bool),
+		ids:     make(map[string]bool),
+	}
+
+	tokenizer := html.NewTokenizer(bytes.NewReader(src))
+	for {
+		tt := tokenizer.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		if tt != html.StartTagToken && tt != html.SelfClosingTagToken {
+			continue
+		}
+
+		for {
+			key, val, more := tokenizer.TagAttr()
+			k := string(key)
+			if k == "class" {
+				for _, c := range strings.Fields(string(val)) {
+					tokens.classes[c] = true
+				}
+			} else if k == "id" {
+				v := strings.TrimSpace(string(val))
+				if v != "" {
+					tokens.ids[v] = true
+				}
+			}
+			if !more {
+				break
+			}
+		}
+	}
+
+	return tokens
+}
+
+// filterSelectors returns the selectors the streaming filter would inject for
+// a whole page: those it cannot pre-check plus those whose classes or id the
+// page contains.
+func filterSelectors(selectors []string, htmlBody []byte) []string {
+	plan := &htmlPlan{}
+	for _, sel := range selectors {
+		plan.addSelector(sel)
+	}
+	f := newTestHTMLFilter(plan, htmlBody)
+	for !f.step() {
+	}
+	return append(plan.always, f.pending...)
+}
+
+// newTestHTMLFilter runs the production token filter over a whole page,
+// without committing, so tests can inspect its decisions.
+func newTestHTMLFilter(plan *htmlPlan, page []byte) *htmlFilter {
+	f := newHTMLFilter(plan)
+	f.tz = html.NewTokenizer(bytes.NewReader(page))
+	return f
+}
+
+// stripBlockedResources runs only the production stripping on a page.
+func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
+	plan := &htmlPlan{p: sc.proxy, host: sc.host, clientIP: sc.clientIP, strip: true}
+	f := newTestHTMLFilter(plan, src)
+	f.sc = sc
+	for !f.step() {
+	}
+	return f.out.Range(0, f.out.Len()), f.stripped
 }

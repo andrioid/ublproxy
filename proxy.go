@@ -167,6 +167,8 @@ func (p *proxyHandler) loadUserRules(credentialID string) *blocklist.RuleSet {
 		}
 	}
 
+	// Derived before the rule set is published (see getUserRules).
+	prepareRuleSet(rs)
 	return rs
 }
 
@@ -309,36 +311,61 @@ func (p *proxyHandler) headerBlockingDecision(clientIP, rawURL string, ctx block
 	return networkDecision(baseline, rule), ok
 }
 
-// applyModifierHeaders collects $csp and $permissions header values from
-// baseline and user rulesets and injects them into the response headers.
-func (p *proxyHandler) applyModifierHeaders(resp *http.Response, clientIP, rawURL string, ctx blocklist.MatchContext) {
-	baseline := p.getBaselineRules()
-	credID := p.credentialForIP(clientIP)
-	userRS := p.getUserRules(credID)
+// modifierPolicies are the $csp and $permissions values the rules add to one
+// response. The site's own policies are kept beside them.
+type modifierPolicies struct{ csp, permissions []string }
 
-	// Collect CSP directives from both rulesets
-	var cspValues []string
-	if baseline != nil {
-		cspValues = append(cspValues, baseline.ApplyCSPHeaders(rawURL, ctx)...)
+func (m modifierPolicies) any() bool { return len(m.csp)+len(m.permissions) > 0 }
+
+// modifierPoliciesFor collects $csp and $permissions values from the
+// baseline and the client's own rules.
+func (p *proxyHandler) modifierPoliciesFor(clientIP, rawURL string, ctx blocklist.MatchContext) modifierPolicies {
+	baseline := p.getBaselineRules()
+	userRS := p.getUserRules(p.credentialForIP(clientIP))
+	var m modifierPolicies
+	for _, rs := range []*blocklist.RuleSet{baseline, userRS} {
+		if rs != nil {
+			m.csp = append(m.csp, rs.ApplyCSPHeaders(rawURL, ctx)...)
+			m.permissions = append(m.permissions, rs.ApplyPermissionsHeaders(rawURL, ctx)...)
+		}
 	}
-	if userRS != nil {
-		cspValues = append(cspValues, userRS.ApplyCSPHeaders(rawURL, ctx)...)
+	return m
+}
+
+// applyTo adds the policies to a full response. It also removes the
+// response's validators: a browser holding this modified copy must not be
+// able to revalidate it with the origin, which would keep the added policy
+// in use after the rule changes or is removed. Never call it on a 304, whose
+// header replaces the stored one (RFC 9111 section 4.3.4) and would put
+// proxy-only values in place of the site's own policies.
+// Validators the origin declared as trailers leave the declaration here,
+// before the header is forwarded; the caller must call dropValidators on
+// the trailers again after the body, when their values (and any the origin
+// did not declare) arrive. It reports whether it changed the response.
+func (m modifierPolicies) applyTo(resp *http.Response) bool {
+	if !m.any() {
+		return false
 	}
-	for _, v := range cspValues {
+	for _, v := range m.csp {
 		resp.Header.Add("Content-Security-Policy", v)
 	}
-
-	// Collect Permissions-Policy directives from both rulesets
-	var permValues []string
-	if baseline != nil {
-		permValues = append(permValues, baseline.ApplyPermissionsHeaders(rawURL, ctx)...)
-	}
-	if userRS != nil {
-		permValues = append(permValues, userRS.ApplyPermissionsHeaders(rawURL, ctx)...)
-	}
-	for _, v := range permValues {
+	for _, v := range m.permissions {
 		resp.Header.Add("Permissions-Policy", v)
 	}
+	dropValidators(resp.Header)
+	dropValidators(resp.Trailer)
+	return true
+}
+
+func dropValidators(h http.Header) {
+	h.Del("ETag")
+	h.Del("Last-Modified")
+}
+
+// applyModifierHeaders injects $csp and $permissions values into a full
+// response (see modifierPolicies.applyTo).
+func (p *proxyHandler) applyModifierHeaders(resp *http.Response, clientIP, rawURL string, ctx blocklist.MatchContext) {
+	p.modifierPoliciesFor(clientIP, rawURL, ctx).applyTo(resp)
 }
 
 // isHostExcepted checks whether a host has an active @@ exception rule.

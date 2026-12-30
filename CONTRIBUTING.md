@@ -119,11 +119,179 @@ No acceptable output skips filtering and preserves the upstream response. Compre
 BestSpeed, Brotli level 1, and zstd SpeedFastest with one encoder worker to keep
 CPU use reasonable on routers. This favors latency over the smallest output.
 
-Only after successful encoding does the proxy replace representation headers:
-Content-Length counts encoded bytes, upstream validators and digests are removed,
-and Vary gains Accept-Encoding without losing existing tokens or `*`. The HTTP,
-CONNECT and transparent HTTP paths all use this representation metadata.
-Scriptlet selection and matching are independent of this encoding layer.
+### Streaming HTML
+
+`html_stream.go` filters HTML token by token as it arrives (#46). Before the
+body is read, `planHTML` fixes what the rules can do to the page. Then one of
+three paths applies:
+
+1. **No edit possible** (no applicable hiding, scriptlet or URL rules): the
+   response is forwarded untouched and streams as usual.
+2. **Edit certain**: a scriptlet, a selector that can't be pre-checked
+   (combinators, attributes, pseudo-classes, bare tags), a stripped embed, or
+   a simple `.class`/`#id` selector whose classes or id have appeared. The
+   edited header is committed: validators, digests and `Content-Length` are
+   removed, `Vary` gains `Accept-Encoding`, and the body streams with an
+   unknown length. Output is flushed whenever the filter would otherwise
+   wait for the origin. A stripped embed commits at its start tag, without
+   waiting for its content or closing tag.
+3. **Undecided**: only later content can decide. The page is held. If it
+   ends unedited, the exact original bytes and header are forwarded,
+   validators and compression included (INT-02, INT-04). There is no hard
+   size ceiling yet (deferred by the #46 memory decision): committing to an
+   edited form past a size would break exact preservation, and there is no
+   disk spooling.
+
+CSS for simple selectors that match before commit goes before `</head>`, as
+before. The head injection point is the first `</head>`, `<body>`, `</body>`,
+`</html>` or the end of the page. A selector that first matches after the head
+was sent gets its own `<style>` just before the first element that carries its
+class or id, so that element is hidden before it renders. Inside SVG or MathML
+the style waits until the foreign element closes, and inside `<template>` until
+the template closes: template content is inert, so CSS there would hide
+nothing. A match inside a template still counts, because script may clone it
+into the page. Head content is never placed inside a template. CSP nonces follow
+the kinds ublproxy may still inject once the header is committed (see
+[ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#sites-with-a-content-security-policy)).
+Meta policies are rewritten as they stream; one that arrives after commit
+gets a nonce then, because a `<meta>` policy only governs what follows it.
+
+Memory: a held page costs its wire bytes (kept for exact replay) plus its
+filtered output, so about twice the decoded page for identity responses.
+Residual memory therefore grows with the size of undecided pages and with
+how many are in flight. Both holds use `chunkBuffer` (`chunk_buffer.go`),
+which grows without copying, and edits to held output (head content, meta
+nonces) are applied as it is written out rather than in place. A committed
+stream hands output to the encoder once `drainSize` has built up, and the
+encoder is flushed to the client before every upstream read that follows,
+even when nothing new was written since. Per-tag work
+allocates nothing that grows with the page. Only class and id values that
+some selector names are tracked, as token numbers, so long or numerous
+unrelated values cost nothing. Encoders of completed responses are reused.
+
+Selector data: each rule set's generic selectors (no domain constraint, the
+bulk of a list) are indexed by the tokens they need once, when the rule set
+is published (`ruleSelectors` in `selector_index.go`, kept in
+`RuleSet.Derived`): the baseline before its snapshot is stored, a personal
+rule set when it is loaded. The index is built from rules alone and never
+changes, and it is dropped with its rule set, so a reload, an edited
+personal list or a new exception takes effect from the next response. A
+response's plan shares the index and applies that site's exceptions as a
+mask: the baseline's own `#@#` rules and the client's personal ones for
+baseline selectors, the personal rule set's own for personal selectors.
+A site's own selectors and exceptions come from site lookups the rule set
+builds at the same time (`RuleSet.ElementHidingForSite`): domain-scoped
+rules and exceptions keyed by each domain they include, or by label
+sequence for `entity.*` patterns, with exclude-only rules checked on every
+lookup. A response looks up its host and each parent domain, takes the
+candidate rules in rule order and confirms each with the rule's own domain
+test, so `~` exclusions, subdomains, entities and exception precedence are
+unchanged. These selectors are indexed per response. Nothing about a
+looked-up site is kept: rule sets used to cache each visited site's
+selectors and CSS, which grew with every site browsed.
+`ElementHidingForDomain` still builds a site's full stylesheet, for
+callers outside the response path, and keeps none of it. Order and
+duplicates are those of `mergeElementHidingSelectors`, which tests compare
+against. Each distinct exception is found through its token's selectors,
+unless those lists together outgrow the rule set's selectors (exceptions on
+selectors that share a class), when one pass over the selectors checks
+each against the exceptions instead, so masking costs at most one pass.
+Cost: loading a rule set takes longer and each one, personal ones included,
+retains its index and site lookups: for the browser benchmark's
+`filter-simple` list (10,001 cosmetic selectors, none site-scoped), about
+5 ms and 763 KiB; site-scoped rules and exceptions add a little more. Per response, filtering no
+longer grows with the list's size, apart from one counter per selector for
+the page being filtered.
+
+Errors before commit forward the original response, so corrupt bytes pass
+through as received and an upstream failure is reproduced. After commit, an
+upstream, decoding or client failure aborts the response
+(`http.ErrAbortHandler`) instead of ending a truncated page cleanly.
+Client cancellation cancels the upstream request.
+
+`applyElementHiding` is the buffered form of the same filter. Unit tests use
+it, and it also sets `Content-Length`, because its whole body is known. The
+`stripBlockedResources` and `filterSelectors` test helpers drive the
+production token filter.
+
+### HTTP semantics
+
+INT-04: requests and responses that need no filtering keep their HTTP
+semantics. `prepareOutboundHeaders` and `writeResponseHeader` in `http.go`
+handle both directions, and every forwarding path uses them (explicit HTTP,
+CONNECT, transparent HTTPS and, through `handleHTTP`, plaintext transparent
+HTTP):
+
+- Hop-by-hop fields, including those a `Connection` header names, are
+  removed both ways (RFC 9110 section 7.6.1). `TE: trailers` is kept for gRPC
+  and similar clients. To an HTTP/1.1 origin it is nominated in `Connection`
+  (RFC 9110 section 10.1.4). An HTTP/2 origin gets no `Connection` header (RFC
+  9113 section 8.2.2), so the nomination is added once net/http has chosen
+  the connection (`withUpstreamTrace`).
+- A missing `User-Agent` stays missing, and so does a missing `Content-Type`:
+  net/http would otherwise add its own product name or a sniffed type.
+- Request and response trailers are forwarded. HTTP/2 can send trailers
+  after a body of known length, HTTP/1.1 only after a chunked one, so a
+  message that declares trailers (a `Trailer` header) is forwarded without
+  its length; messages without declared trailers keep theirs, with no extra
+  buffering. Limit: trailers an HTTP/2 origin sends without declaring them
+  are lost when a known-length response goes to an HTTP/1.1 client. An edited page drops the trailers that describe the
+  original bytes (`representationFields`: digests and validators), as its
+  header does. 1xx responses such as `103
+  Early Hints` are forwarded with this hop's `Via` entry, except 100 and
+  101, which net/http and the upgrade path handle.
+- `Via` gains one entry after any existing chain: the protocol version
+  received, then the generic pseudonym `proxy` (RFC 9110 section 7.6.3). It
+  names no product, account, portal or machine (SEC-09). An added `Date` is
+  required by RFC 9110 section 6.6.1.
+- Conditional requests are forwarded as sent (RFC 9110 section 13.2.1). A
+  browser may hold a validator for a page it cached before a rule applied,
+  so a 304 for a bodiless document `GET` (`Sec-Fetch-Dest` document, iframe
+  or frame, or `text/html` in `Accept` without `Sec-Fetch-Dest`) is followed
+  by one unconditional fetch when some rule could edit the page or a
+  `$csp`/`$permissions` rule matches it, even without HTML rules. The proxy
+  cannot tell whether the browser's copy was filtered, so whatever that
+  refetch returns goes to the client through normal handling (filtering and
+  header modifiers included), even when the body and validators are
+  unchanged, weak, missing or different. Errors such as 503 are forwarded
+  as they are, with no further retry. Only a refetch that fails before any
+  response arrives leaves the origin's 304 in place, with a warning
+  (`http/refetch`) that names no URL, client or error text; that cached copy
+  may predate a rule change. A refetch whose body fails is aborted like any
+  other response, never replaced by the 304. There is never a second
+  refetch. Ranges, `If-Range`, `If-Match`, `If-Unmodified-Since`, unsafe or
+  body-bearing requests and sub-resources are never refetched.
+  Cost: with lists loaded, every document revalidation costs a full
+  download instead of a 304. Limit: a page the browser still considers
+  fresh is reused without contacting the proxy, so a new rule reaches it
+  only when it expires or is reloaded.
+- Policy-safe revalidation: a 304 updates the header the browser stored
+  (RFC 9111 section 4.3.4), so `$csp`/`$permissions` values are never added
+  to one, including the refetch-failure fallback and 304s that cannot be
+  refetched; they would replace the site's own policies. A full response
+  that gets added policies loses `ETag` and `Last-Modified`, so the browser
+  cannot revalidate that modified copy back into use after the rule changes
+  or is removed (`modifierPolicies.applyTo`). That includes validators sent
+  as trailers: they leave the `Trailer` declaration before the header is
+  forwarded and are dropped again after the body (`dropValidators`), also
+  when the origin did not declare them. Copies cached by earlier
+  versions, which did add policies to 304s, stay stale until the browser
+  fetches the page in full.
+- Responses that cannot have content (1xx, 204, 205, 304 and responses to
+  `HEAD`, RFC 9110) are never treated as HTML pages, whatever their
+  `Content-Type` (`bodyless`): editing one would give it a body, a nonce in
+  its policy and new metadata, and a 304's header replaces the browser's
+  stored one.
+- Revalidation memo (offline experiment, closed): a short-lived keyed digest
+  of unchanged results, which would answer a repeated revalidation with a 304
+  instead of the one-time refetch, was benchmarked on synthetic loopback
+  fixtures only (warm median 1.022 ms to 0.072 ms, 2 origin `GET`s to 1,
+  65,559 body bytes saved each way). It was rejected and is not
+  implemented: with the same strong `ETag` and identical HTML, a hit missed a
+  `Content-Security-Policy` the origin had just added and sends only on a full
+  200, and shared hits can reveal other users' recent activity through
+  timing. The figures say nothing about real lists, rule publication or
+  network latency. The single refetch stays.
 
 ### Intercepted HTTP protocols
 
@@ -203,6 +371,143 @@ curl -s https://some-site.com --compressed > tmp/without-proxy.html
 
 diff tmp/without-proxy.html tmp/with-proxy.html
 ```
+
+For repeatable comparisons, use `transparency_test.go` rather than public
+sites. Each test fetches one local, generated-certificate origin directly and
+through interception, using the same downstream protocol for both, across
+CONNECT and transparent TLS with every HTTP/1.1–HTTP/2 hop combination from
+#43. They compare:
+
+- unmodified HTML with lists loaded: exact bytes, compression, validators,
+  `Vary` and both CSP headers
+- time to first byte for slowly arriving unmodified HTML
+- request headers the origin receives: no invented `User-Agent`,
+  `Forwarded` or `X-Forwarded-*`, one generic `Via` entry, `TE: trailers`
+  kept and nominated only on HTTP/1.1, `Connection`-nominated fields removed
+- request trailers, response trailers (and none stale after an edit, nor
+  validator trailers after an added policy), a
+  `Content-Type` the origin omitted (an added `Date` is required by RFC 9110),
+  `Connection`-nominated response fields and `103 Early Hints` with `Via`
+- revalidation of a page that was cached unfiltered after a rule starts to
+  apply, the refetch guards and outcomes, and refetch failures
+- bodyless responses labelled `text/html` (an ineligible 304, the 304 after
+  a failed refetch, 204, 205 and `HEAD`) under a rule whose edit is certain
+
+Header order and capitalisation, TLS handshakes and HTTP/2 settings are known
+to differ and are not compared: ublproxy does not imitate client fingerprints.
+`html_stream_test.go` covers the three streaming paths, edits after commit,
+a large unchanged page, errors and cancellation, across the same matrix. It
+also covers CSP nonces (late `<meta>` policies, the reserved style nonce),
+`<template>` content, commit at a stripped element's start tag, compound
+selector presence, and allocation regressions for per-tag work and held
+buffers.
+
+`scripts/html-csp-browser.mjs` checks in Chromium what actually applies:
+injected scriptlets and CSS under header and late `<meta>` policies, CSS
+around `<template>`, and that the site's own inline code stays blocked.
+Fixtures come from `TestHTMLBrowserFixtures` (the production filter), and
+every request is intercepted, so it runs offline. It needs Playwright and a
+Chromium build:
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
+CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell \
+node scripts/html-csp-browser.mjs
+```
+
+Results are written to `tmp/html-csp-browser/`.
+
+### Browser benchmark
+
+`scripts/html-browser-bench.mjs` compares page loads in Chromium directly and
+through a real intercepting ublproxy, with empty lists and two filtering
+profiles. `TestBrowserBenchServer` (`browser_bench_test.go`) serves a local
+origin, one proxy per profile and a control endpoint for origin request
+counts; nothing leaves loopback. Both paths present the same leaf
+certificates, trusted by SPKI, so Chromium caches as it would normally.
+
+- Pages show the same heading, hero image and article. Variants: fast and
+  staged (three parts, 150 ms apart) with no match, an early edit (a blocked
+  script) or a late match, a cacheable page and two `no-cache` pages with an
+  `ETag`, one that filtering edits and one it leaves unchanged (so the
+  browser keeps the origin's validator and the 304 refetch runs). Every page
+  embeds a blocked image.
+- Profiles: `filter-simple` has 20,001 URL rules (20,000 generated tracker
+  hosts and the page's ad host) and 10,001 simple cosmetic selectors (5,000
+  class, 5,000 id and the page's late ad class), which select the no-match,
+  early and late paths; `filter-list` adds 300 complex generic selectors, as
+  real lists have, which make every page's edit certain at its start.
+  Filler rules are synthetic and never match.
+- Each trial loads cold in a fresh context, then warm in the same context.
+  The script fails if a cold load touches the cache, a warm load misses it
+  for cacheable resources, the visible content differs, or the origin's
+  request and refetch counts are not what the cache state implies.
+- It reports TTFB, FCP, LCP, load, bytes on the wire (CDP), browser requests,
+  cache hits and origin requests: median and IQR over the trials. Waits are
+  on browser events; timings are reported, never asserted.
+- Limits: loopback has no network latency or loss, pages are small and
+  synthetic, and rules are synthetic, so absolute numbers say little; the
+  comparison between modes is the point.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
+CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell \
+BENCH_TRIALS=7 BENCH_LABEL=branch node scripts/html-browser-bench.mjs
+```
+
+Results go to `tmp/html-browser-bench/<label>/` (`summary.md`,
+`samples.json`). To compare another build, run the same script there with
+`browser_bench_test.go` copied in (it uses only APIs main also has) and
+`BENCH_EXPECT_REFETCH=0` if that build has no 304 refetch.
+`TestBrowserBenchFixture` checks the fixture itself without a browser.
+
+### Writing timing-sensitive tests
+
+Tests are event-driven: a passing test never waits for a timer.
+
+- **Gate the origin on what the client has observed.** A streaming fixture
+  (`streamOrigin.holdTail`) sends its first part, then blocks on a channel
+  that the test closes only after the client has received that part. That
+  proves the part streamed. Defer the release so a failed assertion cannot
+  leave a handler blocked during cleanup.
+- **Prove that something did *not* happen with `testing/synctest`**, not a
+  pause. `TestHTMLStreamNoCommitBeforeDecision` runs the filter over an
+  in-memory pipe in a synctest bubble. `synctest.Wait` returns once the
+  filter is blocked reading the next chunk, so "nothing was sent before the
+  decision" holds regardless of machine speed.
+- **Timeouts only bound failure.** Connection deadlines and `select` guards
+  (`streamGuard`) are there so a broken build fails instead of hanging.
+  Successful runs never reach them, so do not tune them to make a test pass.
+  When a test expects an error, check that it is not the test's own deadline
+  (`errBodyTimeout`, `isDeadlineError`): a hang must not pass as the expected
+  failure.
+- **No sleeps on the success path.** If a test needs to know that a
+  goroutine reached a point, have it signal a channel.
+- Slow matrix subtests call `t.Parallel()`. Keep per-test state on the
+  fixture (its own proxy handler and origin), not in package variables.
+
+`TestSelectiveInterceptionEligibility` measures, offline, whether deciding
+before decryption could avoid interception. It covers empty, host-only,
+modifier-only, cosmetic-only (one site and generic), mixed, personal and
+personal-only rules (signed in and guest), including a third-party script on a
+page whose host has no named rule. Each fixture gets a pre-decryption category
+and an observed outcome after inspection. Pre-decryption categories are
+blocked, explicit passthrough, safe (no loaded rule can act on the host),
+heuristic candidate (only blocks for other hosts, so the host's pages may
+still embed something inspection would strip) and needs inspection. Observed
+outcomes are blocked, unchanged on the wire, same content in a changed
+representation, and content or headers modified. Blocks and passthrough use
+the production decisions. The rest is judged one rule line at a time, because
+`$removeparam`, `$csp`, `$permissions`, `$header` and `$redirect-rule` rules
+are not in `RuleCount()`, and lines added directly have no source catalogue
+entries. `TestPreDecryptionClassificationIsolatedSets` checks each rule kind
+on its own, and fixture rules must parse. Run with `-v` to print the counts.
+The test asserts the content-level outcomes and that they agree across the
+protocol matrix. It records nothing at runtime and keeps no browsing history.
+Its limits: synthetic fixtures only, rule sets fixed for each connection (no
+rule changes during long-lived connections), and conservative judgement. Any
+network line other than a plain host block, including exceptions, counts as
+able to act on every host.
 
 ### Combining blocklists
 
@@ -371,7 +676,11 @@ graph TB
 | `api_activity.go` | Activity log API (recent events and stats) |
 | `api_users.go` | Admin user management API |
 | `activity.go` | In-memory activity log ring buffer |
-| `elemhide_inject.go` | Element hiding CSS, scriptlet injection and resource stripping in HTML responses |
+| `elemhide_inject.go` | Element hiding selector merging, CSS and scriptlet tags, and the buffered `applyElementHiding` |
+| `html_stream.go` | Streaming HTML filter: plans edits, holds undecided pages, strips embeds, injects CSS and scriptlets, re-encodes |
+| `chunk_buffer.go` | Buffer that grows without copying, for held pages and their replay |
+| `selector_index.go` | Per-rule-set index of generic hiding selectors, and per-response exception masks (site lookups are in `internal/blocklist/elemhide.go`) |
+| `html_encoding.go` | Output encoding negotiation, wire-byte recording and representation headers |
 | `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |
 | `session_map.go` | Client IP to session/credential mapping |

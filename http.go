@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"ublproxy/internal/blocklist"
@@ -103,16 +110,42 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength == 0 {
 		outReq.Body = http.NoBody
 	}
-	copyHeaders(outReq.Header, r.Header)
-	removeHopByHopHeaders(outReq.Header)
+	prepareOutboundHeaders(outReq.Header, r)
+	// Request trailers arrive after the body; sharing the map forwards
+	// them once net/http has read them (INT-04).
+	outReq.Trailer = r.Trailer
+	if len(r.Trailer) > 0 {
+		// HTTP/2 can send trailers after a known length; HTTP/1.1 only
+		// after a chunked body, so the length cannot be kept.
+		outReq.ContentLength = -1
+	}
 
-	resp, err := p.transport.RoundTrip(outReq)
+	resp, err := p.transport.RoundTrip(withUpstreamTrace(outReq, w))
 	if err != nil {
 		logError("http/roundtrip", err, clientIP, credID)
 		http.Error(w, "upstream error", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
+
+	// The browser's copy may predate a rule that now applies to the page,
+	// and the proxy cannot tell whether it was filtered. So a 304 for a
+	// page that filtering or a $csp/$permissions policy may change is
+	// fetched once more without the client's validators, and whatever that
+	// returns goes through normal handling, even when the body or
+	// validators turn out unchanged (#46 decision). Only a refetch that
+	// fails before any response leaves the origin's 304 in place, and a 304
+	// never gets added policies (see modifierPolicies.applyTo).
+	policies := p.modifierPoliciesFor(clientIP, r.URL.String(), ctx)
+	if resp.StatusCode == http.StatusNotModified && revalidationRefetchEligible(r) && (policies.any() || p.htmlFilteringMayApply(r.URL.Hostname(), clientIP)) {
+		if fresh, err := p.transport.RoundTrip(withUpstreamTrace(unconditionalRequest(outReq, r.Context()), w)); err == nil {
+			defer fresh.Body.Close()
+			resp = fresh
+		} else {
+			// No URL, client or error text: the error can name the origin.
+			slog.Warn("http/refetch", "result", "forwarding the origin's 304 after the unconditional refetch failed; the client's cached copy may predate a rule change")
+		}
+	}
 
 	// Block based on response headers ($header= rules)
 	if rule, blocked := p.headerBlockingDecision(clientIP, r.URL.String(), ctx, resp.Header); blocked {
@@ -123,26 +156,40 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Inject $csp and $permissions response headers
+	// Inject $csp and $permissions response headers, never into a 304.
 	p.allowedHosts.Add(r.URL.Hostname())
-	p.applyModifierHeaders(resp, clientIP, r.URL.String(), ctx)
+	policyModified := resp.StatusCode != http.StatusNotModified && policies.applyTo(resp)
+	forwardTrailers := func() {
+		if policyModified {
+			dropValidators(resp.Trailer)
+		}
+		writeResponseTrailers(w, resp)
+	}
 
-	// Replace ad elements in HTML responses (skip HEAD — no body to modify).
+	// Filter HTML responses as they stream (skip HEAD — no body to modify).
 	if r.Method != http.MethodHead {
-		if modified, stats := p.applyElementHiding(resp, r.URL.Hostname(), clientIP); stats.Modified {
-			copyHeaders(w.Header(), resp.Header)
-			removeHopByHopHeaders(w.Header())
-			w.WriteHeader(resp.StatusCode)
-			w.Write(modified)
-			logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
-			return
+		if plan := p.planHTML(resp, r.URL.Hostname(), clientIP); plan != nil {
+			out := responseOutput{w: w, controller: http.NewResponseController(w)}
+			handled, _, err := p.filterHTML(plan, resp, out, false)
+			if handled {
+				if err != nil {
+					// Headers are on the wire: abort rather than end a
+					// truncated page cleanly (INT-02, INT-03).
+					logError("http/html-stream", err, clientIP, credID)
+					panic(http.ErrAbortHandler)
+				}
+				// Digests and the like describe the original representation.
+				dropRepresentationFields(resp.Trailer)
+				forwardTrailers()
+				logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
+				return
+			}
 		}
 	}
 
-	copyHeaders(w.Header(), resp.Header)
-	removeHopByHopHeaders(w.Header())
-	w.WriteHeader(resp.StatusCode)
+	writeResponseHeader(w, resp)
 	copyResponseBody(w, resp)
+	forwardTrailers()
 
 	logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
 }
@@ -204,12 +251,12 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	if r.ContentLength == 0 {
 		outReq.Body = http.NoBody
 	}
-	copyHeaders(outReq.Header, r.Header)
-	removeHopByHopHeaders(outReq.Header)
+	prepareOutboundHeaders(outReq.Header, r)
 
 	// Re-add the upgrade headers that were stripped as hop-by-hop
 	outReq.Header.Set("Connection", "Upgrade")
 	outReq.Header.Set("Upgrade", r.Header.Get("Upgrade"))
+	nominateTE(outReq.Header)
 
 	resp, err := p.transport.RoundTrip(outReq)
 	if err != nil {
@@ -221,10 +268,9 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		// Not a 101 — fall back to normal response handling
 		defer resp.Body.Close()
-		copyHeaders(w.Header(), resp.Header)
-		removeHopByHopHeaders(w.Header())
-		w.WriteHeader(resp.StatusCode)
+		writeResponseHeader(w, resp)
 		copyResponseBody(w, resp)
+		writeResponseTrailers(w, resp)
 		return
 	}
 
@@ -252,12 +298,49 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	defer clientConn.Close()
 
 	// Write the 101 response to the client
+	appendVia(resp.Header, resp.ProtoMajor, resp.ProtoMinor)
 	resp.Body = nil // don't write the body, just headers
 	resp.Write(clientConn)
 	clientBuf.Flush()
 
 	// Bidirectional copy between client and upstream
 	bidirectionalCopy(withBufferedData(clientConn, clientBuf.Reader), upstreamConn)
+}
+
+// revalidationRefetchEligible limits the 304 refetch to safe, bodiless
+// document navigations whose only preconditions are cache validators.
+// Ranges and state-protecting preconditions keep their exact semantics.
+func revalidationRefetchEligible(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+		return false
+	}
+	for _, name := range []string{"Range", "If-Range", "If-Match", "If-Unmodified-Since"} {
+		if _, ok := r.Header[name]; ok {
+			return false
+		}
+	}
+	if r.Header.Get("If-None-Match") == "" && r.Header.Get("If-Modified-Since") == "" {
+		return false
+	}
+	switch strings.ToLower(r.Header.Get("Sec-Fetch-Dest")) {
+	case "document", "iframe", "frame":
+		return true
+	case "":
+		return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+	}
+	return false
+}
+
+// unconditionalRequest repeats req once without cache validators, on ctx
+// so the first request's trace is not attached twice.
+func unconditionalRequest(req *http.Request, ctx context.Context) *http.Request {
+	again := req.Clone(ctx)
+	again.Header.Del("If-None-Match")
+	again.Header.Del("If-Modified-Since")
+	again.Body = http.NoBody
+	again.ContentLength = 0
+	again.Trailer = nil
+	return again
 }
 
 // matchContextFromRequest builds a MatchContext from the HTTP request.
@@ -304,8 +387,144 @@ func copyHeaders(dst, src http.Header) {
 	}
 }
 
+// removeHopByHopHeaders also removes the fields a Connection header names,
+// which belong to that one hop (RFC 9110 section 7.6.1).
 func removeHopByHopHeaders(h http.Header) {
+	for _, value := range h.Values("Connection") {
+		for _, name := range strings.Split(value, ",") {
+			if name = textproto.TrimString(name); name != "" {
+				h.Del(name)
+			}
+		}
+	}
 	for _, header := range hopByHopHeaders {
 		h.Del(header)
+	}
+}
+
+// viaPseudonym is the received-by part of ublproxy's Via entries. RFC 9110
+// section 7.6.3 allows a pseudonym; this one is deliberately generic so it
+// names no product, account, portal or machine (SEC-09).
+const viaPseudonym = "proxy"
+
+// appendVia adds this hop's entry after any existing chain, naming the
+// protocol version the message was received with ("1.1", "2").
+func appendVia(h http.Header, major, minor int) {
+	version := strconv.Itoa(major)
+	if major < 2 {
+		version += "." + strconv.Itoa(minor)
+	}
+	h.Add("Via", version+" "+viaPseudonym)
+}
+
+// prepareOutboundHeaders (INT-04) copies the client's end-to-end request headers and
+// adds nothing a direct request would not carry, apart from Via.
+func prepareOutboundHeaders(dst http.Header, r *http.Request) {
+	copyHeaders(dst, r.Header)
+	removeHopByHopHeaders(dst)
+	// TE is hop-by-hop, but "trailers" announces end-to-end support that
+	// gRPC and similar protocols depend on (as httputil.ReverseProxy does).
+	for _, value := range r.Header.Values("Te") {
+		for _, coding := range strings.Split(value, ",") {
+			if strings.EqualFold(textproto.TrimString(coding), "trailers") {
+				dst.Set("Te", "trailers")
+			}
+		}
+	}
+	// net/http sends its own product name when User-Agent is absent; an
+	// empty value tells it to send none, as the client did.
+	if _, ok := r.Header["User-Agent"]; !ok {
+		dst["User-Agent"] = []string{""}
+	}
+	appendVia(dst, r.ProtoMajor, r.ProtoMinor)
+}
+
+// withUpstreamTrace adapts req to the upstream connection once net/http has
+// chosen it, and relays interim responses such as 103 Early Hints, which RFC
+// 9110 section 15.2 requires a proxy to forward. 100 Continue and 101 are
+// left to net/http and the upgrade path.
+func withUpstreamTrace(req *http.Request, w http.ResponseWriter) *http.Request {
+	var h2 atomic.Bool
+	header := req.Header
+	trace := &httptrace.ClientTrace{
+		// GotConn runs before net/http writes the request. Only HTTP/1.1
+		// has a Connection header (RFC 9113 section 8.2.2 forbids it, and
+		// net/http's HTTP/2 client rejects it).
+		GotConn: func(info httptrace.GotConnInfo) {
+			tc, ok := info.Conn.(interface{ ConnectionState() tls.ConnectionState })
+			h2.Store(ok && tc.ConnectionState().NegotiatedProtocol == "h2")
+			if h2.Load() {
+				// Only the nomination can be here: prepareOutboundHeaders
+				// removed the client's Connection header.
+				header.Del("Connection")
+			} else {
+				nominateTE(header)
+			}
+		},
+		Got1xxResponse: func(code int, interim textproto.MIMEHeader) error {
+			if code == http.StatusContinue || code == http.StatusSwitchingProtocols {
+				return nil
+			}
+			h := w.Header()
+			copyHeaders(h, http.Header(interim))
+			removeHopByHopHeaders(h)
+			if h2.Load() {
+				appendVia(h, 2, 0)
+			} else {
+				appendVia(h, 1, 1)
+			}
+			w.WriteHeader(code)
+			// Interim headers must not leak into the final response.
+			clear(h)
+			return nil
+		},
+	}
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+}
+
+// nominateTE lists TE in Connection, as RFC 9110 section 10.1.4 requires of
+// an HTTP/1.1 sender of TE.
+func nominateTE(h http.Header) {
+	if h.Get("Te") == "" {
+		return
+	}
+	for _, value := range h.Values("Connection") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(textproto.TrimString(token), "TE") {
+				return
+			}
+		}
+	}
+	h.Add("Connection", "TE")
+}
+
+// writeResponseHeader forwards an upstream response's header section (INT-04).
+func writeResponseHeader(w http.ResponseWriter, resp *http.Response) {
+	h := w.Header()
+	copyHeaders(h, resp.Header)
+	removeHopByHopHeaders(h)
+	// Without this, net/http would sniff a Content-Type the origin chose
+	// not to send, overriding its nosniff intent.
+	if _, ok := resp.Header["Content-Type"]; !ok {
+		h["Content-Type"] = nil
+	}
+	if len(resp.Trailer) > 0 {
+		// As for requests: a known length would make an HTTP/1.1 client
+		// connection unable to carry the trailers.
+		h.Del("Content-Length")
+		names := make([]string, 0, len(resp.Trailer))
+		for name := range resp.Trailer {
+			names = append(names, name)
+		}
+		h.Set("Trailer", strings.Join(names, ", "))
+	}
+	appendVia(h, resp.ProtoMajor, resp.ProtoMinor)
+	w.WriteHeader(resp.StatusCode)
+}
+
+// writeResponseTrailers copies trailers once the body has been read.
+func writeResponseTrailers(w http.ResponseWriter, resp *http.Response) {
+	for name, values := range resp.Trailer {
+		w.Header()[http.TrailerPrefix+name] = values
 	}
 }

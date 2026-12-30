@@ -1,8 +1,8 @@
 package blocklist
 
 import (
+	"slices"
 	"strings"
-	"sync"
 )
 
 // ElementHiding holds the CSS for hiding ad elements on a specific domain.
@@ -204,13 +204,12 @@ func (r *ElementHideRule) appliesTo(domain string) bool {
 	return true
 }
 
-// elemHideIndex provides fast lookup for element hiding exception rules
-// by selector, and caches computed element hiding data per domain.
+// elemHideIndex provides lookup of element hiding exception rules by
+// selector. It is built from rules alone; nothing about looked-up sites is
+// kept (see elemHideSites).
 type elemHideIndex struct {
 	// exceptions maps CSS selector -> list of exception rules for that selector
 	exceptions map[string][]*ElementHideRule
-	// cache stores computed ElementHiding per domain (immutable after RuleSet loading)
-	cache sync.Map
 }
 
 func newElemHideIndex() *elemHideIndex {
@@ -236,41 +235,206 @@ func (idx *elemHideIndex) isExcepted(selector, domain string) bool {
 	return false
 }
 
-// ElementHidingForDomain returns the element hiding CSS for the given domain.
-// All applicable selectors are combined into a single display:none stylesheet.
-// Results are cached. Safe to call on a nil receiver (returns nil).
+// siteKeys finds the rules that may apply on a site: by each domain a rule
+// includes, or by the label sequence of an entity pattern (google.*). Rules
+// with no include (exclude-only ones) may apply anywhere and are checked on
+// every lookup. A lookup returns candidates in rule order; appliesTo then
+// decides exactly, so the keys only need to find every rule that might
+// apply. Built from rules alone, never from looked-up sites.
+type siteKeys struct {
+	byDomain map[string][]int32
+	byEntity map[string][]int32
+	anywhere []int32
+}
+
+func (k *siteKeys) add(rule *ElementHideRule, pos int32) {
+	if len(rule.IncludeDomains) == 0 {
+		k.anywhere = append(k.anywhere, pos)
+		return
+	}
+	for _, d := range rule.IncludeDomains {
+		if entity, ok := strings.CutSuffix(d, ".*"); ok {
+			k.byEntity[entity] = appendOnce(k.byEntity[entity], pos)
+		} else {
+			k.byDomain[d] = appendOnce(k.byDomain[d], pos)
+		}
+	}
+}
+
+func appendOnce(list []int32, pos int32) []int32 {
+	if n := len(list); n > 0 && list[n-1] == pos {
+		return list
+	}
+	return append(list, pos)
+}
+
+// candidates returns, in rule order and once each, the rules keyed for
+// domain. domain matches target when it is target or ends in "."+target,
+// so the targets to look up are domain and each suffix after a dot. It
+// matches entity E when it starts with E+"." or contains "."+E+".", so the
+// entities are the substrings that start at 0 or after a dot and end
+// before a dot (domainMatchesOrIsSubdomain, domainMatchesEntity).
+func (k *siteKeys) candidates(domain string) []int32 {
+	var lists [][]int32
+	if l := k.byDomain[domain]; l != nil {
+		lists = append(lists, l)
+	}
+	for i := 0; i < len(domain); i++ {
+		if domain[i] != '.' {
+			continue
+		}
+		if l := k.byDomain[domain[i+1:]]; l != nil {
+			lists = append(lists, l)
+		}
+	}
+	if len(k.byEntity) > 0 {
+		for start := 0; start <= len(domain); start++ {
+			if start > 0 && domain[start-1] != '.' {
+				continue
+			}
+			for end := start; end < len(domain); end++ {
+				if domain[end] != '.' {
+					continue
+				}
+				if l := k.byEntity[domain[start:end]]; l != nil {
+					lists = append(lists, l)
+				}
+			}
+		}
+	}
+	if len(k.anywhere) > 0 {
+		lists = append(lists, k.anywhere)
+	}
+	switch len(lists) {
+	case 0:
+		return nil
+	case 1:
+		return lists[0]
+	}
+	var out []int32
+	for _, l := range lists {
+		out = append(out, l...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// elemHideSites keys a rule set's domain-scoped hiding rules and its
+// exceptions by site. Positions index rs.elemHideRules.
+type elemHideSites struct {
+	scoped, exceptions siteKeys
+	hiding             bool // some rule hides something
+}
+
+func (rs *RuleSet) buildElemHideSites() *elemHideSites {
+	newKeys := func() siteKeys {
+		return siteKeys{byDomain: map[string][]int32{}, byEntity: map[string][]int32{}}
+	}
+	sites := &elemHideSites{scoped: newKeys(), exceptions: newKeys()}
+	for i, rule := range rs.elemHideRules {
+		switch {
+		case rule.Exception:
+			sites.exceptions.add(rule, int32(i))
+		case len(rule.IncludeDomains) > 0 || len(rule.ExcludeDomains) > 0:
+			sites.hiding = true
+			sites.scoped.add(rule, int32(i))
+		default:
+			sites.hiding = true
+		}
+	}
+	return sites
+}
+
+// PrepareElementHiding builds the rule set's site lookups now, rather than
+// on its first lookup. Call it before publishing the rule set.
+func (rs *RuleSet) PrepareElementHiding() {
+	rs.elemHideSites()
+}
+
+func (rs *RuleSet) elemHideSites() *elemHideSites {
+	if sites := rs.elemSites.Load(); sites != nil {
+		return sites
+	}
+	rs.elemSitesMu.Lock()
+	defer rs.elemSitesMu.Unlock()
+	if sites := rs.elemSites.Load(); sites != nil {
+		return sites
+	}
+	sites := rs.buildElemHideSites()
+	rs.elemSites.Store(sites)
+	return sites
+}
+
+// HasElementHiding reports whether some rule hides something. Safe to call
+// on a nil receiver.
+func (rs *RuleSet) HasElementHiding() bool {
+	return rs != nil && rs.elemHideSites().hiding
+}
+
+// SiteElementHiding is what a rule set's element hiding does on one site,
+// selected for that lookup only.
+type SiteElementHiding struct {
+	// Specific are the selectors of domain-scoped rules that apply on the
+	// site and are not excepted there, in rule order, duplicates included.
+	// The rule set's generic selectors (GenericElementHideSelectors) apply
+	// too, less Excepted.
+	Specific []string
+	// Excepted are the distinct selectors a #@# rule excepts on the site.
+	Excepted []string
+}
+
+// ElementHidingForSite selects the rule set's element hiding for domain
+// from its site lookups. Nothing about the site is kept. Safe to call on a
+// nil receiver.
+func (rs *RuleSet) ElementHidingForSite(domain string) SiteElementHiding {
+	var site SiteElementHiding
+	if rs == nil {
+		return site
+	}
+	domain = strings.ToLower(domain)
+	sites := rs.elemHideSites()
+	var excepted map[string]bool
+	for _, pos := range sites.exceptions.candidates(domain) {
+		rule := rs.elemHideRules[pos]
+		if !excepted[rule.Selector] && rule.appliesTo(domain) {
+			if excepted == nil {
+				excepted = map[string]bool{}
+			}
+			excepted[rule.Selector] = true
+			site.Excepted = append(site.Excepted, rule.Selector)
+		}
+	}
+	for _, pos := range sites.scoped.candidates(domain) {
+		rule := rs.elemHideRules[pos]
+		if rule.appliesTo(domain) && !excepted[rule.Selector] {
+			site.Specific = append(site.Specific, rule.Selector)
+		}
+	}
+	return site
+}
+
+// ElementHidingForDomain returns the element hiding CSS for the given
+// domain: the generic selectors and the site's specific ones, less
+// excepted selectors, combined into one display:none stylesheet. It builds
+// all of that for each call and keeps none of it, so the response path
+// uses ElementHidingForSite instead. Safe to call on a nil receiver
+// (returns nil).
 func (rs *RuleSet) ElementHidingForDomain(domain string) *ElementHiding {
 	if rs == nil || rs.elemHideIdx == nil {
 		return nil
 	}
-
-	domain = strings.ToLower(domain)
-
-	if cached, ok := rs.elemHideIdx.cache.Load(domain); ok {
-		return cached.(*ElementHiding)
+	site := rs.ElementHidingForSite(domain)
+	excepted := make(map[string]bool, len(site.Excepted))
+	for _, sel := range site.Excepted {
+		excepted[sel] = true
 	}
-
-	eh := rs.computeElementHiding(domain)
-	rs.elemHideIdx.cache.Store(domain, eh)
-	return eh
-}
-
-func (rs *RuleSet) computeElementHiding(domain string) *ElementHiding {
-	var genericSels, specificSels []string
-
-	for _, rule := range rs.elemHideRules {
-		if rule.Exception || !rule.appliesTo(domain) {
-			continue
-		}
-		if rs.elemHideIdx.isExcepted(rule.Selector, domain) {
-			continue
-		}
-		if len(rule.IncludeDomains) == 0 && len(rule.ExcludeDomains) == 0 {
-			genericSels = append(genericSels, rule.Selector)
-		} else {
-			specificSels = append(specificSels, rule.Selector)
+	var genericSels []string
+	for _, sel := range rs.GenericElementHideSelectors() {
+		if !excepted[sel] {
+			genericSels = append(genericSels, sel)
 		}
 	}
+	specificSels := site.Specific
 
 	allSels := make([]string, 0, len(genericSels)+len(specificSels))
 	allSels = append(allSels, genericSels...)
@@ -334,4 +498,38 @@ func (rs *RuleSet) ScriptletsForDomainWithExceptions(domain string, overrides *R
 	}
 
 	return result
+}
+
+// Derived returns data a caller derives from the rule set, built by build on
+// the first call and shared by every later one, so it lives exactly as long
+// as the rule set. The rule set must not change once it is in use: unlike
+// the site lookups, derived data is not rebuilt after AddLine. One caller
+// (the HTML filter) owns the slot; build must not keep request or browsing
+// state.
+func (rs *RuleSet) Derived(build func(*RuleSet) any) any {
+	rs.derivedOnce.Do(func() { rs.derived = build(rs) })
+	return rs.derived
+}
+
+// GenericElementHideSelectors returns the selectors of hiding rules with no
+// domain constraint, in rule order, before any exception: the generic part
+// of every domain's ElementHiding, which then drops the selectors
+// ElementHideExceptionSelectors names for that domain.
+func (rs *RuleSet) GenericElementHideSelectors() []string {
+	if rs == nil {
+		return nil
+	}
+	var sels []string
+	for _, rule := range rs.elemHideRules {
+		if !rule.Exception && len(rule.IncludeDomains) == 0 && len(rule.ExcludeDomains) == 0 {
+			sels = append(sels, rule.Selector)
+		}
+	}
+	return sels
+}
+
+// ElementHideExceptionSelectors returns the distinct selectors with a #@#
+// exception that applies on domain (IsElementHideExcepted for each).
+func (rs *RuleSet) ElementHideExceptionSelectors(domain string) []string {
+	return rs.ElementHidingForSite(domain).Excepted
 }

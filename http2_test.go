@@ -23,12 +23,13 @@ import (
 // Exercise the real CONNECT and transparent listener paths. Only routing and
 // trust roots are replaced; protocol negotiation uses the production defaults.
 type interceptedEnv struct {
-	proxy   *proxyHandler
-	address string
-	mode    string
-	roots   *x509.CertPool
-	cancel  context.CancelFunc
-	done    <-chan struct{}
+	proxy    *proxyHandler
+	upstream *httptest.Server
+	address  string
+	mode     string
+	roots    *x509.CertPool
+	cancel   context.CancelFunc
+	done     <-chan struct{}
 }
 
 func startInterceptedEnv(t *testing.T, mode string, upstreamH2 bool, handler http.Handler, rules *blocklist.RuleSet) *interceptedEnv {
@@ -53,7 +54,7 @@ func startInterceptedEnv(t *testing.T, mode string, upstreamH2 bool, handler htt
 	t.Cleanup(p.transport.CloseIdleConnections)
 	roots = x509.NewCertPool()
 	roots.AddCert(cert)
-	env := &interceptedEnv{proxy: p, roots: roots, mode: mode}
+	env := &interceptedEnv{proxy: p, upstream: upstream, roots: roots, mode: mode}
 	if mode == "connect" {
 		server := httptest.NewServer(p)
 		env.address = server.Listener.Addr().String()
