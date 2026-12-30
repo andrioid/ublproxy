@@ -1,0 +1,100 @@
+---
+// SITE-01: render the two plain-text Markdown tables from the root README.
+import readme from '../../../README.md?raw';
+
+const comparison = readme.replaceAll('\r\n', '\n').split('## How we compare\n')[1].split('\n## ')[0];
+const [matrix, guide] = comparison.trim().split(/\n\s*\n/).filter(block => block.startsWith('|'))
+  .map(block => block.trim().split('\n').filter((_, i) => i !== 1)
+    .map(row => row.slice(1, -1).split('|').map(cell => cell.trim().replaceAll('**', ''))));
+
+const [[feature, ...products], approach, ...features] = matrix;
+const groups: { title: string; rows: string[][] }[] = [];
+for (const row of features) {
+  if (!row[1]) groups.push({ title: row[0], rows: [] });
+  else groups.at(-1)!.rows.push(row);
+}
+const [guideHeader, ...choices] = guide;
+const links = [
+  '#install', 'https://github.com/Barre/privaxy', 'https://github.com/gorhill/uBlock',
+  'https://brave.com/shields/', 'https://pi-hole.net/', 'https://github.com/AdguardTeam/AdGuardHome',
+];
+---
+<div class="comparison-tools">
+  <label hidden>Compare ublproxy with
+    <select aria-controls="blocker-matrix">
+      {products.slice(1).map((name, i) => <option value={i + 1} selected={name === 'uBlock Origin'}>{name}</option>)}
+      <option value="all">All products</option>
+    </select>
+  </label>
+  <p><span class="supported">✓</span> Supported &nbsp; — Outside scope</p>
+</div>
+<div class="matrix-scroll" role="region" aria-label="Ad blocker features" tabindex="0">
+  <table id="blocker-matrix" aria-label="Ad blocker comparison">
+    <thead>
+      <tr>
+        <th scope="col">{feature}</th>
+        {products.map((name, i) => <th scope="col" data-product={i}>{name}</th>)}
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">{approach[0]}</th>
+        {approach.slice(1).map((value, i) => <td data-product={i}>{value}</td>)}
+      </tr>
+    </tbody>
+    {groups.map(group => (
+      <tbody>
+        <tr><th scope="rowgroup" colspan={matrix[0].length}><span>{group.title}</span></th></tr>
+        {group.rows.map(([label, ...values]) => (
+          <tr>
+            <th scope="row">{label}</th>
+            {values.map((value, i) => (
+              <td data-product={i} class:list={{supported: value === '✓', limited: ['Partial', 'DNS', 'If compatible', 'Built-in lists'].includes(value)}}>
+                {value === '✓' || value === '—'
+                  ? <span role="img" aria-label={value === '✓' ? 'Supported' : 'Outside scope'}>{value}</span>
+                  : value}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    ))}
+  </table>
+</div>
+<p class="comparison-note">DNS blocks hostnames only. Apps and TVs need proxy support for full filtering.</p>
+
+<h3 id="product-guide">Which one fits?</h3>
+<table class="choice-guide" aria-labelledby="product-guide">
+  <thead><tr>{guideHeader.map(name => <th scope="col">{name}</th>)}</tr></thead>
+  <tbody>
+    {choices.map(([name, description], i) => (
+      <tr><th scope="row"><a href={links[i]}>{name}</a></th><td>{description}</td></tr>
+    ))}
+  </tbody>
+</table>
+<p class="comparison-note">
+  Full uBlock Origin and desktop Brave Shields. Devices on one IP share a ublproxy session.{" "}
+  <a href="https://github.com/andrioid/ublproxy#how-we-compare">Limits and sources</a>
+</p>
+
+<script>
+  // With JS disabled, every column remains accessible by scrolling.
+  const table = document.querySelector<HTMLTableElement>('#blocker-matrix')!;
+  const select = document.querySelector<HTMLSelectElement>('.comparison-tools select')!;
+  const compact = matchMedia('(max-width: 62rem)');
+  function compare() {
+    const pair = compact.matches && select.value !== 'all';
+    select.parentElement!.hidden = !compact.matches;
+    table.classList.toggle('pair', pair);
+    table.parentElement!.tabIndex = compact.matches && !pair ? 0 : -1;
+    for (const cell of table.querySelectorAll<HTMLTableCellElement>('[data-product]')) {
+      cell.hidden = pair && cell.dataset.product !== '0' && cell.dataset.product !== select.value;
+    }
+    for (const heading of table.querySelectorAll<HTMLTableCellElement>('[scope="rowgroup"]')) {
+      heading.colSpan = pair ? 3 : table.rows[0].cells.length;
+    }
+  }
+  select.addEventListener('change', compare);
+  compact.addEventListener('change', compare);
+  compare();
+</script>

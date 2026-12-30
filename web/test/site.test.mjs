@@ -79,20 +79,43 @@ test('homepage and share image use licensed local weights 400–700', () => {
   assert.match(read('dist/fonts/OFL.txt'), /SIL OPEN FONT LICENSE/);
 });
 
-// SITE-01: both entry points must cover each requested alternative and tradeoffs.
-test('README and homepage compare the original, fork and addon approach', () => {
-  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
-  for (const content of [read('dist/index.html'), readme]) {
-    for (const project of ['Barre/privaxy', 'joshrmcdaniel/privaxy', 'mitmproxy']) {
-      assert.ok(content.includes(project), project);
-    }
-    for (const tradeoff of ['pinning', 'IP', 'addons']) assert.ok(content.includes(tradeoff), tradeoff);
+// SITE-01: compare the text visitors see on GitHub and on the deployed site.
+test('six ad blockers share a compact matrix and choice guide', () => {
+  const html = read('dist/index.html').match(/<section [^>]*id="comparison"[^>]*>([\s\S]*?)<\/section>/)[1];
+  const md = read('../README.md').replaceAll('\r\n', '\n').split('## How we compare\n')[1]?.split('\n## ')[0];
+  assert.ok(md, 'README comparison');
+  const products = ['ublproxy', 'Privaxy', 'uBlock Origin', 'Brave Shields', 'Pi-hole', 'AdGuard Home'];
+  const tables = [...html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/g)].map(([, table]) =>
+    [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(([, tr]) =>
+      [...tr.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, cell]) =>
+        cell.replace(/<[^>]+>/g, '').trim())));
+  assert.equal(tables.length, 2);
+  const [matrix, guide] = tables;
+  assert.deepEqual(matrix[0].slice(1), products);
+  assert.deepEqual(guide.slice(1).map(row => row[0]), products);
+  assert.deepEqual(matrix.filter(r => r.length === 1).flat(), ['Filtering', 'Coverage', 'Management', 'Trade-offs']);
+  for (const row of matrix) {
+    if (row.length === 1) continue;
+    assert.equal(row.length, 7);
+    assert.ok(row[0].split(/\s+/).length <= 4);
+    for (const value of row.slice(1)) assert.ok(value && value.split(/\s+/).length <= 3, value);
+  }
+  const rows = md.split('\n').filter(line => /^\|/.test(line) && !/^\|[ :|-]+$/.test(line))
+    .map(line => line.slice(1, -1).split('|').map(cell =>
+      cell.trim().replaceAll('**', '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')).filter(Boolean));
+  assert.deepEqual([...matrix, ...guide], rows);
+  assert.doesNotMatch(html.split('</table>')[0], /<a /, 'no links hidden behind the frozen feature column');
+  assert.match(html, /scope="rowgroup"/);
+  assert.match(html, /scope="row"/);
+  for (const content of [html, md]) {
+    for (const term of ['URL paths', 'Personal rules', 'CA required', 'DNS', 'HTTPS']) assert.ok(content.includes(term), term);
   }
 });
 
 test('Pages builds the static artifact and checks PRs without deploying them', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/pages.yml', import.meta.url), 'utf8');
   assert.match(workflow, /pull_request:/);
+  assert.equal(workflow.match(/paths: \[README\.md,/g)?.length, 2, 'README edits trigger Pages checks and builds');
   assert.match(workflow, /npm ci/);
   assert.match(workflow, /npm test/);
   assert.match(workflow, /path: web\/dist/);

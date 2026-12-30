@@ -152,48 +152,56 @@ ublproxy intercepts HTTPS over TCP; HTTP/2 also runs over TCP, so the HTTP versi
 
 **Local evidence vs. general guidance:** In a local single-host Chromium 157 test on Linux (fresh profile, self-signed origin advertising HTTP/3), direct browsing caused Chromium to send QUIC UDP packets only when the test certificate's public key was explicitly trusted; with an explicit proxy (HTTP or HTTPS to the proxy) configured, the same HTTPS origin was reached via TCP CONNECT and no QUIC UDP packets arrived at the origin. That is evidence for that test setup only, not a guarantee for other browsers, platforms, apps, or networks; normal browser CA trust for QUIC and other clients were not verified. General guidance is based on HTTP/3 using UDP and [RFC 9114](https://www.rfc-editor.org/rfc/rfc9114.html)'s expectation that clients attempt TCP-based HTTP when QUIC/UDP fails, together with the IPv4/IPv6 scope of the firewall examples in [QUICK_START.md](QUICK_START.md#http3-and-quic).
 
-## Comparison with DNS-based blockers
+## How we compare
 
-Solutions like [Pi-hole](https://pi-hole.net/) and [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) block ads at the DNS level by resolving ad-serving domains to a sinkhole address. ublproxy takes a different approach — it operates as an HTTPS proxy, intercepting and modifying traffic at the HTTP layer.
+| Feature | **ublproxy** | Privaxy | uBlock Origin | Brave Shields | Pi-hole | AdGuard Home |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Approach | Proxy + DNS | Proxy | Extension | Browser | DNS | DNS |
+| **Filtering** | | | | | | |
+| Domain blocking | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| URL paths | ✓ | ✓ | ✓ | ✓ | — | — |
+| Cosmetic filtering | ✓ | ✓ | ✓ | ✓ | — | — |
+| Scriptlets | ✓ | ✓ | ✓ | ✓ | — | — |
+| Custom lists | ✓ | Built-in lists | ✓ | ✓ | ✓ | ✓ |
+| **Coverage** | | | | | | |
+| Network-wide | ✓ | ✓ | — | — | ✓ | ✓ |
+| Other mobile apps | Partial | Partial | — | — | DNS | DNS |
+| Smart TVs | DNS | If compatible | — | — | DNS | DNS |
+| **Management** | | | | | | |
+| Central management | ✓ | ✓ | — | — | ✓ | ✓ |
+| Personal rules | Passkey | Shared | Per profile | Per profile | Groups | Clients |
+| Shared rules | ✓ | ✓ | — | — | ✓ | ✓ |
+| **Trade-offs** | | | | | | |
+| Runs a server | Yes | Yes | No | No | Yes | Yes |
+| CA required | HTTPS only | HTTPS only | No | No | No | No |
+| Fingerprint randomization | — | — | — | ✓ | — | — |
 
-### Advantages
+✓ Supported · — Outside scope · DNS blocks hostnames only.
 
-- **URL-path blocking**: DNS blockers can only block entire hostnames. ublproxy can block specific paths (e.g. `/ads/banner.js`) while allowing legitimate content from the same domain.
-- **Cosmetic filtering**: HTML responses are modified before reaching the browser — blocked resource elements are stripped and CSS is injected to hide ad containers. DNS blockers leave empty ad placeholders.
-- **Comprehensive filter syntax**: Supports Adblock Plus syntax and uBlock Origin extensions — network patterns, content-type options, `$redirect`, `$removeparam`, `$csp`, scriptlet injection (`##+js()`), element hiding, and pre-parsing directives. Not just domain lists.
-- **Resilient to anti-adblock**: Works against scripts that detect DNS-level blocking or missing ad resources, since responses are modified at the content level.
-- **Personal HTTP-layer rules**: DNS blockers can offer client/group policies; ublproxy users authenticate with passkeys and maintain personal rules and subscriptions layered on top of server-wide lists.
+Full uBlock Origin and desktop Brave Shields. Privaxy supports custom rules.
 
-### Disadvantages
+### Which one fits?
 
-- **CA certificate required**: Every device must trust the proxy's CA certificate. This adds setup friction and has security implications — the proxy can decrypt all HTTPS traffic.
-- **Certificate-pinned apps**: Some apps (banking, security) use certificate pinning and will reject the proxy's MITM certificates. When an app rejects the certificate, the proxy automatically switches that device to passthrough for that host for an hour. The first connection fails, and the app's next attempt works. Apps that drop the connection without a TLS alert need three failures within 10 minutes, or just one within 24 hours of the last switch to passthrough, unless an intercepted connection to that host has succeeded since passthrough ended. Devices are told apart by IP address. While passthrough is active, nothing on that device is filtered for that host. Apps that check the certificate after the handshake aren't detected. You can also manually add passthrough rules (`@@||domain^`).
-- **Interception is observable**: An intercepted connection uses ublproxy's own TLS and HTTP implementation towards the site, so its TLS handshake, HTTP/2 settings and header order and capitalisation differ from the device's browser. Some bot protection may reject such traffic even when URLs and header values are unchanged. ublproxy does not imitate browser fingerprints. For an affected site, the existing remedy is a passthrough rule (`@@||domain^`), at the cost of filtering on that host. See [What decides whether a connection is decrypted](QUICK_START.md#what-decides-whether-a-connection-is-decrypted).
-- **Higher resource usage**: Decrypting, inspecting, and re-encrypting every HTTPS connection is more resource-intensive than responding to DNS queries.
-- **More complex setup**: Requires proxy configuration (PAC files or transparent mode with firewall rules) on top of CA certificate installation, compared to just changing a DNS server address.
-- **TCP-based HTTP(S) only**: ublproxy does not intercept non-HTTP traffic or HTTP/3 over QUIC — see [HTTP/3 and QUIC](#http3-and-quic). DNS blockers can block fresh hostname lookups for any protocol, provided clients use their resolver and respect its answers; they do not inspect arbitrary TCP/UDP traffic.
-- **Proxy-unaware apps**: Apps that ignore system proxy settings—or send QUIC/UDP directly—won't be filtered unless transparent mode with firewall rules is configured.
+| Product | Best for |
+|:---|:---|
+| **ublproxy** | Household filtering with personal rules |
+| Privaxy | Self-hosted proxy filtering |
+| uBlock Origin | Fine-grained browser filtering |
+| Brave Shields | Built-in browser privacy |
+| Pi-hole | Network-wide DNS blocking |
+| AdGuard Home | Per-device DNS settings |
 
-### Complementary use
+**Setup.** The proxy server can run on your device. HTTPS filtering requires trusting the proxy's certificate authority (CA) and lets it read traffic. Protect the CA key and use consenting devices only.
 
-These approaches aren't mutually exclusive. A DNS blocker can handle the bulk of known ad domains cheaply, while ublproxy handles the cases DNS blocking can't reach — same-origin ads, cosmetic filtering, and URL-path-specific rules.
+**Coverage.** Apps may bypass proxy settings or reject the certificate. Sites can detect interception. [Passthrough](QUICK_START.md#what-decides-whether-a-connection-is-decrypted) skips filtering for that host. DNS only covers lookups sent to the resolver.
 
-ublproxy also includes a built-in DNS resolver (`--dns-port`, disabled when `0`) that answers fresh queries for blocked hostnames with `0.0.0.0` (A), `::` (AAAA), or an empty authoritative answer for other query types. This provides host-level blocking for fresh lookups without needing a separate DNS blocker; cached answers and clients not using the resolver are not covered, and URL-path blocking, cosmetic filtering, and scriptlet injection still require the proxy.
+**Personal rules.** ublproxy sessions follow client IP. Shared addresses share a session. [Filter syntax](ADBLOCK_SYNTAX.md) covers a subset of uBlock Origin.
 
-## Comparison with other filtering proxies
+[Sources and scope](web/README.md#comparison-evidence-and-limits) · [Original Privaxy](https://github.com/Barre/privaxy) · [uBlock Origin](https://github.com/gorhill/uBlock) · [Brave Shields](https://brave.com/shields/) · [Pi-hole](https://pi-hole.net/) · [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome)
 
-For a home network, first decide whether you want a ready-made ad blocker or a toolkit for writing your own traffic policy. ublproxy was inspired by the original Privaxy, with a focus on opt-in network-wide privacy rather than policing other people's traffic.
+### Related projects
 
-| Project | Filtering and operation | Home-network tradeoff |
-|---|---|---|
-| **ublproxy** | ABP rules, selected uBO extensions, CSS injection and 11 scriptlets; passkey users with personal rules/subscriptions; explicit proxy, transparent mode and a DNS fallback. | Integrated household setup, but not full uBO compatibility. Sessions follow client IP, so shared addresses share a session slot. See the limitations above and [filter support matrix](ADBLOCK_SYNTAX.md). |
-| **[Original Privaxy](https://github.com/Barre/privaxy)** | Ready-made ABP filtering, uBO-style scriptlets and redirects, custom filters, automatic list updates and a live request UI. | Its documented localhost setup suits one machine; upstream also describes running on a server. Host exclusions address incompatible sites. A household passkey/personal-rule model is not documented. It already offers content filtering, not just hostname blocking. |
-| **[joshrmcdaniel/privaxy](https://github.com/joshrmcdaniel/privaxy)** | The linked fork documents LAN deployment, PAC generation, authenticated settings, include/exclude hosts, filter-list discovery, and opt-in persistent statistics with privacy/retention controls. | A server-friendly alternative if those controls matter more to you. The documented shared UI account differs from per-user filtering; pinning requires exclusions. Its README explicitly notes uBO syntax gaps, so list support does not guarantee browser-extension parity. |
-| **[mitmproxy with addons](https://docs.mitmproxy.org/stable/addons/overview/)** | Programmable request/response hooks, traffic inspection and replay, with [regular, transparent, WireGuard and other capture modes](https://docs.mitmproxy.org/stable/concepts/modes/). Built-in [blocking and body modification](https://docs.mitmproxy.org/stable/overview/features/) provide useful primitives. | A strong choice for custom policy and debugging. Its built-in flow-filter block list is not an ABP/uBO subscription engine. List parsing/updating, cosmetic rules, scriptlets and household policies depend on the addons you select or maintain; review each addon's compatibility and security separately. |
-
-All these HTTPS-inspecting setups require clients to trust a CA, expose decrypted content to the proxy, and can hit certificate pinning. Protect the CA key, use consenting devices, and exempt sensitive or incompatible hosts. Passthrough means no filtering for that traffic. Proxy settings alone do not catch apps that ignore them; transparent routing or another capture mode adds network administration work. DNS blocking remains useful for devices without CA support and for cheap hostname-level coverage; it cannot perform path blocking or inject page content. DNS policy only applies when clients use that resolver. [Pi-hole](https://docs.pi-hole.net/group_management/) and [AdGuard Home](https://adguard-dns.io/kb/adguard-home/clients/) also offer client/group policies, so per-device DNS policy is not unique to ublproxy.
-
-Sources checked **27 December 2026**: [original Privaxy README at 5dad688](https://github.com/Barre/privaxy/blob/5dad688538bc7397d71d1c9cfd9d9d53bcf68032/README.md), [linked fork README at d330230](https://github.com/joshrmcdaniel/privaxy/blob/d330230d40658b738b72ccd8048daf8af25a0b0b/README.md), and mitmproxy's upstream docs linked above. These are documented capabilities, not a head-to-head test or a claim that one project is more maintained, faster or safer. Benchmark your own devices and lists before choosing on performance.
+The [Privaxy fork](https://github.com/joshrmcdaniel/privaxy) adds LAN setup and statistics controls. [mitmproxy](https://docs.mitmproxy.org/stable/addons/overview/) offers programmable traffic inspection and replay.
 
 ## References
 
