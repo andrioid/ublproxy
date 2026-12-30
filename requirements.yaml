@@ -7,6 +7,7 @@
 goals:
   - people on a network get privacy and ad blocking.
   - blocking is best effort and never comes at the cost of breaking clients.
+  - improve the perceived performance of browsing.
 
 non_goals:
   - never a tool for policing a network.
