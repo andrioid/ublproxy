@@ -62,6 +62,8 @@ try {
       await page.goto('https://example.com/', {waitUntil: 'load'});
       // The page's load handler inserts delayed content and then sets this.
       if (fx.delayed) await page.waitForFunction(() => document.documentElement.dataset.delayed === 'done');
+      // #61: the page's hydration check ran and found its server DOM intact.
+      if (fx.hydrate && await page.evaluate(() => document.documentElement.dataset.hydrated) !== 'done') fail(id, 'page did not hydrate');
       const r = {profile, fixture: fx.name, probes: {}, limitedControls: {}};
 
       for (const p of fx.probes) {

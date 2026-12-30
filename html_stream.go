@@ -38,13 +38,23 @@ import (
 //     preservation, filtering or the response.
 //
 // CSS for simple generic .class/#id selectors that match before commit goes before
-// </head>, as before. A selector that first matches after the head was sent
-// gets its own <style> just before the first element that carries its class
-// or id, so the element is hidden before it renders. Inside SVG or MathML
-// that style waits until the foreign element closes, and inside <template>
-// until the template closes: template content is inert, so CSS there would
-// hide nothing, though a match there still counts because script may clone
-// it into the page. Head content is never placed inside a template.
+// </head>, as before. Selectors that first match after the head was sent
+// share one <style> at the end of the body (#61): just before the first
+// </body> or </html> outside <template>, SVG and MathML, or at the end of the
+// page. On two captured React pages (#61), a <style> inside the rendered tree
+// caused hydration errors and the same CSS at the end of the body did not;
+// that is evidence for those pages, not a guarantee for every framework or
+// version. The cost: an element matched late renders until the end of the
+// body arrives, so on a slow or long-streaming page a late generic ad can
+// show and shift the layout for that long. Site CSS is in the head from the
+// start and is unaffected. The style lands inside any element the page leaves
+// open before </body> (an omitted </p>, say), and it becomes the body's last
+// child, so site CSS or script relying on body > :last-child sees it. A page
+// that ends inside markup (an unclosed textarea, script, comment, tag,
+// template or SVG) gets no CSS or head content at its end, since appended
+// markup would not become an element there. A match inside a <template>
+// still counts, because script may clone it into the page. Head content is
+// never placed inside a template.
 //
 // Memory (#46 decision): a held page costs its wire bytes (for exact replay)
 // plus its filtered output, so residual memory grows with the size of
@@ -553,6 +563,8 @@ type htmlFilter struct {
 	foreignDepth  int
 	templateDepth int
 	skip          string // a stripped element whose content is still to skip
+	rawText       string // an open element whose content the tokenizer reads as text
+	openEnd       bool   // the last token is a tag, comment or doctype cut off by the end
 	raw           []byte // the current tag, copied before attributes are read
 	hidden        int
 	stripped      int
@@ -729,8 +741,8 @@ func (f *htmlFilter) allowNonceInHeldMeta() {
 	f.metaSpans = nil
 }
 
-// emitPending places CSS for late matches before the current element.
-func (f *htmlFilter) emitPending() {
+// emitTail places CSS for late matches at the end of the body (#61).
+func (f *htmlFilter) emitTail() {
 	if f.committed && f.headPlaced && f.foreignDepth == 0 && f.templateDepth == 0 && len(f.pending) > 0 {
 		f.out.WriteString(f.styleTag(f.pending))
 		f.pending = nil
@@ -738,12 +750,46 @@ func (f *htmlFilter) emitPending() {
 }
 
 func (f *htmlFilter) finish() {
+	if !f.safeAtEnd() {
+		// Anything appended here would be text, a comment, an attribute,
+		// inert template content or foreign content rather than a new
+		// element, and closing what the page left open would change its
+		// markup. So nothing is injected, and nothing is counted as hidden.
+		if !f.headDone || len(f.pending) > 0 {
+			slog.Debug("elemhide/skip", "reason", "page ends inside markup", "host", f.plan.host)
+		}
+		f.headDone, f.headPlaced, f.pending = true, true, nil
+		return
+	}
 	f.headPoint()
 	f.placeHead()
 	if len(f.pending) > 0 {
 		f.out.WriteString(f.styleTag(f.pending))
 		f.pending = nil
 	}
+}
+
+// safeAtEnd reports whether markup appended at the end of the page would be
+// parsed as new elements in the body.
+func (f *htmlFilter) safeAtEnd() bool {
+	return f.rawText == "" && f.foreignDepth == 0 && f.templateDepth == 0 && !f.openEnd
+}
+
+// rawTextTags are the elements whose content the tokenizer, like a browser
+// with scripting enabled, reads as text up to their own end tag.
+var rawTextTags = map[string]bool{
+	"iframe": true, "noembed": true, "noframes": true, "noscript": true, "plaintext": true,
+	"script": true, "style": true, "textarea": true, "title": true, "xmp": true,
+}
+
+// commentClosed reports whether a comment token is terminated. "<!--"
+// comments end at "-->" or "--!>" ("<!-->" and "<!--->" included); bogus
+// comments such as "<?x" or "</ x" end at ">".
+func commentClosed(raw []byte) bool {
+	if bytes.HasPrefix(raw, []byte("<!--")) {
+		return bytes.HasSuffix(raw, []byte("-->")) || bytes.HasSuffix(raw, []byte("--!>"))
+	}
+	return bytes.HasSuffix(raw, []byte(">"))
 }
 
 func (f *htmlFilter) logHidden() {
@@ -767,10 +813,23 @@ func (f *htmlFilter) step() bool {
 		return false
 	}
 	tt := f.tz.Next()
+	if tt != html.ErrorToken {
+		f.openEnd = false
+	}
 	switch tt {
 	case html.ErrorToken:
-		f.out.Write(f.tz.Raw())
+		// A tag cut off by the end of the input comes back as error raw.
+		if raw := f.tz.Raw(); len(raw) > 0 {
+			f.openEnd = true
+			f.out.Write(raw)
+		}
 		return true
+	case html.CommentToken:
+		f.openEnd = !commentClosed(f.tz.Raw())
+		f.out.Write(f.tz.Raw())
+	case html.DoctypeToken:
+		f.openEnd = !bytes.HasSuffix(f.tz.Raw(), []byte(">"))
+		f.out.Write(f.tz.Raw())
 	case html.StartTagToken, html.SelfClosingTagToken:
 		// Raw before attributes: TagAttr rewrites Raw with lowercased
 		// names, which breaks React hydration.
@@ -837,7 +896,6 @@ func (f *htmlFilter) step() bool {
 			}
 			raw = allowNonceInMetaPolicies(raw, f.nonce, f.plan.kinds)
 		}
-		f.emitPending()
 		if (tag == "svg" || tag == "math") && tt == html.StartTagToken {
 			f.foreignDepth++
 		}
@@ -845,25 +903,33 @@ func (f *htmlFilter) step() bool {
 			f.metaSpans = append(f.metaSpans, span{f.out.Len(), f.out.Len() + len(raw)})
 		}
 		f.out.Write(raw)
+		// The tokenizer reads <script/> as raw text too.
+		if rawTextTags[tag] {
+			f.rawText = tag
+		}
 		// <template/> opens a template too: HTML ignores the slash there.
 		if tag == "template" && f.foreignDepth == 0 {
 			f.templateDepth++
 		}
 	case html.EndTagToken:
+		// Raw text ends only at its own end tag, the only one the
+		// tokenizer returns inside it.
+		f.rawText = ""
 		f.raw = append(f.raw[:0], f.tz.Raw()...)
 		name, _ := f.tz.TagName()
 		tag := knownTag(name)
 		if (tag == "head" || tag == "body" || tag == "html") && f.templateDepth == 0 {
 			f.headPoint()
 		}
+		if tag == "body" || tag == "html" {
+			f.emitTail()
+		}
 		f.out.Write(f.raw)
 		if (tag == "svg" || tag == "math") && f.foreignDepth > 0 {
 			f.foreignDepth--
-			f.emitPending()
 		}
 		if tag == "template" && f.foreignDepth == 0 && f.templateDepth > 0 {
 			f.templateDepth--
-			f.emitPending()
 		}
 	default:
 		f.out.Write(f.tz.Raw())
@@ -879,6 +945,22 @@ func knownTag(name []byte) string {
 		return "script"
 	case "iframe":
 		return "iframe"
+	case "noembed":
+		return "noembed"
+	case "noframes":
+		return "noframes"
+	case "noscript":
+		return "noscript"
+	case "plaintext":
+		return "plaintext"
+	case "style":
+		return "style"
+	case "textarea":
+		return "textarea"
+	case "title":
+		return "title"
+	case "xmp":
+		return "xmp"
 	case "object":
 		return "object"
 	case "embed":

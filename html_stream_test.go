@@ -534,9 +534,9 @@ func roundTripLarge(t *testing.T, conn *tls.Conn, req *http.Request) exchange {
 	return ex
 }
 
-// After commit, later matches are still filtered: CSS goes just before the
-// first matching element, never into foreign (SVG) content, and blocked
-// embeds are stripped.
+// After commit, later matches are still filtered: their CSS goes at the end
+// of the body (#61), never into foreign (SVG) content, and blocked embeds
+// are stripped.
 func TestHTMLStreamEditsAfterCommit(t *testing.T) {
 	for _, tc := range transparencyMatrix() {
 		t.Run(tc.subtestN, func(t *testing.T) {
@@ -560,15 +560,13 @@ func TestHTMLStreamEditsAfterCommit(t *testing.T) {
 				t.Fatalf("style-src not relaxed: %q", resp.Header.Get("Content-Security-Policy"))
 			}
 			for _, want := range []string{
-				`<style nonce="` + nonce + `">.late-ad { display: none !important; }` + "\n" + `</style><div class="late-ad">`,
-				`</svg><style nonce="` + nonce + `">.svg-ad { display: none !important; }` + "\n</style>",
-				`<!---->`,
+				`<div class="late-ad">x</div><!----><style nonce="` + nonce + `">.svg-ad { display: none !important; }` + "\n" + `.late-ad { display: none !important; }` + "\n" + `</style></body></html>`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %q in %q", want, body)
 				}
 			}
-			if strings.Contains(body, "ads.example.net/f") || strings.Contains(body, `<g class="svg-ad"></g><style`) {
+			if strings.Contains(body, "ads.example.net/f") || strings.Count(body, "<style") != 1 {
 				t.Errorf("unexpected markup: %q", body)
 			}
 		})
@@ -712,8 +710,8 @@ func TestHTMLStreamMetaPolicyAfterCommit(t *testing.T) {
 
 // #46 review: <template> content is inert, so CSS placed inside it hides
 // nothing. A match there still counts (script may clone it into the page),
-// but its CSS waits until the template closes, and the head content is never
-// placed inside a template either.
+// but its CSS goes at the end of the body (#61), and the head content is
+// never placed inside a template either.
 func TestHTMLStreamTemplateContent(t *testing.T) {
 	cases := []struct {
 		name, rules, body string
@@ -749,8 +747,8 @@ func TestHTMLStreamTemplateContent(t *testing.T) {
 			if !injected {
 				t.Errorf("nothing injected: %s", body)
 			}
-			if strings.Contains(c.body, `class="late"></div></template><div class="late">`) && !strings.Contains(body, `</template><style nonce=`) {
-				t.Errorf("CSS not placed before the first live match: %s", body)
+			if strings.Contains(c.body, `class="late"></div></template>`) && !regexp.MustCompile(`<style nonce="[^"]+">[^<]*</style></body></html>$`).MatchString(body) {
+				t.Errorf("CSS not placed at the end of the body: %s", body)
 			}
 		})
 	}

@@ -59,6 +59,9 @@ func TestBrowserCompatFixtures(t *testing.T) {
 					t.Errorf("tab stop %s is missing from the filtered page", id)
 				}
 			}
+			if fx.Hydrate && !strings.Contains(fx.Body, `dataset.hydrated`) {
+				t.Error("the site's hydration script was not kept")
+			}
 			if fx.Delayed && !strings.Contains(fx.Body, `data-delayed`) {
 				t.Error("the site's delayed-content script was not kept")
 			}
@@ -134,7 +137,10 @@ type compatFixture struct {
 	Body  string   `json:"body"` // after the production HTML filter
 	// Delayed: the page inserts content in its load handler and then sets
 	// data-delayed="done" on <html>, the runner's single signal.
-	Delayed bool          `json:"delayed"`
+	Delayed bool `json:"delayed"`
+	// Hydrate: the page checks its server DOM like a hydrating framework
+	// and sets data-hydrated="done" on <html> when it matches (#61).
+	Hydrate bool          `json:"hydrate"`
 	Probes  []compatProbe `json:"probes"`
 	// Controls must work after load and after any delayed content.
 	Controls []compatControl `json:"controls"`
@@ -168,8 +174,40 @@ addEventListener('load', () => {
 </script>`
 }
 
+// compatHydrationScript is a simplified stand-in for a framework hydrating
+// server-rendered HTML (#61). After parsing, it matches <body> against the
+// markup the server rendered, node by node: an unexpected element mid-tree
+// is an error, while comments and extra nodes at the end of <body> are
+// skipped. Those rules model what the two captured React pages showed; the
+// script is not React and does not prove how any framework behaves. The
+// markup is a JSON string, so the filter's tokenizer never sees it.
+func compatHydrationScript(rendered string) string {
+	data, _ := json.Marshal(rendered) // escapes <, > and &
+	return `<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const want = new DOMParser().parseFromString(` + string(data) + `, 'text/html').body;
+  const nodes = el => [...el.childNodes].filter(n => n.nodeType === 1 || (n.nodeType === 3 && n.data.trim()));
+  const match = (got, exp, tailOK) => {
+    const g = nodes(got), e = nodes(exp);
+    if (g.length < e.length || (!tailOK && g.length !== e.length)) throw new Error('Hydration failed: children of ' + got.nodeName);
+    e.forEach((n, i) => {
+      if (g[i].nodeName !== n.nodeName) throw new Error('Hydration failed: expected ' + n.nodeName + ', found ' + g[i].nodeName);
+      if (n.nodeType === 1) match(g[i], n, false);
+    });
+  };
+  match(document.body, want, true);
+  document.documentElement.dataset.hydrated = 'done';
+});
+</script>`
+}
+
 func compatPage(head, body string, later map[string]string) string {
 	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fixture</title><style>body{font:16px/1.5 sans-serif;margin:0 auto;max-width:60em;padding:0 1em}button,input,a{font-size:18px;min-height:44px;margin:4px}` + head + `</style>` + compatSiteScript(later) + `</head><body>` + body + `</body></html>`
+}
+
+// hydratedPage is a compatPage whose site script also hydrates its body.
+func hydratedPage(head, body string) string {
+	return strings.Replace(compatPage(head, body, nil), "</head>", compatHydrationScript(body)+"</head>", 1)
 }
 
 // compatChrome is page furniture shared by the fixtures: a navigation
@@ -220,6 +258,23 @@ func compatFixtures(t *testing.T) []compatFixture {
 			Controls:        []compatControl{{ID: "search", Kind: "input"}, {ID: "read-more", Kind: "button"}},
 			LimitedControls: []compatControl{{ID: "late-button", Kind: "button", Note: "covered by the delayed generic overlay"}},
 			TabOrder:        []string{"home", "search", "read-more", "late-button"},
+		},
+		{
+			// #61: the site-specific rule commits the edit before the body,
+			// so the generic matches inside the rendered app are late.
+			Name:    "hydration",
+			Rules:   []string{"example.com##.promo-box", "##.ad-banner", "##.ad-slot"},
+			Hydrate: true,
+			Body: hydratedPage(`.ad-slot{height:200px;background:#c33}`, `<div id="app">`+compatChrome+
+				`<main id="main">`+article+`<div class="ad-slot"><a id="slot-link" href="#slot">Ad</a></div><div class="promo-box">Offer</div><button id="read-more">Read more</button></main></div>`),
+			Probes: []compatProbe{
+				{Selector: ".ad-banner", When: "initial", Expect: "hidden"},
+				{Selector: ".ad-slot", When: "initial", Expect: "hidden"},
+				{Selector: ".promo-box", When: "initial", Expect: "hidden"},
+				{Selector: ".article", When: "initial", Expect: "visible"},
+			},
+			Controls: []compatControl{{ID: "search", Kind: "input"}, {ID: "read-more", Kind: "button"}},
+			TabOrder: []string{"home", "search", "read-more"},
 		},
 		{
 			Name:  "scroll-lock",
