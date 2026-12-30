@@ -226,20 +226,27 @@ Header order and capitalisation, TLS handshakes and HTTP/2 settings are known
 to differ and are not compared: ublproxy does not imitate client fingerprints.
 
 `TestSelectiveInterceptionEligibility` measures, offline, whether deciding
-before decryption could avoid interception. It covers empty, host-only, mixed
-and personal rules (signed in and guest), including a third-party script on a
+before decryption could avoid interception. It covers empty, host-only,
+modifier-only, cosmetic-only (one site and generic), mixed, personal and
+personal-only rules (signed in and guest), including a third-party script on a
 page whose host has no named rule. Each fixture gets a pre-decryption category
-(blocked, explicit passthrough, eligible with host-scoped rules, needs
-inspection), worked out with the production host-blocking and passthrough
-decisions. It also gets an observed outcome after inspection (blocked,
-unchanged on the wire, same content in a changed representation, modified).
-Run it with `-v` to print the counts. It asserts the content-level outcomes,
-and that they agree across the protocol matrix. It records nothing at runtime
-and keeps no browsing history. Its limits: synthetic fixtures only, rule sets
-fixed for each connection (no rule changes during long-lived connections),
-and conservative eligibility. Any path or option rule disqualifies every host,
-and `$removeparam`, `$csp` and `$header` rules are only covered through that
-rule count.
+and an observed outcome after inspection. Pre-decryption categories are
+blocked, explicit passthrough, safe (no loaded rule can act on the host),
+heuristic candidate (only blocks for other hosts, so the host's pages may
+still embed something inspection would strip) and needs inspection. Observed
+outcomes are blocked, unchanged on the wire, same content in a changed
+representation, and content or headers modified. Blocks and passthrough use
+the production decisions. The rest is judged one rule line at a time, because
+`$removeparam`, `$csp`, `$permissions`, `$header` and `$redirect-rule` rules
+are not in `RuleCount()`, and lines added directly have no source catalogue
+entries. `TestPreDecryptionClassificationIsolatedSets` checks each rule kind
+on its own, and fixture rules must parse. Run with `-v` to print the counts.
+The test asserts the content-level outcomes and that they agree across the
+protocol matrix. It records nothing at runtime and keeps no browsing history.
+Its limits: synthetic fixtures only, rule sets fixed for each connection (no
+rule changes during long-lived connections), and conservative judgement. Any
+network line other than a plain host block, including exceptions, counts as
+able to act on every host.
 
 ### Combining blocklists
 

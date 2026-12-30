@@ -530,7 +530,8 @@ func TestTransparencyRevalidationAfterRuleChange(t *testing.T) {
 const (
 	preBlocked     = "blocked before decryption"
 	prePassthrough = "explicit passthrough"
-	preHostScoped  = "eligible (host-scoped rules)"
+	preSafe        = "safe: no rule can apply"
+	preHeuristic   = "heuristic candidate: only host blocks (embeds unverified)"
 	preInspect     = "needs inspection"
 
 	obsNotFetched  = "not inspected"
@@ -540,47 +541,68 @@ const (
 	obsModified    = "content modified"
 )
 
-// preDecryptionCategory reports whether a host could be passed through
-// without losing filtering, judged before decryption. "Host-scoped" ignores
-// that a page on an unnamed host can still embed resources other rules
-// block; the strict reading counts that page as needing inspection, which
-// leaves only an empty rule set eligible.
-func preDecryptionCategory(p *proxyHandler, clientIP, host string) string {
+// classifyHost judges, from what the proxy knows before decryption, whether a
+// host's traffic could be passed through without losing filtering. That
+// knowledge is the device's address (so whether personal rules apply), the
+// host from CONNECT or SNI, and the rules themselves. Blocks and explicit
+// passthrough use the production decisions. Everything else is judged line
+// by line, because modifier rules are outside RuleCount and lines added
+// directly have no source catalogue entries.
+//
+// "Safe" means no loaded rule can act on the host. A "heuristic candidate"
+// has only host blocks for other hosts: its own non-HTML responses are
+// untouched, but its pages may embed a blocked host whose tags inspection
+// would strip, so the candidate is a guess, not a guarantee.
+func classifyHost(p *proxyHandler, sc eligibilityScenario, clientIP, host string) string {
 	if _, blocked := p.hostBlockingDecision(clientIP, host); blocked {
 		return preBlocked
 	}
 	if _, excepted := p.passthroughDecision(clientIP, host); excepted {
 		return prePassthrough
 	}
-	for _, rs := range []*blocklist.RuleSet{p.getBaselineRules(), p.getUserRules(p.credentialForIP(clientIP))} {
-		if rs == nil {
-			continue
-		}
-		// Path and option rules can match some URL on any host.
-		if rs.RuleCount() > 0 {
+	lines := append([]string{}, sc.baseline...)
+	if p.credentialForIP(clientIP) != "" {
+		lines = append(lines, sc.personal...)
+	}
+	verdict := preSafe
+	for _, line := range lines {
+		affectsHost, hostBlock := lineEffect(line, host)
+		if affectsHost {
 			return preInspect
 		}
-		if eh := rs.ElementHidingForDomain(host); eh != nil && len(eh.Selectors) > 0 {
-			return preInspect
-		}
-		if len(rs.ScriptletsForDomain(host)) > 0 {
-			return preInspect
+		if hostBlock {
+			verdict = preHeuristic
 		}
 	}
-	return preHostScoped
+	return verdict
 }
 
-func strictlyEligible(p *proxyHandler, clientIP string) bool {
-	for _, rs := range []*blocklist.RuleSet{p.getBaselineRules(), p.getUserRules(p.credentialForIP(clientIP))} {
-		if rs.HostCount() > 0 || rs.RuleCount() > 0 || len(rs.AllSourceEntries()) > 0 {
-			return false
-		}
+// lineEffect loads one rule line on its own and reports whether it can act
+// on host's own traffic, or is a block for some whole host.
+func lineEffect(line, host string) (affectsHost, hostBlock bool) {
+	line = strings.TrimSpace(line)
+	if line == "" || line[0] == '!' || line[0] == '[' || (line[0] == '#' && !strings.HasPrefix(line, "##")) {
+		return false, false
 	}
-	return true
+	one := blocklist.NewRuleSet()
+	one.AddLine(line)
+	// AddLine sends a line to the host index and nowhere else, so a host
+	// count of one means a plain host or hosts-file block.
+	if one.HostCount() == 1 {
+		return false, true
+	}
+	if strings.Contains(line, "##") || strings.Contains(line, "#@#") || strings.Contains(line, "#?#") || strings.Contains(line, "#$#") {
+		// Cosmetic lines act only where their domain scope applies.
+		eh := one.ElementHidingForDomain(host)
+		return (eh != nil && len(eh.Selectors) > 0) || len(one.ScriptletsForDomain(host)) > 0, false
+	}
+	// Any other network line, modifier or exception may match some URL on
+	// any host: conservatively, it needs inspection everywhere.
+	return true, false
 }
 
 type eligibilityFixture struct {
-	host, path, contentType, encoding, body string
+	host, target, contentType, encoding, body string
 }
 
 func eligibilityFixtures() []eligibilityFixture {
@@ -590,7 +612,8 @@ func eligibilityFixtures() []eligibilityFixture {
 		{"news.test", "/", "text/html", "identity", `<html><head></head><body><div class="promo">promo</div><p>news</p><script src="https://ads.tracker.test/ad.js"></script></body></html>`},
 		{"blog.test", "/", "text/html", "gzip", `<html><head></head><body><p>blog</p></body></html>`},
 		{"shop.test", "/", "text/html", "identity", `<html><head></head><body><div class="sponsored">sponsored</div><p>shop</p></body></html>`},
-		{"cdn.test", "/lib.js", "application/javascript", "identity", `console.log("lib")`},
+		// The origin echoes the request target, so $removeparam is observable.
+		{"cdn.test", "/lib.js?utm_source=mail&v=2", "application/javascript", "identity", `console.log("lib")`},
 		{"cdn.test", "/banner/ad.js", "application/javascript", "identity", `console.log("banner")`},
 		{"ads.tracker.test", "/ad.js", "application/javascript", "identity", `console.log("ad")`},
 		{"metrics.test", "/p.gif", "image/gif", "identity", "GIF89a"},
@@ -601,18 +624,25 @@ func eligibilityFixtures() []eligibilityFixture {
 type eligibilityScenario struct {
 	name     string
 	baseline []string
-	personal []string // applied to a signed-in device
+	personal []string // applied only to a signed-in device
 	signedIn bool
 }
 
 func eligibilityScenarios() []eligibilityScenario {
 	hostOnly := []string{"||ads.tracker.test^", "0.0.0.0 metrics.test"}
+	personalRules := []string{"shop.test##.sponsored", "@@||bank.test^", "||cdn.test/banner/"}
+	personalOnly := []string{"*$removeparam=utm_source", "shop.test##.sponsored"}
 	return []eligibilityScenario{
 		{name: "empty"},
 		{name: "host-only", baseline: hostOnly},
+		{name: "modifier-only", baseline: []string{"*$removeparam=utm_source", "||blog.test^$csp=script-src 'none'"}},
+		{name: "cosmetic-only/one-site", baseline: []string{"shop.test##.sponsored"}},
+		{name: "cosmetic-only/generic", baseline: []string{"##.promo"}},
 		{name: "mixed", baseline: append(append([]string{}, hostOnly...), "/banner/*", "##.sponsored", "news.test##.promo", "@@||bank.test^")},
-		{name: "personal/signed-in", baseline: hostOnly, personal: []string{"shop.test##.sponsored", "@@||bank.test^", "||cdn.test/banner/"}, signedIn: true},
-		{name: "personal/guest", baseline: hostOnly, personal: []string{"shop.test##.sponsored", "@@||bank.test^", "||cdn.test/banner/"}},
+		{name: "personal/signed-in", baseline: hostOnly, personal: personalRules, signedIn: true},
+		{name: "personal/guest", baseline: hostOnly, personal: personalRules},
+		{name: "personal-only/signed-in", personal: personalOnly, signedIn: true},
+		{name: "personal-only/guest", personal: personalOnly},
 	}
 }
 
@@ -646,22 +676,24 @@ func decodeFixtureBody(t *testing.T, encoding string, body []byte) []byte {
 }
 
 type eligibilityRow struct {
-	fixture        string
-	pre            string
-	observed       string
-	strictEligible bool
+	fixture  string
+	pre      string
+	observed string
+}
+
+// representationHeaders describe how a body is encoded, not what it means.
+var representationHeaders = map[string]bool{
+	"Content-Encoding": true, "Content-Length": true, "Etag": true,
+	"Last-Modified": true, "Accept-Ranges": true, "Vary": true,
 }
 
 func measureEligibility(t *testing.T, tc transparencyCase, sc eligibilityScenario) []eligibilityRow {
 	t.Helper()
 	fixtures := eligibilityFixtures()
-	baseline := blocklist.NewRuleSet()
-	for _, line := range sc.baseline {
-		baseline.AddLine(line)
-	}
+	seeded := classificationProxy(sc)
 	env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, f := range fixtures {
-			if f.host == r.Host && f.path == r.URL.Path {
+			if f.host == r.Host && strings.SplitN(f.target, "?", 2)[0] == r.URL.Path {
 				wire := compressFixture(t, f.encoding, []byte(f.body))
 				w.Header().Set("Content-Type", f.contentType)
 				if f.encoding != "identity" {
@@ -669,42 +701,39 @@ func measureEligibility(t *testing.T, tc transparencyCase, sc eligibilityScenari
 				}
 				w.Header().Set("Content-Length", strconv.Itoa(len(wire)))
 				w.Header().Set("Date", "Tue, 29 Dec 2026 10:00:00 GMT")
-				w.Header().Set("ETag", `"`+f.host+f.path+`"`)
+				w.Header().Set("ETag", `"`+f.host+r.URL.Path+`"`)
+				w.Header().Set("X-Fixture-Target", r.URL.RequestURI())
 				w.Write(wire)
 				return
 			}
 		}
 		http.NotFound(w, r)
-	}), baseline)
-	env.proxy.sessions = newSessionMap()
-	if len(sc.personal) > 0 {
-		personal := blocklist.NewRuleSet()
-		for _, line := range sc.personal {
-			personal.AddLine(line)
-		}
-		env.proxy.userRules.Store("cred-fixture", personal)
-	}
-	if sc.signedIn {
-		env.proxy.sessions.Set("127.0.0.1", sessionEntry{Token: "fixture-token", CredentialID: "cred-fixture"})
-	}
+	}), seeded.getBaselineRules())
+	env.proxy.sessions = seeded.sessions
+	seeded.userRules.Range(func(k, v any) bool {
+		env.proxy.userRules.Store(k, v)
+		return true
+	})
 	const clientIP = "127.0.0.1"
 	var rows []eligibilityRow
 	for _, f := range fixtures {
-		row := eligibilityRow{fixture: f.host + f.path, pre: preDecryptionCategory(env.proxy, clientIP, f.host), strictEligible: strictlyEligible(env.proxy, clientIP)}
-		row.observed = obsNotFetched
+		row := eligibilityRow{fixture: f.host + f.target, pre: classifyHost(env.proxy, sc, clientIP, f.host), observed: obsNotFetched}
 		if row.pre != preBlocked && row.pre != prePassthrough {
-			build := func() *http.Request {
-				req := browserRequest(t, f.host, f.path)
-				req.Host = f.host
-				return req
+			direct, proxied := compareDirectAndProxied(t, env, tc, func() *http.Request {
+				return browserRequest(t, f.host, f.target)
+			})
+			semantic := false
+			for _, d := range headerDiff(direct.resp.Header, proxied.resp.Header) {
+				if !representationHeaders[strings.SplitN(d, ":", 2)[0]] {
+					semantic = true
+				}
 			}
-			direct, proxied := compareDirectAndProxied(t, env, tc, build)
 			switch {
 			case proxied.resp.StatusCode != direct.resp.StatusCode:
 				row.observed = obsBlocked
 			case len(headerDiff(direct.resp.Header, proxied.resp.Header)) == 0 && bytes.Equal(direct.body, proxied.body):
 				row.observed = obsWire
-			case bytes.Equal(decodeFixtureBody(t, direct.resp.Header.Get("Content-Encoding"), direct.body), decodeFixtureBody(t, proxied.resp.Header.Get("Content-Encoding"), proxied.body)):
+			case !semantic && bytes.Equal(decodeFixtureBody(t, direct.resp.Header.Get("Content-Encoding"), direct.body), decodeFixtureBody(t, proxied.resp.Header.Get("Content-Encoding"), proxied.body)):
 				row.observed = obsContentOnly
 			default:
 				row.observed = obsModified
@@ -717,33 +746,62 @@ func measureEligibility(t *testing.T, tc transparencyCase, sc eligibilityScenari
 
 // TestSelectiveInterceptionEligibility measures, per scenario, how often a
 // decision made before decryption agrees with what inspection then did. It
-// asserts the classification at the content level and that it is the same
-// across the #43 matrix; wire-level counts are reported, not asserted, since
-// they describe current re-encoding behaviour under review in #46.
+// asserts outcomes at the content level and that they agree across the #43
+// matrix. "Same content, representation changed" also accepts wire-identical
+// responses, so preserving unchanged bytes does not alter the expectations.
 func TestSelectiveInterceptionEligibility(t *testing.T) {
-	want := map[string]map[string][2]string{
-		"empty": {
-			"news.test/": {preHostScoped, obsWire}, "blog.test/": {preHostScoped, obsWire}, "shop.test/": {preHostScoped, obsWire},
-			"cdn.test/lib.js": {preHostScoped, obsWire}, "cdn.test/banner/ad.js": {preHostScoped, obsWire},
-			"ads.tracker.test/ad.js": {preHostScoped, obsWire}, "metrics.test/p.gif": {preHostScoped, obsWire}, "bank.test/": {preHostScoped, obsWire},
-		},
-		"host-only": {
-			"news.test/": {preHostScoped, obsModified}, "blog.test/": {preHostScoped, obsContentOnly}, "shop.test/": {preHostScoped, obsContentOnly},
-			"cdn.test/lib.js": {preHostScoped, obsWire}, "cdn.test/banner/ad.js": {preHostScoped, obsWire},
-			"ads.tracker.test/ad.js": {preBlocked, obsNotFetched}, "metrics.test/p.gif": {preBlocked, obsNotFetched}, "bank.test/": {preHostScoped, obsContentOnly},
-		},
-		"mixed": {
-			"news.test/": {preInspect, obsModified}, "blog.test/": {preInspect, obsContentOnly}, "shop.test/": {preInspect, obsModified},
-			"cdn.test/lib.js": {preInspect, obsWire}, "cdn.test/banner/ad.js": {preInspect, obsBlocked},
-			"ads.tracker.test/ad.js": {preBlocked, obsNotFetched}, "metrics.test/p.gif": {preBlocked, obsNotFetched}, "bank.test/": {prePassthrough, obsNotFetched},
-		},
-		"personal/signed-in": {
-			"news.test/": {preInspect, obsModified}, "blog.test/": {preInspect, obsContentOnly}, "shop.test/": {preInspect, obsModified},
-			"cdn.test/lib.js": {preInspect, obsWire}, "cdn.test/banner/ad.js": {preInspect, obsBlocked},
-			"ads.tracker.test/ad.js": {preBlocked, obsNotFetched}, "metrics.test/p.gif": {preBlocked, obsNotFetched}, "bank.test/": {prePassthrough, obsNotFetched},
-		},
+	const (
+		news, blog, shop, lib, banner = "news.test/", "blog.test/", "shop.test/", "cdn.test/lib.js?utm_source=mail&v=2", "cdn.test/banner/ad.js"
+		ad, pixel, bank               = "ads.tracker.test/ad.js", "metrics.test/p.gif", "bank.test/"
+	)
+	all := func(pre, obs string) map[string][2]string {
+		m := map[string][2]string{}
+		for _, f := range []string{news, blog, shop, lib, banner, ad, pixel, bank} {
+			m[f] = [2]string{pre, obs}
+		}
+		return m
 	}
-	want["personal/guest"] = want["host-only"]
+	with := func(m map[string][2]string, overrides map[string][2]string) map[string][2]string {
+		out := map[string][2]string{}
+		for k, v := range m {
+			out[k] = v
+		}
+		for k, v := range overrides {
+			out[k] = v
+		}
+		return out
+	}
+	blocked := [2]string{preBlocked, obsNotFetched}
+	hostOnly := with(all(preHeuristic, obsWire), map[string][2]string{
+		// The heuristic misses: the page is edited because of what it embeds.
+		news: {preHeuristic, obsModified},
+		blog: {preHeuristic, obsContentOnly}, shop: {preHeuristic, obsContentOnly}, bank: {preHeuristic, obsContentOnly},
+		ad: blocked, pixel: blocked,
+	})
+	inspectMixed := with(all(preInspect, obsWire), map[string][2]string{
+		news: {preInspect, obsModified}, blog: {preInspect, obsContentOnly}, shop: {preInspect, obsModified},
+		banner: {preInspect, obsBlocked}, ad: blocked, pixel: blocked, bank: {prePassthrough, obsNotFetched},
+	})
+	want := map[string]map[string][2]string{
+		"empty":     all(preSafe, obsWire),
+		"host-only": hostOnly,
+		"modifier-only": with(all(preInspect, obsWire), map[string][2]string{
+			lib: {preInspect, obsModified}, blog: {preInspect, obsModified},
+		}),
+		"cosmetic-only/one-site": with(all(preSafe, obsWire), map[string][2]string{
+			shop: {preInspect, obsModified},
+		}),
+		"cosmetic-only/generic": with(all(preInspect, obsWire), map[string][2]string{
+			news: {preInspect, obsModified}, blog: {preInspect, obsContentOnly}, shop: {preInspect, obsContentOnly}, bank: {preInspect, obsContentOnly},
+		}),
+		"mixed":              inspectMixed,
+		"personal/signed-in": inspectMixed,
+		"personal/guest":     hostOnly,
+		"personal-only/signed-in": with(all(preInspect, obsWire), map[string][2]string{
+			lib: {preInspect, obsModified}, shop: {preInspect, obsModified}, blog: {preInspect, obsContentOnly}, news: {preInspect, obsContentOnly}, bank: {preInspect, obsContentOnly},
+		}),
+		"personal-only/guest": all(preSafe, obsWire),
+	}
 
 	for _, sc := range eligibilityScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
@@ -757,19 +815,13 @@ func TestSelectiveInterceptionEligibility(t *testing.T) {
 				}
 			}
 			counts := map[string]int{}
-			strict := 0
 			for _, row := range reference {
 				counts[row.pre+" -> "+row.observed]++
-				if row.strictEligible && row.pre != preBlocked && row.pre != prePassthrough {
-					strict++
-				}
 				expected, ok := want[sc.name][row.fixture]
 				if !ok {
 					t.Errorf("no expectation for %s", row.fixture)
 					continue
 				}
-				// Representation-only changes are compared at content level
-				// so this measurement does not depend on #46's open fix.
 				observed := row.observed
 				if observed == obsWire && expected[1] == obsContentOnly {
 					observed = obsContentOnly
@@ -787,7 +839,78 @@ func TestSelectiveInterceptionEligibility(t *testing.T) {
 			for _, k := range keys {
 				fmt.Fprintf(&b, "\n  %d  %s", counts[k], k)
 			}
-			t.Logf("%s: %d fixtures, %d strictly eligible (no rules of any kind)%s", sc.name, len(reference), strict, b.String())
+			t.Logf("%s: %d fixtures%s", sc.name, len(reference), b.String())
+		})
+	}
+}
+
+// classificationProxy builds a handler with a scenario's rules, without any
+// network listener, for checking pre-decryption classification alone.
+func classificationProxy(sc eligibilityScenario) *proxyHandler {
+	p := newProxyHandler(nil, nil)
+	baseline := blocklist.NewRuleSet()
+	for _, line := range sc.baseline {
+		baseline.AddLine(line)
+	}
+	if baseline.ParseErrors() > 0 {
+		panic(fmt.Sprintf("fixture baseline did not parse: %v", sc.baseline))
+	}
+	p.baselineRules.Store(baseline)
+	p.sessions = newSessionMap()
+	if len(sc.personal) > 0 {
+		personal := blocklist.NewRuleSet()
+		for _, line := range sc.personal {
+			personal.AddLine(line)
+		}
+		if personal.ParseErrors() > 0 {
+			panic(fmt.Sprintf("fixture personal rules did not parse: %v", sc.personal))
+		}
+		p.userRules.Store("cred-fixture", personal)
+	}
+	if sc.signedIn {
+		p.sessions.Set("127.0.0.1", sessionEntry{Token: "fixture-token", CredentialID: "cred-fixture"})
+	}
+	return p
+}
+
+// Each set holds one kind of rule so a classifier that overlooks that kind
+// is caught on its own. Modifier rules ($removeparam, $csp, $permissions,
+// $header, $redirect-rule) live outside the URL rule count, and rules added
+// line by line have no source catalogue entries.
+func TestPreDecryptionClassificationIsolatedSets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sc   eligibilityScenario
+		host string
+		want string
+	}{
+		{"empty", eligibilityScenario{}, "news.test", preSafe},
+		{"modifier-only/removeparam", eligibilityScenario{baseline: []string{"*$removeparam=utm_source"}}, "news.test", preInspect},
+		{"modifier-only/csp", eligibilityScenario{baseline: []string{"||news.test^$csp=script-src 'none'"}}, "news.test", preInspect},
+		{"modifier-only/permissions", eligibilityScenario{baseline: []string{"||news.test^$permissions=geolocation=()"}}, "news.test", preInspect},
+		{"modifier-only/header", eligibilityScenario{baseline: []string{"||news.test^$header=x-ad"}}, "news.test", preInspect},
+		{"modifier-only/redirect-rule", eligibilityScenario{baseline: []string{"||news.test/ad.js$redirect-rule=noopjs"}}, "news.test", preInspect},
+		{"cosmetic-only/generic", eligibilityScenario{baseline: []string{"##.sponsored"}}, "news.test", preInspect},
+		{"cosmetic-only/generic-scriptlet", eligibilityScenario{baseline: []string{"##+js(set, adsLoaded, true)"}}, "news.test", preInspect},
+		{"cosmetic-only/this-site", eligibilityScenario{baseline: []string{"news.test##.sponsored"}}, "news.test", preInspect},
+		// A rule for another site cannot touch this host's responses.
+		{"cosmetic-only/other-site", eligibilityScenario{baseline: []string{"shop.test##.sponsored"}}, "news.test", preSafe},
+		{"personal-only/signed-in/removeparam", eligibilityScenario{personal: []string{"*$removeparam=utm_source"}, signedIn: true}, "news.test", preInspect},
+		{"personal-only/signed-in/cosmetic", eligibilityScenario{personal: []string{"##.sponsored"}, signedIn: true}, "news.test", preInspect},
+		{"personal-only/signed-in/host", eligibilityScenario{personal: []string{"||ads.tracker.test^"}, signedIn: true}, "news.test", preHeuristic},
+		// Personal rules never apply to a guest device.
+		{"personal-only/guest", eligibilityScenario{personal: []string{"*$removeparam=utm_source", "##.sponsored", "||ads.tracker.test^"}}, "news.test", preSafe},
+		// Host blocks alone leave this host untouched only if none of its
+		// pages embeds a blocked host: that cannot be known before decryption.
+		{"host-only/other-host", eligibilityScenario{baseline: []string{"||ads.tracker.test^", "0.0.0.0 metrics.test"}}, "news.test", preHeuristic},
+		{"host-only/blocked-host", eligibilityScenario{baseline: []string{"||ads.tracker.test^"}}, "ads.tracker.test", preBlocked},
+		{"exception-only/passthrough", eligibilityScenario{baseline: []string{"@@||bank.test^"}}, "bank.test", prePassthrough},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := classificationProxy(tc.sc)
+			if got := classifyHost(p, tc.sc, "127.0.0.1", tc.host); got != tc.want {
+				t.Errorf("%s: got %q, want %q", tc.host, got, tc.want)
+			}
 		})
 	}
 }
