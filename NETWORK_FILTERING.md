@@ -129,3 +129,23 @@ path to avoid Unix socket-length limits in nested worktrees. Use the same `PLAYW
 `CHROMIUM_EXECUTABLE` overrides described in PORTAL.md. These fixtures never
 contact subscription hosts or use real browsing data. Physical phones, other
 browser engines and screen-reader testing remain manual review gaps.
+
+## Compatibility with updated main
+
+The stack base is issue #45, so main's merged HTTP/2 and QUIC changes (#43/#44)
+are checked separately in a combined tree under `tmp/`; their commits are not
+included in this PR's stack diff. The only prospective conflict is `connect.go`,
+where main replaces the old HTTP/1.1 request loop with its shared `net/http`
+server. Retain main's `proxyTLSRequests` implementation and its call signatures,
+while retaining this change's host decision and actual passthrough provenance
+in `handleConnect`. Request filtering and source attribution then use the shared
+`handleHTTP` path. Preserve main's verified TLS, canonical destination routing,
+streaming and cancellation behavior.
+
+`network_http2_integration_test.go` uses the `network_main` build tag because it
+depends on the HTTP/2 fixtures that are not in the #45 base. In the combined tree,
+run `go test -tags network_main -race ./... -count=1 -timeout=240s`. Its eight
+mode/hop combinations verify original-source attribution for URL and response
+header blocks, live exclusions on the same connection, personal precedence,
+guest isolation and retained personal snapshots. The inherited HTTP/2 protocol,
+streaming, TLS, cancellation and upload regressions run in the same full suite.

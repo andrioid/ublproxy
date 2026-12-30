@@ -59,7 +59,7 @@
   function initNav() {
     var currentPath = location.pathname;
     var current = document.getElementById('nav-current');
-    if (current) current.textContent = ({'/':'Dashboard','/rules':'Rules','/subscriptions':'Subscriptions','/activity':'Activity','/users':'Users'})[currentPath] || 'Portal';
+    if (current) current.textContent = ({'/':'Dashboard','/rules':'Rules','/subscriptions':'Subscriptions','/activity':'Activity','/network':'Network','/users':'Users'})[currentPath] || 'Portal';
     var menu = document.getElementById('nav-menu');
     function closeMenu(restoreFocus) {
       if (!menu) return;

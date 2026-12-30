@@ -61,6 +61,14 @@ func TestNetworkAuthorization(t *testing.T) {
 	}
 }
 
+func TestNetworkPortalUsesSharedSessionError(t *testing.T) {
+	r := httptest.NewRecorder()
+	(&proxyHandler{}).handlePortalNetwork(r, httptest.NewRequest("GET", "/network", nil))
+	if !strings.Contains(r.Body.String(), `id="session-error"`) || !strings.Contains(r.Body.String(), `id="nav-menu"`) {
+		t.Fatal("network page omitted shared session recovery or Menu")
+	}
+}
+
 // NET-01, NET-02, NET-04: network changes do not become personal settings,
 // stale edits fail, and history contains both values and the actual actor.
 func TestNetworkRuleLifecycle(t *testing.T) {

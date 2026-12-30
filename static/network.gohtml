@@ -3,6 +3,7 @@
 <body class="portal-ui">
 {{ template "nav" }}
 <main class="main">
+ {{ template "session-error" }}
  <div id="unauth-view" class="card hidden">Sign in to manage filtering. <a href="/">Open dashboard</a></div>
  <div id="forbidden-view" class="card hidden">Admin access required. <a href="/rules">Manage your personal rules</a></div>
  <div id="auth-view" class="hidden">

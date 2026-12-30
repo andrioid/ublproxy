@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 const scratch='tmp/.network-browser';await mkdir(scratch,{recursive:true});process.env.TMPDIR=scratch;
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const out='tmp/network-review';await mkdir(out,{recursive:true});
-const nav=(await readFile('static/nav.gohtml','utf8')).replace('{{ define "nav" }}','').replace('{{ end }}','');
+const fragments=await readFile('static/nav.gohtml','utf8');
+const nav=fragments.match(/{{ define "nav" }}([\s\S]*?){{ end }}/)[1];
+const sessionError=fragments.match(/{{ define "session-error" }}([\s\S]*?){{ end }}/)[1];
 const pages={'/network':'network','/activity':'activity','/':'portal','/rules':'rules','/subscriptions':'subscriptions','/users':'users'};
 const server=createServer(async(req,res)=>{
  try{
@@ -16,7 +18,7 @@ const server=createServer(async(req,res)=>{
   const file=pages[path]?`static/${pages[path]}.gohtml`:['/static/shared.css','/static/shared.js','/static/network.js','/static/activity-editor.js'].includes(path)?path.slice(1):null;
   if(!file){res.writeHead(404).end();return;}
   res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html');
-  res.end((await readFile(file,'utf8')).replace('{{ template "nav" }}',nav));
+  res.end((await readFile(file,'utf8')).replace('{{ template "nav" }}',nav).replace('{{ template "session-error" }}',sessionError));
  }catch(err){res.writeHead(500).end(String(err));}
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -71,6 +73,7 @@ try{
  await page.goto(origin);await page.evaluate(()=>localStorage.setItem('ublproxy_token','synthetic-fixture-token'));
  async function visit(path){await page.goto(origin+path);await page.locator('#auth-view').waitFor({state:'visible'});}
  async function capture(name,locator){
+  await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(200);
   const dimensions=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
   assert.ok(dimensions.scroll<=dimensions.width,`${name} overflow: ${JSON.stringify(dimensions)}`);
   if(locator)await locator.screenshot({path:`${out}/${name}.png`});else await page.screenshot({path:`${out}/${name}.png`,fullPage:true});
@@ -81,6 +84,7 @@ try{
   await page.setViewportSize({width,height:960});
   await visit('/network');await page.locator('#network-sources .item').first().waitFor();
   assert.match(await page.locator('#network-suggestions .suggestion').filter({has:page.locator('input:disabled')}).first().textContent(),/✓ Added/);
+  if(width<=390){assert.equal(await page.locator('#nav-current').textContent(),'Network');await page.locator('#nav-menu').click();await page.getByRole('link',{name:'Network',exact:true}).waitFor({state:'visible'});await page.keyboard.press('Escape');assert.equal(await page.locator('#nav-menu').getAttribute('aria-expanded'),'false');}
   await capture(`${width}-admin-network`);
   await page.locator('#network-find-entries').click();await page.locator('#network-entries code').waitFor();
   assert.match(await page.locator('#network-entries').textContent(),/0.0.0.0 ads.example.test/);
@@ -108,8 +112,8 @@ try{
  }
  await page.setViewportSize({width:1280,height:960});firstRun=true;await visit('/network');await page.locator('#network-first-run').waitFor({state:'visible'});
  assert.equal(await page.locator('#network-suggestions input:checked').count(),0);
- await capture('1280-first-admin-offer',page.locator('section').first());
- await page.setViewportSize({width:390,height:960});await capture('390-first-admin-offer',page.locator('section').first());
+ await capture('1280-first-admin-offer',page.locator('section').filter({has:page.locator('#network-suggestions')}));
+ await page.setViewportSize({width:390,height:960});await capture('390-first-admin-offer',page.locator('section').filter({has:page.locator('#network-suggestions')}));
  role='user';await page.goto(origin+'/network');await page.locator('#forbidden-view').waitFor({state:'visible'});assert.equal(await page.locator('#auth-view').isVisible(),false);assert.equal(await page.locator('a[href="/network"]:visible').count(),0);
  assert.deepEqual(errors,[]);
  await writeFile(`${out}/summary.json`,JSON.stringify({views:rows.length,browser:browser.version(),rows,synthetic:true},null,2));

@@ -157,6 +157,6 @@ than accumulating old images.
 
 Physical devices, other browser engines and screen-reader testing remain manual
 gaps. The fixtures do not replace Go tests for real API authorization, setup
-origins, PAC/profile contents and passkey flows. Shared network editing, first-admin list selection and administrative history
-are documented in [NETWORK_FILTERING.md](NETWORK_FILTERING.md), including the
+origins, PAC/profile contents and passkey flows. Shared network editing,
+first-admin list selection and administrative history are documented in [NETWORK_FILTERING.md](NETWORK_FILTERING.md), including the
 additional local fixture review for issue #41.
