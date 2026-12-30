@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -10,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"ublproxy/internal/blocklist"
@@ -107,9 +111,11 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		outReq.Body = http.NoBody
 	}
 	prepareOutboundHeaders(outReq.Header, r)
-	outReq = withInformationalForwarding(outReq, w)
+	// Request trailers arrive after the body; sharing the map forwards
+	// them once net/http has read them (INT-04).
+	outReq.Trailer = r.Trailer
 
-	resp, err := p.transport.RoundTrip(outReq)
+	resp, err := p.transport.RoundTrip(withUpstreamTrace(outReq, w))
 	if err != nil {
 		logError("http/roundtrip", err, clientIP, credID)
 		http.Error(w, "upstream error", http.StatusBadGateway)
@@ -118,16 +124,19 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	// The browser's copy may predate a rule that now applies to the page,
-	// so a 304 could keep it unfiltered. Fetch the page once without the
-	// client's validators; if filtering then leaves it unchanged, the
-	// origin's 304 still stands and is what the client gets.
-	var notModified *http.Response
+	// and the proxy cannot tell whether it was filtered. So a 304 for a
+	// page that filtering may change is fetched once more without the
+	// client's validators, and whatever that returns goes through normal
+	// handling, even when the body or validators turn out unchanged
+	// (#46 decision). Only a refetch that fails before any response
+	// leaves the origin's 304 in place.
 	if resp.StatusCode == http.StatusNotModified && revalidationRefetchEligible(r) && p.htmlFilteringMayApply(r.URL.Hostname(), clientIP) {
-		if fresh, err := p.transport.RoundTrip(unconditionalRequest(outReq)); err == nil {
+		if fresh, err := p.transport.RoundTrip(withUpstreamTrace(unconditionalRequest(outReq, r.Context()), w)); err == nil {
 			defer fresh.Body.Close()
-			notModified, resp = resp, fresh
+			resp = fresh
 		} else {
-			logError("http/refetch", err, clientIP, credID)
+			// No URL, client or error text: the error can name the origin.
+			slog.Warn("http/refetch", "result", "forwarding the origin's 304 after the unconditional refetch failed; the client's cached copy may predate a rule change")
 		}
 	}
 
@@ -156,15 +165,13 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 					logError("http/html-stream", err, clientIP, credID)
 					panic(http.ErrAbortHandler)
 				}
+				// Digests and the like describe the original representation.
+				dropRepresentationFields(resp.Trailer)
 				writeResponseTrailers(w, resp)
 				logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
 				return
 			}
 		}
-	}
-	if notModified != nil && resp.StatusCode == http.StatusOK {
-		// Filtering would not change the page: the client's copy is current.
-		resp = notModified
 	}
 
 	writeResponseHeader(w, resp)
@@ -236,6 +243,7 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	// Re-add the upgrade headers that were stripped as hop-by-hop
 	outReq.Header.Set("Connection", "Upgrade")
 	outReq.Header.Set("Upgrade", r.Header.Get("Upgrade"))
+	nominateTE(outReq.Header)
 
 	resp, err := p.transport.RoundTrip(outReq)
 	if err != nil {
@@ -310,13 +318,15 @@ func revalidationRefetchEligible(r *http.Request) bool {
 	return false
 }
 
-// unconditionalRequest repeats req once without cache validators.
-func unconditionalRequest(req *http.Request) *http.Request {
-	again := req.Clone(req.Context())
+// unconditionalRequest repeats req once without cache validators, on ctx
+// so the first request's trace is not attached twice.
+func unconditionalRequest(req *http.Request, ctx context.Context) *http.Request {
+	again := req.Clone(ctx)
 	again.Header.Del("If-None-Match")
 	again.Header.Del("If-Modified-Since")
 	again.Body = http.NoBody
 	again.ContentLength = 0
+	again.Trailer = nil
 	return again
 }
 
@@ -416,23 +426,63 @@ func prepareOutboundHeaders(dst http.Header, r *http.Request) {
 	appendVia(dst, r.ProtoMajor, r.ProtoMinor)
 }
 
-// withInformationalForwarding relays interim responses such as 103 Early
-// Hints, which RFC 9110 section 15.2 requires a proxy to forward. 100
-// Continue and 101 are left to net/http and the upgrade path.
-func withInformationalForwarding(req *http.Request, w http.ResponseWriter) *http.Request {
-	trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
-		if code == http.StatusContinue || code == http.StatusSwitchingProtocols {
+// withUpstreamTrace adapts req to the upstream connection once net/http has
+// chosen it, and relays interim responses such as 103 Early Hints, which RFC
+// 9110 section 15.2 requires a proxy to forward. 100 Continue and 101 are
+// left to net/http and the upgrade path.
+func withUpstreamTrace(req *http.Request, w http.ResponseWriter) *http.Request {
+	var h2 atomic.Bool
+	header := req.Header
+	trace := &httptrace.ClientTrace{
+		// GotConn runs before net/http writes the request. Only HTTP/1.1
+		// has a Connection header (RFC 9113 section 8.2.2 forbids it, and
+		// net/http's HTTP/2 client rejects it).
+		GotConn: func(info httptrace.GotConnInfo) {
+			tc, ok := info.Conn.(interface{ ConnectionState() tls.ConnectionState })
+			h2.Store(ok && tc.ConnectionState().NegotiatedProtocol == "h2")
+			if h2.Load() {
+				// Only the nomination can be here: prepareOutboundHeaders
+				// removed the client's Connection header.
+				header.Del("Connection")
+			} else {
+				nominateTE(header)
+			}
+		},
+		Got1xxResponse: func(code int, interim textproto.MIMEHeader) error {
+			if code == http.StatusContinue || code == http.StatusSwitchingProtocols {
+				return nil
+			}
+			h := w.Header()
+			copyHeaders(h, http.Header(interim))
+			removeHopByHopHeaders(h)
+			if h2.Load() {
+				appendVia(h, 2, 0)
+			} else {
+				appendVia(h, 1, 1)
+			}
+			w.WriteHeader(code)
+			// Interim headers must not leak into the final response.
+			clear(h)
 			return nil
-		}
-		h := w.Header()
-		copyHeaders(h, http.Header(header))
-		removeHopByHopHeaders(h)
-		w.WriteHeader(code)
-		// Interim headers must not leak into the final response.
-		clear(h)
-		return nil
-	}}
+		},
+	}
 	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+}
+
+// nominateTE lists TE in Connection, as RFC 9110 section 10.1.4 requires of
+// an HTTP/1.1 sender of TE.
+func nominateTE(h http.Header) {
+	if h.Get("Te") == "" {
+		return
+	}
+	for _, value := range h.Values("Connection") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(textproto.TrimString(token), "TE") {
+				return
+			}
+		}
+	}
+	h.Add("Connection", "TE")
 }
 
 // writeResponseHeader forwards an upstream response's header section (INT-04).

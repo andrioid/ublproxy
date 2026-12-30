@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -58,7 +59,9 @@ type exchange struct {
 	resp  *http.Response
 	body  []byte
 	early []int // informational (1xx) status codes before the final response
-	err   error
+	// earlyVia is each informational response's Via value.
+	earlyVia []string
+	err      error
 }
 
 // dialProxyHost opens an intercepted TLS connection for host, through CONNECT
@@ -122,9 +125,10 @@ func roundTrip(t *testing.T, conn *tls.Conn, req *http.Request) exchange {
 			},
 		}
 		t.Cleanup(tr.CloseIdleConnections)
-		trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+		trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, h textproto.MIMEHeader) error {
 			mu.Lock()
 			ex.early = append(ex.early, code)
+			ex.earlyVia = append(ex.earlyVia, strings.Join(h.Values("Via"), ", "))
 			mu.Unlock()
 			return nil
 		}}
@@ -139,6 +143,7 @@ func roundTrip(t *testing.T, conn *tls.Conn, req *http.Request) exchange {
 					break
 				}
 				ex.early = append(ex.early, ex.resp.StatusCode)
+				ex.earlyVia = append(ex.earlyVia, strings.Join(ex.resp.Header.Values("Via"), ", "))
 			}
 		}
 	}
@@ -345,6 +350,15 @@ func TestTransparencyRequestHeaders(t *testing.T) {
 			if direct.Get("Te") != "trailers" || proxied.Get("Te") != "trailers" {
 				t.Errorf("TE: direct %q, proxied %q", direct.Get("Te"), proxied.Get("Te"))
 			}
+			// RFC 9110 section 10.1.4: whoever sends TE also nominates it in
+			// Connection. HTTP/2 has no Connection header (RFC 9113 8.2.2).
+			if tc.upH2 {
+				if v := proxied.Values("Connection"); len(v) != 0 {
+					t.Errorf("Connection sent to an HTTP/2 origin: %q", v)
+				}
+			} else if !headerHasToken(proxied, "Connection", "te") {
+				t.Errorf("TE not nominated in Connection: %q", proxied.Values("Connection"))
+			}
 			if !tc.downH2 && proxied.Get("X-Hop-Only") != "" {
 				t.Errorf("Connection-nominated header forwarded upstream: %q", proxied.Get("X-Hop-Only"))
 			}
@@ -454,7 +468,9 @@ func TestTransparencyEarlyHints(t *testing.T) {
 		t.Run(tc.subtestN, func(t *testing.T) {
 			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Link", "</style.css>; rel=preload; as=style")
+				w.Header().Set("Via", "1.1 origin-cache")
 				w.WriteHeader(http.StatusEarlyHints)
+				w.Header().Del("Via")
 				w.Header().Set("Content-Type", "text/plain")
 				io.WriteString(w, "final")
 			}), blocklist.NewRuleSet())
@@ -464,13 +480,21 @@ func TestTransparencyEarlyHints(t *testing.T) {
 			if !reflect.DeepEqual(direct.early, []int{103}) || !reflect.DeepEqual(proxied.early, direct.early) {
 				t.Errorf("informational responses: direct %v, proxied %v", direct.early, proxied.early)
 			}
+			// Every forwarded message gets this hop's Via entry (RFC 9110
+			// section 7.6.3), naming the protocol received from the origin.
+			wantVia := "1.1 origin-cache, 1.1 " + viaPseudonym
+			if tc.upH2 {
+				wantVia = "1.1 origin-cache, 2 " + viaPseudonym
+			}
+			if !reflect.DeepEqual(proxied.earlyVia, []string{wantVia}) {
+				t.Errorf("103 Via = %q, want %q", proxied.earlyVia, wantVia)
+			}
 		})
 	}
 }
 
 // FLT-02, #46: a browser holding a validator for a page that was not
 // filtered when cached must not be told to reuse it once a rule now applies.
-// Decision-dependent: see the #46 report for the options.
 func TestTransparencyRevalidationAfterRuleChange(t *testing.T) {
 	for _, tc := range transparencyMatrix() {
 		t.Run(tc.subtestN, func(t *testing.T) {
@@ -920,30 +944,58 @@ func assertGenericViaPseudonym(t *testing.T) {
 	}
 }
 
-// #46 refetch guards. The client's conditional request is forwarded as sent
-// (RFC 9110 section 13.2.1). Only an eligible document GET that came back
-// 304 while filtering may apply is fetched again, once, without validators.
+// #46 refetch policy (architect decision). The client's conditional request
+// is forwarded as sent (RFC 9110 section 13.2.1). An eligible document GET
+// that comes back 304 while filtering may apply is fetched once more without
+// validators, and whatever that refetch returns goes to the client through
+// normal handling: a body the client may already hold is still sent, because
+// the proxy cannot tell whether that copy was filtered.
 func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 	type seenRequest struct{ method, inm, rng, ifMatch string }
+	const page = `<html><head></head><body><div class="late">promo</div></body></html>`
+	// fresh answers the unconditional refetch; nil serves page with ETag "v1".
+	type freshFunc func(w http.ResponseWriter)
+	status := func(code int) freshFunc {
+		return func(w http.ResponseWriter) { w.WriteHeader(code) }
+	}
+	withETag := func(etag string) freshFunc {
+		return func(w http.ResponseWriter) {
+			if etag != "" {
+				w.Header().Set("ETag", etag)
+			}
+			w.Header().Set("Content-Type", "text/html")
+			io.WriteString(w, page)
+		}
+	}
 	cases := []struct {
 		name     string
 		rules    []string
 		edit     func(*http.Request)
-		alwaysNM bool // origin answers 304 even without validators
-		want     int  // status the client gets
-		requests int  // requests the origin sees
+		fresh    freshFunc
+		want     int    // status the client gets
+		wantETag string // ETag the client gets
+		wantCSP  string // a policy the client must get
+		edited   bool   // whether the body must be filtered
+		requests int    // requests the origin sees
 	}{
-		{name: "unchanged after refetch keeps the origin's 304", rules: []string{"example.com##.never-present"}, want: 304, requests: 2},
-		{name: "refetch happens at most once", rules: []string{"example.com##.late"}, alwaysNM: true, want: 304, requests: 2},
-		{name: "no rule can edit the page", rules: []string{"other.example##.late"}, want: 304, requests: 1},
-		{name: "sub-resource", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "script") }, want: 304, requests: 1},
-		{name: "range", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("Range", "bytes=0-10") }, want: 304, requests: 1},
-		{name: "if-match", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("If-Match", `"v1"`) }, want: 304, requests: 1},
+		{name: "unchanged page, same validator", rules: []string{"example.com##.never-present"}, want: 200, wantETag: `"v1"`, requests: 2},
+		{name: "edited page", rules: []string{"example.com##.late"}, want: 200, edited: true, requests: 2},
+		{name: "changed validator", rules: []string{"example.com##.never-present"}, fresh: withETag(`"v2"`), want: 200, wantETag: `"v2"`, requests: 2},
+		{name: "weak validator", rules: []string{"example.com##.never-present"}, fresh: withETag(`W/"v1"`), want: 200, wantETag: `W/"v1"`, requests: 2},
+		{name: "missing validator", rules: []string{"example.com##.never-present"}, fresh: withETag(""), want: 200, requests: 2},
+		{name: "header modifier", rules: []string{"example.com##.never-present", "||example.com^$csp=script-src 'none'"}, want: 200, wantETag: `"v1"`, wantCSP: "script-src 'none'", requests: 2},
+		{name: "refetch answered 304", rules: []string{"example.com##.late"}, fresh: status(http.StatusNotModified), want: 304, wantETag: `"v1"`, requests: 2},
+		{name: "refetch answered 503", rules: []string{"example.com##.late"}, fresh: status(http.StatusServiceUnavailable), want: 503, requests: 2},
+		{name: "refetch answered 419", rules: []string{"example.com##.late"}, fresh: status(419), want: 419, requests: 2},
+		{name: "no rule can edit the page", rules: []string{"other.example##.late"}, want: 304, wantETag: `"v1"`, requests: 1},
+		{name: "sub-resource", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "script") }, want: 304, wantETag: `"v1"`, requests: 1},
+		{name: "range", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("Range", "bytes=0-10") }, want: 304, wantETag: `"v1"`, requests: 1},
+		{name: "if-match", rules: []string{"example.com##.late"}, edit: func(r *http.Request) { r.Header.Set("If-Match", `"v1"`) }, want: 304, wantETag: `"v1"`, requests: 1},
 		{name: "unsafe method", rules: []string{"example.com##.late"}, edit: func(r *http.Request) {
 			r.Method = http.MethodPost
 			r.Body = io.NopCloser(strings.NewReader("x"))
 			r.ContentLength = 1
-		}, want: 304, requests: 1},
+		}, want: 304, wantETag: `"v1"`, requests: 1},
 	}
 	for _, tc := range transparencyMatrix() {
 		for _, c := range cases {
@@ -956,15 +1008,22 @@ func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 					mu.Lock()
 					seen = append(seen, seenRequest{r.Method, r.Header.Get("If-None-Match"), r.Header.Get("Range"), r.Header.Get("If-Match")})
 					mu.Unlock()
-					w.Header().Set("ETag", `"v1"`)
-					if c.alwaysNM || r.Header.Get("If-None-Match") == `"v1"` {
+					if r.Header.Get("If-None-Match") == `"v1"` {
+						w.Header().Set("ETag", `"v1"`)
 						w.WriteHeader(http.StatusNotModified)
 						return
 					}
-					w.Header().Set("Content-Type", "text/html")
-					io.WriteString(w, `<html><head></head><body><div class="late">promo</div></body></html>`)
+					if c.fresh != nil {
+						if c.want == http.StatusNotModified {
+							w.Header().Set("ETag", `"v1"`)
+						}
+						c.fresh(w)
+						return
+					}
+					withETag(`"v1"`)(w)
 				}), streamRules(c.rules...))
 				req := browserRequest(t, "example.com", "/")
+				req.Header.Set("Accept-Encoding", "identity")
 				req.Header.Set("If-None-Match", `"v1"`)
 				if c.edit != nil {
 					c.edit(req)
@@ -985,10 +1044,185 @@ func TestTransparencyRevalidationRefetchGuards(t *testing.T) {
 				if len(seen) == 2 && (seen[1].inm != "" || seen[1].method != http.MethodGet) {
 					t.Errorf("refetch kept validators or changed method: %+v", seen[1])
 				}
-				if got.resp.StatusCode == http.StatusNotModified && got.resp.Header.Get("ETag") != `"v1"` {
-					t.Errorf("304 lost the origin's validator: %v", got.resp.Header)
+				if c.wantETag != "" && got.resp.Header.Get("ETag") != c.wantETag {
+					t.Errorf("ETag %q, want %q", got.resp.Header.Get("ETag"), c.wantETag)
+				}
+				if c.wantCSP != "" && !strings.Contains(strings.Join(got.resp.Header.Values("Content-Security-Policy"), ", "), c.wantCSP) {
+					t.Errorf("header modifier lost: %v", got.resp.Header)
+				}
+				if c.want == http.StatusOK {
+					edited := strings.Contains(string(got.body), ".late {")
+					if edited != c.edited || (!c.edited && string(got.body) != page) {
+						t.Errorf("body edited=%t, want %t: %q", edited, c.edited, got.body)
+					}
 				}
 			})
 		}
 	}
+}
+
+// #46 refetch policy: only a refetch that fails before any response arrives
+// leaves the origin's 304 in place, with a warning that names no URL, query
+// or client. A refetch whose body fails is not masked with that 304.
+func TestTransparencyRevalidationRefetchFailures(t *testing.T) {
+	var logs syncBuffer
+	restore := replaceLogger(slog.NewTextHandler(&logs, nil))
+	defer restore()
+	for _, tc := range transparencyMatrix() {
+		for _, failure := range []string{"before response", "during body"} {
+			t.Run(tc.subtestN+"/"+failure, func(t *testing.T) {
+				var mu sync.Mutex
+				requests := 0
+				env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					requests++
+					mu.Unlock()
+					if r.Header.Get("If-None-Match") == `"v1"` {
+						// A new connection for the refetch: net/http retries
+						// a request that failed on a reused one.
+						w.Header().Set("Connection", "close")
+						w.Header().Set("ETag", `"v1"`)
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+					if failure == "during body" {
+						w.Header().Set("Content-Type", "text/html")
+						w.Header().Set("Content-Length", "1000")
+						io.WriteString(w, `<html><head></head><body>`)
+						w.(http.Flusher).Flush()
+					}
+					panic(http.ErrAbortHandler)
+				}), streamRules("example.com##.late"))
+				req := browserRequest(t, "example.com", "/private/page?token=secret-query")
+				req.Header.Set("If-None-Match", `"v1"`)
+				got := roundTrip(t, dialProxyHost(t, env, "example.com", tc.downH2), req)
+				mu.Lock()
+				n := requests
+				mu.Unlock()
+				if n != 2 {
+					t.Errorf("origin saw %d requests, want 2", n)
+				}
+				if failure == "during body" {
+					if got.err == nil || (got.resp != nil && got.resp.StatusCode == http.StatusNotModified) {
+						t.Errorf("failed refetch body became a clean response: %v %v", got.resp, got.err)
+					}
+					return
+				}
+				if got.err != nil || got.resp.StatusCode != http.StatusNotModified || got.resp.Header.Get("ETag") != `"v1"` {
+					t.Fatalf("want the origin's 304 after a failed refetch, got %v %v", got.resp, got.err)
+				}
+			})
+		}
+	}
+	out := logs.String()
+	if !strings.Contains(out, "http/refetch") || !strings.Contains(out, "level=WARN") {
+		t.Errorf("no refetch warning logged:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "http/refetch") {
+			continue
+		}
+		for _, private := range []string{"/private", "secret-query", "example.com", "127.0.0.1", "ip="} {
+			if strings.Contains(line, private) {
+				t.Errorf("refetch warning reveals %q: %s", private, line)
+			}
+		}
+	}
+}
+
+func headerHasToken(h http.Header, name, token string) bool {
+	for _, v := range h.Values(name) {
+		for _, t := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(t), token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// INT-04, RFC 9110 section 6.5, #46 review: request trailers reach the origin.
+func TestTransparencyRequestTrailers(t *testing.T) {
+	for _, tc := range transparencyMatrix() {
+		t.Run(tc.subtestN, func(t *testing.T) {
+			t.Parallel()
+			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				w.Header().Set("X-Body", string(body))
+				w.Header().Set("X-Trailer", r.Trailer.Get("X-End"))
+			}), blocklist.NewRuleSet())
+			direct, proxied := compareDirectAndProxied(t, env, tc, func() *http.Request {
+				req := browserRequest(t, "example.com", "/upload")
+				req.Method = http.MethodPost
+				req.Header.Set("Sec-Fetch-Dest", "empty")
+				req.Body = io.NopCloser(strings.NewReader("chunk"))
+				req.ContentLength = -1
+				req.Trailer = http.Header{"X-End": {"done"}}
+				return req
+			})
+			for name, ex := range map[string]exchange{"direct": direct, "proxied": proxied} {
+				if ex.resp.Header.Get("X-Body") != "chunk" || ex.resp.Header.Get("X-Trailer") != "done" {
+					t.Errorf("%s: origin saw body %q, trailer %q", name, ex.resp.Header.Get("X-Body"), ex.resp.Header.Get("X-Trailer"))
+				}
+			}
+		})
+	}
+}
+
+// #46 review: once a page is edited, trailers that describe the original
+// representation (digests) would be wrong. Other trailers are forwarded.
+func TestTransparencyEditedPageTrailers(t *testing.T) {
+	for _, tc := range transparencyMatrix() {
+		t.Run(tc.subtestN, func(t *testing.T) {
+			t.Parallel()
+			env := startInterceptedEnv(t, tc.mode, tc.upH2, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				w.Header().Set("Trailer", "Content-Digest, Repr-Digest, X-Checksum")
+				io.WriteString(w, `<html><head></head><body><div class="late">x</div>`)
+				w.(http.Flusher).Flush()
+				io.WriteString(w, `</body></html>`)
+				w.Header().Set("Content-Digest", "sha-256=:b3JpZ2luYWw=:")
+				w.Header().Set("Repr-Digest", "sha-256=:b3JpZ2luYWw=:")
+				w.Header().Set("X-Checksum", "kept")
+			}), streamRules("##.late"))
+			req := browserRequest(t, "example.com", "/")
+			req.Header.Set("TE", "trailers")
+			got := roundTrip(t, dialProxyHost(t, env, "example.com", tc.downH2), req)
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			if !strings.Contains(string(decodeFixtureBody(t, got.resp.Header.Get("Content-Encoding"), got.body)), ".late {") {
+				t.Fatal("fixture page was not edited")
+			}
+			for _, name := range []string{"Content-Digest", "Repr-Digest"} {
+				if v := got.resp.Trailer.Get(name); v != "" {
+					t.Errorf("stale %s trailer on the edited page: %q", name, v)
+				}
+				if headerHasToken(got.resp.Header, "Trailer", name) {
+					t.Errorf("edited page announces %s", name)
+				}
+			}
+			if got.resp.Trailer.Get("X-Checksum") != "kept" {
+				t.Errorf("other trailer lost: %v", got.resp.Trailer)
+			}
+		})
+	}
+}
+
+// syncBuffer collects log output written from several goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
