@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -257,158 +256,18 @@ func (h *transparentHTTPHandler) servePortal(w http.ResponseWriter, r *http.Requ
 }
 
 // forwardHTTP forwards an HTTP request to the upstream server determined
-// by the Host header. This is the transparent proxy equivalent of
-// proxyHandler.handleHTTP, but the destination comes from Host instead
-// of an absolute URL.
+// by the Host header. Only the destination differs from an explicit proxy
+// request, so it uses proxyHandler.handleHTTP: every forwarding path then
+// shares the same filtering, framing and header semantics (INT-02, #46).
 func (h *transparentHTTPHandler) forwardHTTP(w http.ResponseWriter, r *http.Request, host string) {
-	targetURL := "http://" + host + r.URL.RequestURI()
-	clientIP := clientIPFromRequest(r)
-	credID := h.proxy.credentialForIP(clientIP)
-
-	ctx := matchContextFromRequest(r)
-
-	// Apply $removeparam rules to strip tracking query parameters
-	if cleaned := h.proxy.applyRemoveParams(clientIP, targetURL, ctx); cleaned != targetURL {
-		targetURL = cleaned
-		if parsed, err := url.Parse(cleaned); err == nil {
-			r.URL = parsed
-		}
-	}
-
-	if rule, blocked := h.proxy.blockingDecision(clientIP, targetURL, ctx); blocked {
-		h.proxy.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
-		logBlocked(host, targetURL, rule.Text, clientIP, credID)
-		// Serve neutered resource if a $redirect directive matches
-		if name, ok := h.proxy.matchRedirect(clientIP, targetURL, ctx); ok {
-			if serveRedirectResource(w, name) {
-				return
-			}
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	// WebSocket and other protocol upgrades need special handling
-	if isWebSocketUpgrade(r.Header) {
-		h.forwardHTTPUpgrade(w, r, targetURL)
-		return
-	}
-
-	start := time.Now()
-
-	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, r.Body)
+	target, err := url.Parse("http://" + host + r.URL.RequestURI())
 	if err != nil {
-		logError("transparent-http/new-request", err, clientIP, credID)
+		logError("transparent-http/target", err, clientIPFromRequest(r), h.proxy.credentialForIP(clientIPFromRequest(r)))
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-
-	copyHeaders(outReq.Header, r.Header)
-	removeHopByHopHeaders(outReq.Header)
-
-	resp, err := h.proxy.transport.RoundTrip(outReq)
-	if err != nil {
-		logError("transparent-http/roundtrip", err, clientIP, credID)
-		http.Error(w, "upstream error", http.StatusBadGateway)
-		return
-	}
-	defer resp.Body.Close()
-
-	// Block based on response headers ($header= rules)
-	if rule, blocked := h.proxy.headerBlockingDecision(clientIP, targetURL, ctx, resp.Header); blocked {
-		resp.Body.Close()
-		h.proxy.logActivity(ActivityBlocked, host, targetURL, rule, clientIP, credID)
-		logBlocked(host, targetURL, rule.Text, clientIP, credID)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	// Inject $csp and $permissions response headers
-	h.proxy.allowedHosts.Add(outReq.URL.Hostname())
-	h.proxy.applyModifierHeaders(resp, clientIP, targetURL, ctx)
-
-	if r.Method != http.MethodHead {
-		if modified, stats := h.proxy.applyElementHiding(resp, host, clientIP); stats.Modified {
-			copyHeaders(w.Header(), resp.Header)
-			removeHopByHopHeaders(w.Header())
-			w.WriteHeader(resp.StatusCode)
-			w.Write(modified)
-			logRequest(r.Method, targetURL, resp.StatusCode, time.Since(start), clientIP, credID)
-			return
-		}
-	}
-
-	copyHeaders(w.Header(), resp.Header)
-	removeHopByHopHeaders(w.Header())
-	w.WriteHeader(resp.StatusCode)
-	io.Copy(w, resp.Body)
-
-	logRequest(r.Method, targetURL, resp.StatusCode, time.Since(start), clientIP, credID)
-}
-
-// forwardHTTPUpgrade handles WebSocket and other protocol upgrade requests
-// in transparent HTTP mode. It mirrors proxyHandler.handleHTTPUpgrade but
-// builds the target URL from the Host header.
-func (h *transparentHTTPHandler) forwardHTTPUpgrade(w http.ResponseWriter, r *http.Request, targetURL string) {
-	clientIP := clientIPFromRequest(r)
-	credID := h.proxy.credentialForIP(clientIP)
-
-	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL, r.Body)
-	if err != nil {
-		logError("transparent-http/upgrade/new-request", err, clientIP, credID)
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-
-	copyHeaders(outReq.Header, r.Header)
-	removeHopByHopHeaders(outReq.Header)
-
-	// Re-add the upgrade headers that were stripped as hop-by-hop
-	outReq.Header.Set("Connection", "Upgrade")
-	outReq.Header.Set("Upgrade", r.Header.Get("Upgrade"))
-
-	resp, err := h.proxy.transport.RoundTrip(outReq)
-	if err != nil {
-		logError("transparent-http/upgrade/roundtrip", err, clientIP, credID)
-		http.Error(w, "upstream error", http.StatusBadGateway)
-		return
-	}
-
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		defer resp.Body.Close()
-		copyHeaders(w.Header(), resp.Header)
-		removeHopByHopHeaders(w.Header())
-		w.WriteHeader(resp.StatusCode)
-		io.Copy(w, resp.Body)
-		return
-	}
-
-	upstreamConn, ok := resp.Body.(io.ReadWriteCloser)
-	if !ok {
-		resp.Body.Close()
-		http.Error(w, "upstream does not support hijacking", http.StatusInternalServerError)
-		return
-	}
-	defer upstreamConn.Close()
-
-	hijacker, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "hijacking not supported", http.StatusInternalServerError)
-		return
-	}
-
-	clientConn, clientBuf, err := hijacker.Hijack()
-	if err != nil {
-		logError("transparent-http/upgrade/hijack", err, clientIP, credID)
-		return
-	}
-	defer clientConn.Close()
-
-	resp.Body = nil
-	resp.Write(clientConn)
-	clientBuf.Flush()
-
-	bidirectionalCopy(clientConn, upstreamConn)
+	r.URL = target
+	h.proxy.handleHTTP(w, r)
 }
 
 // serveTransparentTLS accepts raw TCP connections on the listener and

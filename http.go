@@ -5,7 +5,10 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,8 +106,8 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength == 0 {
 		outReq.Body = http.NoBody
 	}
-	copyHeaders(outReq.Header, r.Header)
-	removeHopByHopHeaders(outReq.Header)
+	prepareOutboundHeaders(outReq.Header, r)
+	outReq = withInformationalForwarding(outReq, w)
 
 	resp, err := p.transport.RoundTrip(outReq)
 	if err != nil {
@@ -130,19 +133,17 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// Replace ad elements in HTML responses (skip HEAD — no body to modify).
 	if r.Method != http.MethodHead {
 		if modified, stats := p.applyElementHiding(resp, r.URL.Hostname(), clientIP); stats.Modified {
-			copyHeaders(w.Header(), resp.Header)
-			removeHopByHopHeaders(w.Header())
-			w.WriteHeader(resp.StatusCode)
+			writeResponseHeader(w, resp)
 			w.Write(modified)
+			writeResponseTrailers(w, resp)
 			logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
 			return
 		}
 	}
 
-	copyHeaders(w.Header(), resp.Header)
-	removeHopByHopHeaders(w.Header())
-	w.WriteHeader(resp.StatusCode)
+	writeResponseHeader(w, resp)
 	copyResponseBody(w, resp)
+	writeResponseTrailers(w, resp)
 
 	logRequest(r.Method, r.URL.String(), resp.StatusCode, time.Since(start), clientIP, credID)
 }
@@ -204,8 +205,7 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	if r.ContentLength == 0 {
 		outReq.Body = http.NoBody
 	}
-	copyHeaders(outReq.Header, r.Header)
-	removeHopByHopHeaders(outReq.Header)
+	prepareOutboundHeaders(outReq.Header, r)
 
 	// Re-add the upgrade headers that were stripped as hop-by-hop
 	outReq.Header.Set("Connection", "Upgrade")
@@ -221,10 +221,9 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		// Not a 101 — fall back to normal response handling
 		defer resp.Body.Close()
-		copyHeaders(w.Header(), resp.Header)
-		removeHopByHopHeaders(w.Header())
-		w.WriteHeader(resp.StatusCode)
+		writeResponseHeader(w, resp)
 		copyResponseBody(w, resp)
+		writeResponseTrailers(w, resp)
 		return
 	}
 
@@ -252,6 +251,7 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	defer clientConn.Close()
 
 	// Write the 101 response to the client
+	appendVia(resp.Header, resp.ProtoMajor, resp.ProtoMinor)
 	resp.Body = nil // don't write the body, just headers
 	resp.Write(clientConn)
 	clientBuf.Flush()
@@ -304,8 +304,101 @@ func copyHeaders(dst, src http.Header) {
 	}
 }
 
+// removeHopByHopHeaders also removes the fields a Connection header names,
+// which belong to that one hop (RFC 9110 section 7.6.1).
 func removeHopByHopHeaders(h http.Header) {
+	for _, value := range h.Values("Connection") {
+		for _, name := range strings.Split(value, ",") {
+			if name = textproto.TrimString(name); name != "" {
+				h.Del(name)
+			}
+		}
+	}
 	for _, header := range hopByHopHeaders {
 		h.Del(header)
+	}
+}
+
+// viaPseudonym is the received-by part of ublproxy's Via entries. RFC 9110
+// section 7.6.3 allows a pseudonym; this one is deliberately generic so it
+// names no product, account, portal or machine (SEC-09).
+const viaPseudonym = "proxy"
+
+// appendVia adds this hop's entry after any existing chain, naming the
+// protocol version the message was received with ("1.1", "2").
+func appendVia(h http.Header, major, minor int) {
+	version := strconv.Itoa(major)
+	if major < 2 {
+		version += "." + strconv.Itoa(minor)
+	}
+	h.Add("Via", version+" "+viaPseudonym)
+}
+
+// prepareOutboundHeaders copies the client's end-to-end request headers and
+// adds nothing a direct request would not carry, apart from Via.
+func prepareOutboundHeaders(dst http.Header, r *http.Request) {
+	copyHeaders(dst, r.Header)
+	removeHopByHopHeaders(dst)
+	// TE is hop-by-hop, but "trailers" announces end-to-end support that
+	// gRPC and similar protocols depend on (as httputil.ReverseProxy does).
+	for _, value := range r.Header.Values("Te") {
+		for _, coding := range strings.Split(value, ",") {
+			if strings.EqualFold(textproto.TrimString(coding), "trailers") {
+				dst.Set("Te", "trailers")
+			}
+		}
+	}
+	// net/http sends its own product name when User-Agent is absent; an
+	// empty value tells it to send none, as the client did.
+	if _, ok := r.Header["User-Agent"]; !ok {
+		dst["User-Agent"] = []string{""}
+	}
+	appendVia(dst, r.ProtoMajor, r.ProtoMinor)
+}
+
+// withInformationalForwarding relays interim responses such as 103 Early
+// Hints, which RFC 9110 section 15.2 requires a proxy to forward. 100
+// Continue and 101 are left to net/http and the upgrade path.
+func withInformationalForwarding(req *http.Request, w http.ResponseWriter) *http.Request {
+	trace := &httptrace.ClientTrace{Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+		if code == http.StatusContinue || code == http.StatusSwitchingProtocols {
+			return nil
+		}
+		h := w.Header()
+		copyHeaders(h, http.Header(header))
+		removeHopByHopHeaders(h)
+		w.WriteHeader(code)
+		// Interim headers must not leak into the final response.
+		clear(h)
+		return nil
+	}}
+	return req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+}
+
+// writeResponseHeader forwards an upstream response's header section.
+func writeResponseHeader(w http.ResponseWriter, resp *http.Response) {
+	h := w.Header()
+	copyHeaders(h, resp.Header)
+	removeHopByHopHeaders(h)
+	// Without this, net/http would sniff a Content-Type the origin chose
+	// not to send, overriding its nosniff intent.
+	if _, ok := resp.Header["Content-Type"]; !ok {
+		h["Content-Type"] = nil
+	}
+	if len(resp.Trailer) > 0 {
+		names := make([]string, 0, len(resp.Trailer))
+		for name := range resp.Trailer {
+			names = append(names, name)
+		}
+		h.Set("Trailer", strings.Join(names, ", "))
+	}
+	appendVia(h, resp.ProtoMajor, resp.ProtoMinor)
+	w.WriteHeader(resp.StatusCode)
+}
+
+// writeResponseTrailers copies trailers once the body has been read.
+func writeResponseTrailers(w http.ResponseWriter, resp *http.Response) {
+	for name, values := range resp.Trailer {
+		w.Header()[http.TrailerPrefix+name] = values
 	}
 }

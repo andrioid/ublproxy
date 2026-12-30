@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
+	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -179,7 +180,13 @@ func compareDirectAndProxied(t *testing.T, env *interceptedEnv, tc transparencyC
 	return direct, proxied
 }
 
+// headerDiff ignores Via: RFC 9110 section 7.6.3 requires this hop to add
+// its own entry, which TestTransparencyRequestHeaders and
+// TestTransparencyResponseHeaders check exactly.
 func headerDiff(direct, proxied http.Header) []string {
+	direct, proxied = direct.Clone(), proxied.Clone()
+	direct.Del("Via")
+	proxied.Del("Via")
 	keys := map[string]bool{}
 	for k := range direct {
 		keys[k] = true
@@ -362,6 +369,8 @@ func TestTransparencyRequestHeaders(t *testing.T) {
 				// A client may legitimately send no User-Agent at all.
 				req.Header["User-Agent"] = []string{""}
 				req.Header.Set("X-End-To-End", "kept")
+				// An earlier intermediary's entry must survive (RFC 9110 7.6.3).
+				req.Header.Set("Via", "1.0 corp-gateway")
 				// gRPC and similar clients announce trailer support.
 				req.Header.Set("TE", "trailers")
 				if !tc.downH2 {
@@ -386,7 +395,18 @@ func TestTransparencyRequestHeaders(t *testing.T) {
 			if !tc.downH2 && proxied.Get("X-Hop-Only") != "" {
 				t.Errorf("Connection-nominated header forwarded upstream: %q", proxied.Get("X-Hop-Only"))
 			}
-			for _, name := range []string{"Via", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
+			// The proxy appends one Via entry: the protocol it received from
+			// the client and a generic pseudonym that names no product,
+			// account or internal host (SEC-09).
+			wantVia := "1.0 corp-gateway, 1.1 " + viaPseudonym
+			if tc.downH2 {
+				wantVia = "1.0 corp-gateway, 2 " + viaPseudonym
+			}
+			if got := strings.Join(proxied.Values("Via"), ", "); got != wantVia || direct.Get("Via") != "1.0 corp-gateway" {
+				t.Errorf("Via: direct %q, proxied %q, want %q", direct.Get("Via"), got, wantVia)
+			}
+			assertGenericViaPseudonym(t)
+			for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
 				if proxied.Get(name) != "" {
 					t.Errorf("proxy added %s: %q", name, proxied.Get(name))
 				}
@@ -416,6 +436,10 @@ func TestTransparencyResponseHeaders(t *testing.T) {
 					h["Date"] = nil
 					h.Set("X-Content-Type-Options", "nosniff")
 					io.WriteString(w, "<b>plain bytes</b>")
+				case "/via":
+					h.Set("Content-Type", "text/plain")
+					h.Set("Via", "1.1 origin-cache")
+					io.WriteString(w, "ok")
 				case "/hop":
 					h.Set("Content-Type", "text/plain")
 					h.Set("Connection", "X-Resp-Hop")
@@ -443,6 +467,18 @@ func TestTransparencyResponseHeaders(t *testing.T) {
 			}
 			if v, ok := proxied.resp.Header["Content-Type"]; ok {
 				t.Errorf("proxy synthesized Content-Type: %q", v)
+			}
+
+			// The response entry names the protocol received from the origin.
+			_, proxied = compareDirectAndProxied(t, env, tc, func() *http.Request {
+				return browserRequest(t, "example.com", "/via")
+			})
+			wantVia := "1.1 origin-cache, 1.1 " + viaPseudonym
+			if tc.upH2 {
+				wantVia = "1.1 origin-cache, 2 " + viaPseudonym
+			}
+			if got := strings.Join(proxied.resp.Header.Values("Via"), ", "); got != wantVia {
+				t.Errorf("response Via = %q, want %q", got, wantVia)
 			}
 
 			if !tc.upH2 {
@@ -912,5 +948,20 @@ func TestPreDecryptionClassificationIsolatedSets(t *testing.T) {
 				t.Errorf("%s: got %q, want %q", tc.host, got, tc.want)
 			}
 		})
+	}
+}
+
+// assertGenericViaPseudonym keeps the Via entry free of anything that would
+// identify ublproxy, its portal or the machine running it (SEC-09).
+func assertGenericViaPseudonym(t *testing.T) {
+	t.Helper()
+	lower := strings.ToLower(viaPseudonym)
+	for _, banned := range []string{"ublproxy", "ubl", "go-http", "golang", "portal", ".", ":"} {
+		if strings.Contains(lower, banned) {
+			t.Errorf("Via pseudonym %q contains %q", viaPseudonym, banned)
+		}
+	}
+	if host, err := os.Hostname(); err == nil && host != "" && strings.Contains(lower, strings.ToLower(host)) {
+		t.Errorf("Via pseudonym %q names this host", viaPseudonym)
 	}
 }
