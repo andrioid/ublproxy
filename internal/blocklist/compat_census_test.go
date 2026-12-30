@@ -67,8 +67,7 @@ func classifyEntry(line string) entryClass {
 	}
 	if warning != "" {
 		if strings.HasSuffix(warning, ": empty pattern after options") {
-			// Valid elsewhere ("$removeparam=fbclid" applies to every URL),
-			// but Compile requires a pattern.
+			// Only removeparam currently supports an implicit wildcard.
 			return entryClass{Status: entryUnsupported, Kind: "options-only", Detail: warning}
 		}
 		if strings.Contains(warning, ": unsupported option ") {
@@ -89,6 +88,8 @@ func classifyEntry(line string) entryClass {
 		return entryClass{Status: entryAccepted, Kind: "hostname"}
 	case len(rs.badfilters) > 0:
 		return entryClass{Status: entryAccepted, Kind: "badfilter"}
+	case len(rs.removeParamExc) > 0:
+		return entryClass{Status: entryAccepted, Kind: "removeparam-exception"}
 	case len(rs.removeParamRules) > 0:
 		return entryClass{Status: entryAccepted, Kind: "removeparam"}
 	case len(rs.cspRules)+len(rs.cspExceptions) > 0:
@@ -101,10 +102,6 @@ func classifyEntry(line string) entryClass {
 		return entryClass{Status: entryAccepted, Kind: "redirect"}
 	}
 	if rule := firstRule(rs.exceptions, rs.domainExc); rule != nil {
-		if rule.options.RemoveParamAll || rule.options.RemoveParam != "" {
-			// #52: AddException stores this as an ordinary allowlist entry.
-			return entryClass{Status: entryUnsupported, Kind: "removeparam-exception-broadened", Detail: "does not exempt parameters and can cancel ordinary blocking"}
-		}
 		if opt := rule.options.Unsupported; opt != "" {
 			// AddException keeps these; the exception applies as if the
 			// option were absent, which only means blocking less.

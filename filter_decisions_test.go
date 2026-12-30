@@ -245,3 +245,74 @@ func TestNamedHeaderExceptionWinningRuleReporting(t *testing.T) {
 		t.Errorf("winning rule absent from logs: %s", logs.String())
 	}
 }
+
+// A query exception must leave HTTPS interception and request blocking intact.
+func TestRemoveParamInterceptedRequest(t *testing.T) {
+	rules := decisionRules("$doc,removeparam=ref", "$removeparam=utm_source", "@@||shop.test^$removeparam=ref", "||shop.test/blocked")
+	env := startInterceptedEnv(t, "connect", true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Target", r.RequestURI)
+	}), rules)
+	// Fail before a regression could dial the fixture host outside loopback.
+	if env.proxy.isHostExcepted("127.0.0.1", "shop.test") {
+		t.Fatal("parameter exception enabled HTTPS passthrough")
+	}
+	for _, tc := range []struct {
+		path, target string
+		status       int
+	}{
+		{"/?ref=mail&utm_source=ad&item=a%2Bb&item=c", "/?ref=mail&item=a%2Bb&item=c", 200},
+		{"/blocked?ref=mail&utm_source=ad", "", 204},
+	} {
+		conn := dialProxyHost(t, env, "shop.test", true)
+		got := roundTrip(t, conn, browserRequest(t, "shop.test", tc.path))
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		if got.resp.StatusCode != tc.status || got.resp.Header.Get("X-Target") != tc.target {
+			t.Errorf("%s: status=%d target=%q, want %d %q", tc.path, got.resp.StatusCode, got.resp.Header.Get("X-Target"), tc.status, tc.target)
+		}
+	}
+}
+
+// RULE-01, RULE-04: only the owner's exceptions override network removals.
+func TestPersonalRemoveParamExceptions(t *testing.T) {
+	p := newTestProxyHandler()
+	p.baselineRules.Store(decisionRules("$removeparam=ref", "$removeparam=id,important", "$removeparam=x", "@@||shop.test^$removeparam=local", "||shop.test/blocked"))
+	p.sessions.Set("owner", sessionEntry{CredentialID: "owner"})
+	p.sessions.Set("other", sessionEntry{CredentialID: "other"})
+	p.userRules.Store("owner", decisionRules("@@||shop.test^$doc,removeparam=ref", "@@||shop.test^$removeparam=id", "@@||keep.test^$removeparam", "$removeparam=local"))
+	p.userRules.Store("other", decisionRules("$removeparam=local"))
+	for _, tc := range []struct {
+		ip, host string
+		typ      blocklist.ResourceType
+		want     string
+	}{
+		{"owner", "shop.test", blocklist.ResourceDocument, "ref=1&id=2&v=5"},
+		{"owner", "shop.test", blocklist.ResourceScript, "id=2&v=5"},
+		{"owner", "else.test", blocklist.ResourceDocument, "v=5"},
+		{"owner", "keep.test", blocklist.ResourceDocument, "ref=1&id=2&x=3&local=4&v=5"},
+		{"guest", "shop.test", blocklist.ResourceDocument, "local=4&v=5"},
+		{"other", "shop.test", blocklist.ResourceDocument, "v=5"},
+	} {
+		ctx := blocklist.MatchContext{ResourceType: tc.typ}
+		base := "https://" + tc.host + "/?"
+		got := p.applyRemoveParams(tc.ip, base+"ref=1&id=2&x=3&local=4&v=5", ctx)
+		if got != base+tc.want {
+			t.Errorf("%s %s type %v: got %q want %q", tc.ip, tc.host, tc.typ, got, base+tc.want)
+		}
+	}
+	if p.isHostExcepted("owner", "shop.test") || !p.shouldBlock("owner", "https://shop.test/blocked", blocklist.MatchContext{ResourceType: blocklist.ResourceDocument}) {
+		t.Error("personal parameter exception bypassed filtering")
+	}
+}
+
+func TestRemoveParamLayersUseOriginalURL(t *testing.T) {
+	p := newTestProxyHandler()
+	p.baselineRules.Store(decisionRules("$removeparam=tracking"))
+	p.sessions.Set("owner", sessionEntry{CredentialID: "owner"})
+	p.userRules.Store("owner", decisionRules("$removeparam=ref", "@@tracking=1$removeparam=ref"))
+	got := p.applyRemoveParams("owner", "https://shop.test/?tracking=1&ref=keep", blocklist.MatchContext{})
+	if got != "https://shop.test/?ref=keep" {
+		t.Fatalf("personal exception lost its trigger: %s", got)
+	}
+}

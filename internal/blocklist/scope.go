@@ -60,7 +60,7 @@ func ScopeRule(line, domain string) (string, error) {
 	// Options are split and trimmed the way parseOptions reads them. Every
 	// domain= and from= must name exactly this site.
 	scoped := false
-	for _, opt := range strings.Split(line[idx+1:], ",") {
+	for _, opt := range splitOptions(line[idx+1:]) {
 		name, value, ok := strings.Cut(strings.TrimSpace(opt), "=")
 		if !ok || (name != "domain" && name != "from") {
 			continue

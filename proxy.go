@@ -277,14 +277,7 @@ func (p *proxyHandler) applyRemoveParams(clientIP, rawURL string, ctx blocklist.
 	credID := p.credentialForIP(clientIP)
 	userRS := p.getUserRules(credID)
 
-	url := rawURL
-	if baseline != nil {
-		url = baseline.ApplyRemoveParams(url, ctx)
-	}
-	if userRS != nil {
-		url = userRS.ApplyRemoveParams(url, ctx)
-	}
-	return url
+	return baseline.ApplyRemoveParamsWithOverrides(rawURL, ctx, userRS)
 }
 
 // shouldBlockByHeader checks whether a response should be blocked based on

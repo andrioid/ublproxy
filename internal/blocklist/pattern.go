@@ -131,7 +131,6 @@ type Rule struct {
 	options      Options
 }
 
-// Compile parses an adblock filter pattern string into a Rule.
 // optionsIndex returns the index of the "$" that starts a rule's options, or
 // -1. In a regex rule ("/.../") a "$" can be an end anchor, and both the
 // regex and option values may contain "/$", so the options start at the
@@ -140,6 +139,15 @@ type Rule struct {
 // is a regex with no options ("/foo/bar$/", "/foo\/$/"). Other patterns,
 // including paths like "/ads/banner$script", use the last "$".
 func optionsIndex(pattern string) int {
+	// A removeparam regex may itself contain a dollar anchor. Look for its
+	// option delimiter before applying the ordinary last-dollar fallback.
+	if start := strings.Index(pattern, "removeparam=/"); start > 0 {
+		prefix := strings.TrimRight(pattern[:start], " \t")
+		if idx := strings.LastIndexByte(prefix, '$'); idx >= 0 &&
+			(idx+1 == len(prefix) || strings.HasSuffix(prefix, ",")) {
+			return idx
+		}
+	}
 	if len(pattern) >= 2 && pattern[0] == '/' {
 		for i := 2; i < len(pattern); i++ {
 			if pattern[i] == '$' && pattern[i-1] == '/' && startsWithOptionName(pattern[i+1:]) {
@@ -168,6 +176,11 @@ func startsWithOptionName(s string) bool {
 	return n > 0 && (n == len(s) || s[n] == '=' || s[n] == ',')
 }
 
+func (o *Options) removesParams() bool {
+	return o.RemoveParamAll || o.RemoveParam != ""
+}
+
+// Compile parses an adblock filter pattern string into a Rule.
 func Compile(pattern string) (*Rule, error) {
 	if pattern == "" {
 		return nil, errors.New("empty pattern")
@@ -179,7 +192,16 @@ func Compile(pattern string) (*Rule, error) {
 	if idx := optionsIndex(pattern); idx >= 0 {
 		optStr := pattern[idx+1:]
 		pattern = pattern[:idx]
-		r.options = parseOptions(optStr)
+		var err error
+		r.options, err = parseOptions(optStr)
+		if err != nil {
+			return nil, err
+		}
+		// REL-03: only a valid modifier can imply a wildcard. Never turn
+		// other options-only lines into global blocks or exceptions.
+		if pattern == "" && r.options.removesParams() {
+			pattern = "*"
+		}
 	}
 
 	if pattern == "" {
@@ -269,9 +291,50 @@ var resourceTypeOption = map[string]ResourceType{
 	"object-subrequest": ResourceObject, // legacy alias
 }
 
-func parseOptions(optStr string) Options {
+// Commas inside a removal regex (e.g. {2,4}) are part of the value.
+// Use the same boundaries when scoping a rule or disabling it via badfilter.
+func splitOptions(s string) []string {
+	if !strings.Contains(s, "removeparam=/") {
+		return strings.Split(s, ",")
+	}
+	var out []string
+	for s != "" {
+		opt := strings.TrimLeft(s, " \t")
+		end := strings.IndexByte(s, ',')
+		if strings.HasPrefix(opt, "removeparam=/") {
+			// A slash inside a character class or after an escape is data.
+			inClass := false
+			for i := len("removeparam=/"); i < len(opt); i++ {
+				switch opt[i] {
+				case '\\':
+					i++
+				case '[':
+					inClass = true
+				case ']':
+					inClass = false
+				case '/':
+					if !inClass {
+						end = strings.IndexByte(opt[i+1:], ',')
+						if end >= 0 {
+							end += len(s) - len(opt) + i + 1
+						}
+						i = len(opt)
+					}
+				}
+			}
+		}
+		if end < 0 {
+			return append(out, s)
+		}
+		out = append(out, s[:end])
+		s = s[end+1:]
+	}
+	return out
+}
+
+func parseOptions(optStr string) (Options, error) {
 	var opts Options
-	for _, opt := range strings.Split(optStr, ",") {
+	for _, opt := range splitOptions(optStr) {
 		opt = strings.TrimSpace(opt)
 		if opt == "" {
 			continue
@@ -361,17 +424,34 @@ func parseOptions(optStr string) Options {
 					}
 				}
 			}
-		case opt == "removeparam":
-			opts.RemoveParamAll = true
-		case strings.HasPrefix(opt, "removeparam="):
-			val := opt[len("removeparam="):]
-			if len(val) >= 2 && val[0] == '/' && val[len(val)-1] == '/' {
-				re, err := regexp.Compile(val[1 : len(val)-1])
-				if err == nil {
-					opts.RemoveParamRe = re
-				}
+		case opt == "removeparam" || strings.HasPrefix(opt, "removeparam="):
+			if opts.removesParams() {
+				return opts, errors.New("duplicate removeparam")
 			}
-			opts.RemoveParam = val
+			_, value, named := strings.Cut(opt, "=")
+			if !named {
+				opts.RemoveParamAll = true
+				continue
+			}
+			if value == "" {
+				return opts, errors.New("empty removeparam value")
+			}
+			opts.RemoveParam = value
+			if strings.HasPrefix(value, "/") {
+				expr, insensitive := strings.CutSuffix(value, "i")
+				if len(expr) < 3 || !strings.HasSuffix(expr, "/") {
+					return opts, errors.New("invalid removeparam regex")
+				}
+				expr = expr[1 : len(expr)-1]
+				if insensitive {
+					expr = "(?i)" + expr
+				}
+				re, err := regexp.Compile(expr)
+				if err != nil {
+					return opts, fmt.Errorf("invalid removeparam regex: %w", err)
+				}
+				opts.RemoveParamRe = re
+			}
 		case opt == "elemhide" || opt == "ehide":
 			opts.CosmeticOpt |= CosmeticElemHide
 		case opt == "generichide" || opt == "ghide":
@@ -417,7 +497,11 @@ func parseOptions(optStr string) Options {
 			}
 		}
 	}
-	return opts
+	if opts.removesParams() && (opts.CSPAll || opts.CSP != "" || opts.PermissionsAll || opts.Permissions != "" ||
+		opts.Header != nil || opts.Redirect != "" || opts.RedirectRule != "" || opts.RedirectAll || opts.CosmeticOpt != 0) {
+		return opts, errors.New("removeparam combined with another action")
+	}
+	return opts, nil
 }
 
 // parseHeaderOpt parses a $header= value into a HeaderOpt.

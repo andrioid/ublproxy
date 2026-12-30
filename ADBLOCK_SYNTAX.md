@@ -113,11 +113,9 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 
 | Option | Status | Notes |
 |--------|--------|-------|
+| `$removeparam` | Supported | Removes all query parameters or selects them by name or expression. See [Query parameter removal](#query-parameter-removal). |
 | `$csp=` | Supported | Injects `Content-Security-Policy` response header. Exceptions with `@@...$csp` (blanket) or `@@...$csp=value` (specific). The injected policy restricts the site, not ublproxy: element hiding CSS and scriptlets still run (see [Sites with a content security policy](#sites-with-a-content-security-policy)) |
 | `$permissions=` | Supported | Injects `Permissions-Policy` response header. `\|` separator converted to `, ` internally |
-
-`$csp=` and `$permissions=` add their header beside the site's own policies, never in place of them. A response that gets an added policy loses its `ETag` and `Last-Modified`, also when the site sends them as trailers, so the browser fetches it in full next time rather than revalidating a copy whose added policy may be out of date. A `304 Not Modified` never gets an added policy, because the browser would store it in place of the site's own. When a browser revalidates a page that such a rule now matches, ublproxy fetches the full page instead (see [HTTP semantics](CONTRIBUTING.md#http-semantics)).
-| `$removeparam=` | Supported | Strips query parameters (literal or `/regex/`). `$removeparam` without value strips all params |
 | `$redirect=` | Supported | 19 neutered resources (GIF, PNG, JS, CSS, HTML, JSON, TXT, MP3, MP4, VAST/VMAP XML, empty/none) with aliases. Exception handling (blanket + specific) |
 | `$redirect-rule=` | Supported | Creates redirect directive only (no blocking rule) |
 | `$empty` | Supported | Deprecated alias for `$redirect=empty` |
@@ -126,6 +124,23 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 | `$uritransform=` | Not implemented | Blocking rules using it are skipped (see below) |
 | `$urlskip=` | Not implemented | Blocking rules using it are skipped (see below) |
 | `$rewrite=` | Ignored | The rule blocks instead, which is close to the blank resource it asks for |
+
+`$csp=` and `$permissions=` add their header beside the site's own policies, never in place of them. A response that gets an added policy loses its `ETag` and `Last-Modified`, also when the site sends them as trailers, so the browser fetches it in full next time rather than revalidating a copy whose added policy may be out of date. A `304 Not Modified` never gets an added policy, because the browser would store it in place of the site's own. When a browser revalidates a page that such a rule now matches, ublproxy fetches the full page instead (see [HTTP semantics](CONTRIBUTING.md#http-semantics)).
+
+### Query parameter removal
+
+These rules change the request forwarded to the origin. The address bar and links in the page can still contain the original parameters. No cleanup list is enabled by default.
+
+```adblock
+$removeparam=utm_source
+$doc,removeparam=fbclid
+@@||shop.example^$removeparam=utm_source
+@@||login.example^$removeparam
+```
+
+The first rule works like `*$removeparam=utm_source`. The second removes `fbclid` only from document requests. On `shop.example` the third cancels just the first rule. On `login.example` the last cancels both. Both layers match the original URL before any parameters are removed. A personal exception overrides matching network removals for that user, including important network rules. A network exception leaves personal removal rules alone. They never allow blocked requests, disable DNS filtering or exempt a host from HTTPS inspection. A bare removal rule such as `||tracker.example^$removeparam` strips the entire query, which can break signed links.
+
+Literal names are case-sensitive. A regular expression such as `$removeparam=/^src=mail$/i` tests the raw key, an equals sign and the percent-decoded value. A literal plus stays a plus. Retained pairs keep their original spelling, order and duplicates. Expressions use Go regex syntax with an optional `i` flag. An exception must specify the same modifier value, including any expression and flag. A literal exception does not cancel a broader regex or a strip-all directive. Within a rule set, `$important` removals survive exceptions and `$badfilter` disables the matching directive.
 
 ### Unknown options
 
