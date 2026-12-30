@@ -4,11 +4,11 @@ How to measure what ublproxy does with each entry of a filter list, and how to s
 
 ## What is measured
 
-Each line goes through the real loader. The `!#if` preprocessor is shared with `LoadSource` (`scanSource` in `internal/blocklist/ruleset.go`), and every active line is passed to `AddLine` on an empty rule set. The line is then classified by where it ended up. If nothing was stored, the reason comes from the predicates the loader and selector validator already use (`internal/blocklist/compat_census_test.go`). All measurement code is in `_test.go` files, so the census adds no runtime API.
+The census shares the loader’s conditional preprocessing. After `scanSource` handles directives, the census identifies comments and headers and passes active rule candidates to `AddLine` on an empty rule set. The line is then classified by where it ended up. If nothing was stored, the reason comes from the predicates the loader and selector validator already use (`internal/blocklist/compat_census_test.go`). All measurement code is in `_test.go` files, so the census adds no runtime API.
 
 | Status | Meaning |
 | --- | --- |
-| accepted | Stored and applied as a filter. |
+| accepted | The loader keeps the entry without a known unsupported action. |
 | ignored | No effect, intentionally: comments, headers, blank lines, `!#if` directives, lines in inactive conditional sections, local hosts entries. |
 | unsupported | Syntax that other blockers apply and ublproxy recognises but does not apply. |
 | malformed | Cannot be parsed as the syntax it resembles. |
@@ -16,6 +16,8 @@ Each line goes through the real loader. The `!#if` preprocessor is shared with `
 Each status is broken down into kinds, such as `accepted/network-exception`, `unsupported/procedural-cosmetic` and `malformed/selector`. The corpus golden file lists every kind with an example. Some kinds to note:
 
 - `accepted/network-exception-broadened`: an exception with an option ublproxy can't evaluate is kept and applies as if the option were absent. That only means blocking less.
+- `unsupported/removeparam-exception-broadened` flags a parameter exception stored in the general allowlist. It can cancel an unrelated block while failing to protect the named parameter (issue #52).
+- `unsupported/generic-scriptlet-exception` identifies a generic scriptlet exception dropped as a comment. A parseable name still counts in the scriptlet inventory.
 - `unsupported/popup`: `$popup`-only rules are stored, but no proxied request is a popup.
 - `unsupported/options-only`: valid elsewhere (`$removeparam=fbclid` applies to every URL), but `Compile` requires a pattern.
 - `unsupported/scriptlet-unknown`, `scriptlet-exception-unknown`, `scriptlet-arguments`: the scriptlet is parsed but injects nothing. The census lists every unimplemented name with counts of rules and exceptions. An alias pointing at a missing implementation is shown as `rc -> remove-class`.
@@ -31,15 +33,15 @@ Use a Go 1.27 toolchain. If mise is untrusted, call the installed `go` binary di
 go test ./internal/blocklist -run 'TestClassifyEntry|TestCensus|TestCompatCorpus'
 
 # Pinned real-list snapshots: checks sha256 against the manifest, then compares with golden files
-UBLPROXY_COMPAT_SNAPSHOTS=$PWD/tmp/compat-snapshots go test ./internal/blocklist -run TestCompatSnapshots -v
+UBLPROXY_COMPAT_SNAPSHOTS=$PWD/tmp/compat-snapshots go test ./internal/blocklist -count=1 -run TestCompatSnapshots -v
 
 # Any local lists, unpinned: files or directories of *.txt, separated by ':'
 UBLPROXY_COMPAT_AUDIT=$PWD/tmp/lists:$PWD/tmp/other.txt \
 UBLPROXY_COMPAT_REPORT=$PWD/tmp/compat-report.txt \
-  go test ./internal/blocklist -run TestCompatAudit -v
+  go test ./internal/blocklist -count=1 -run TestCompatAudit -v
 ```
 
-The audit logs a census for each file. The optional report also lists every entry that is not accepted, with `file:line`, its status, kind and reason. Pass absolute paths, because `go test` runs in the package directory. Keep snapshots and reports in `tmp/`.
+The audit logs a census for each file. The optional report also lists ignored, unsupported and malformed entries except blanks and comments, with `file:line`, its status, kind and reason. Pass absolute paths, because `go test` runs in the package directory. Keep snapshots and reports in `tmp/`.
 
 ## Versioned inputs
 
@@ -56,7 +58,7 @@ The audit logs a census for each file. The optional report also lists every entr
      curl -fsSL "$url" -o "tmp/compat-snapshots/$name.txt"; done < internal/blocklist/testdata/compat/snapshots.txt
    ```
 2. Update the retrieval dates in `snapshots.txt`.
-3. Run `UBLPROXY_COMPAT_SNAPSHOTS=$PWD/tmp/compat-snapshots go test ./internal/blocklist -run TestCompatSnapshots -update-compat`. This rewrites the sha256 values and the golden files.
+3. Run `UBLPROXY_COMPAT_SNAPSHOTS=$PWD/tmp/compat-snapshots go test ./internal/blocklist -count=1 -run TestCompatSnapshots -update-compat`. This rewrites the sha256 values and the golden files.
 4. Review `git diff`. A refresh changes only the snapshot files. If a change to parsing or scriptlets alters `corpus.golden`, rerun with `-update-compat` and explain the change in the commit.
 
 To add a list, append a line with `-` as its sha256 and run step 3.

@@ -48,6 +48,9 @@ func TestClassifyEntry(t *testing.T) {
 		{"||ads.example^$replace=/a/b/", entryUnsupported, "option"},
 		{"/a[/", entryMalformed, "network"},
 		{"$third-party", entryUnsupported, "options-only"},
+		{"@@||shop.example^$removeparam=ref", entryUnsupported, "removeparam-exception-broadened"},
+		{"@@||shop.example^$removeparam", entryUnsupported, "removeparam-exception-broadened"},
+		{"#@#+js(nostif, x)", entryUnsupported, "generic-scriptlet-exception"},
 		{"$removeparam=fbclid", entryUnsupported, "options-only"},
 		{"@@$generichide", entryUnsupported, "options-only"},
 		{"##.ad", entryAccepted, "element-hiding"},
@@ -87,17 +90,17 @@ func TestClassifyEntry(t *testing.T) {
 }
 
 // Classification must agree with what loading the line does to a rule set:
-// only accepted entries may change it.
+// some unsupported entries are stored even though their intended action is missing.
 func TestClassifyEntryAgreesWithLoader(t *testing.T) {
 	for _, line := range readCorpusLines(t, filepath.Join(compatDir, "corpus.txt")) {
 		rs := NewRuleSet()
 		rs.AddLine(line)
 		stored := storedFilters(rs) > 0
 		got := classifyEntry(line)
-		// Unsupported scriptlets and $popup rules are stored but never applied.
-		inert := got.Kind == "scriptlet-unknown" || got.Kind == "scriptlet-exception-unknown" ||
-			got.Kind == "scriptlet-arguments" || got.Kind == "popup" || got.Kind == "hosts-local" || got.Kind == "hosts"
-		if (got.Status == entryAccepted) != stored && !inert {
+		// Distinguish storage from support for the requested action.
+		storedWithoutSupport := got.Kind == "removeparam-exception-broadened" || got.Kind == "scriptlet-unknown" || got.Kind == "scriptlet-exception-unknown" ||
+			got.Kind == "scriptlet-arguments" || got.Kind == "popup" || (got.Kind == "hosts-local" && got.Detail != "") || got.Kind == "hosts"
+		if (got.Status == entryAccepted || storedWithoutSupport) != stored {
 			t.Errorf("%q classified %s/%s but stored=%v", line, got.Status, got.Kind, stored)
 		}
 	}
@@ -149,13 +152,13 @@ func TestCensusConditionalSections(t *testing.T) {
 }
 
 func TestCensusScriptletNames(t *testing.T) {
-	list := "a.example##+js(nostif, x)\nb.example##+js(nostif, y)\na.example#@#+js(nostif, x)\n" +
+	list := "#@#+js(nostif, x)\na.example##+js(nostif, x)\nb.example##+js(nostif, y)\na.example#@#+js(nostif, x)\n" +
 		"a.example##+js(aopr, x)\nb.example##+js(abort-on-property-read, x)\n"
 	c, err := censusReader(strings.NewReader(list), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Scriptlets["nostif"]; got != (scriptletCount{Canonical: "nostif", Rules: 2, Exceptions: 1}) {
+	if got := c.Scriptlets["nostif"]; got != (scriptletCount{Canonical: "nostif", Rules: 2, Exceptions: 2}) {
 		t.Errorf("nostif = %+v", got)
 	}
 	if got := c.Scriptlets["aopr"]; got != (scriptletCount{Canonical: "abort-on-property-read", Implemented: true, Rules: 1}) {

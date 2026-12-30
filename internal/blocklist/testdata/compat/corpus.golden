@@ -23,7 +23,7 @@
   23 accepted    network-exception            @@||cdn.example^$generichide
   24 accepted    badfilter                    ||ads.example^$badfilter
   25 accepted    removeparam                  *$removeparam=utm_source
-  26 accepted    network-exception            @@||shop.example^$removeparam=ref
+  26 unsupported removeparam-exception-broadened @@||shop.example^$removeparam=ref
   27 accepted    csp                          ||example.com^$csp=script-src 'self'
   28 accepted    permissions                  ||example.com^$permissions=browsing-topics=()
   29 accepted    header                       ||example.com^$header=x-ad-server
@@ -94,9 +94,9 @@
   94 ignored     directive                    !#endif
 
 lines 94
-accepted    28
+accepted    27
 ignored     32
-unsupported 27
+unsupported 28
 malformed   7
 
 accepted/badfilter                           1
@@ -106,7 +106,7 @@ accepted/element-hiding-exception            1
 accepted/header                              1
 accepted/hostname                            4
 accepted/network                             3
-accepted/network-exception                   3
+accepted/network-exception                   2
 accepted/network-exception-broadened         1
 accepted/permissions                         1
 accepted/redirect                            2
@@ -128,6 +128,7 @@ unsupported/option                           3
 unsupported/options-only                     2
 unsupported/popup                            1
 unsupported/procedural-cosmetic              5
+unsupported/removeparam-exception-broadened  1
 unsupported/scriptlet-arguments              1
 unsupported/scriptlet-exception-all          1
 unsupported/scriptlet-exception-unknown      1

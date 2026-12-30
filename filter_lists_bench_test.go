@@ -17,7 +17,8 @@ import (
 // latency. Keep the two probes in every run so the hit paths stay comparable.
 func BenchmarkFilterLists(b *testing.B) {
 	inputs := []string{"||" + benchAdHost + "^\n##.ad-late\n"}
-	if paths := os.Getenv("BENCH_FILTER_LISTS"); paths != "" {
+	paths := os.Getenv("BENCH_FILTER_LISTS")
+	if paths != "" {
 		for _, path := range filepath.SplitList(paths) {
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -27,6 +28,7 @@ func BenchmarkFilterLists(b *testing.B) {
 		}
 	} else {
 		var rules strings.Builder
+		rules.WriteString("*$removeparam=utm_source\n")
 		for i := range 5000 {
 			fmt.Fprintf(&rules, "||tracker%d.example^\n||cdn.example/path%d/\n##.promo-%d\n", i, i, i)
 		}
@@ -60,9 +62,13 @@ func BenchmarkFilterLists(b *testing.B) {
 	})
 	rs := load(b)
 	ctx := blocklist.MatchContext{PageDomain: benchHost, ResourceType: blocklist.ResourceScript, Method: "GET"}
+	const query = "https://static.bench.test/site.js?v=1&utm_source=test"
+	if paths == "" && rs.ApplyRemoveParams(query, ctx) != "https://static.bench.test/site.js?v=1" {
+		b.Fatal("synthetic query must remove utm_source and preserve v")
+	}
 	for name, url := range map[string]string{
 		"host":  "https://" + benchAdHost + "/ad.js",
-		"query": "https://static.bench.test/site.js?v=1&utm_source=test",
+		"query": query,
 	} {
 		b.Run("match/"+name, func(b *testing.B) {
 			for b.Loop() {

@@ -425,7 +425,9 @@ the [browser fixtures](BROWSER_FIXTURES.md).
 
 Run the same offline workload with different local list snapshots or revisions.
 Without `BENCH_FILTER_LISTS` the benchmark generates 5,000 host, 5,000 path
-and 5,000 cosmetic rules. To substitute real lists, provide paths separated by
+and 5,000 cosmetic rules, plus a rule to remove `utm_source`. The synthetic
+query checks that `v` survives while `utm_source` is removed. With local lists,
+the supplied rules determine whether the query changes. Separate paths with
 the platform path separator (`:` on Unix, `;` on Windows). Record the input
 hashes alongside your results so another run can use the same bytes.
 

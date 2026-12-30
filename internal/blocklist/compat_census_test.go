@@ -43,6 +43,8 @@ func classifyEntry(line string) entryClass {
 		return entryClass{Status: entryUnsupported, Kind: "include"}
 	case line == "#@#":
 		return entryClass{Status: entryMalformed, Kind: "selector", Detail: "empty selector"}
+	case strings.HasPrefix(line, "#@#+js("):
+		return entryClass{Status: entryUnsupported, Kind: "generic-scriptlet-exception", Detail: "read as a comment", scriptlet: parseScriptletRule(line)}
 	case strings.HasPrefix(line, "#@#"):
 		// AddLine reads every line starting with "#" but not "##" as a
 		// hosts-file comment, so generic unhide rules never load.
@@ -99,6 +101,10 @@ func classifyEntry(line string) entryClass {
 		return entryClass{Status: entryAccepted, Kind: "redirect"}
 	}
 	if rule := firstRule(rs.exceptions, rs.domainExc); rule != nil {
+		if rule.options.RemoveParamAll || rule.options.RemoveParam != "" {
+			// #52: AddException stores this as an ordinary allowlist entry.
+			return entryClass{Status: entryUnsupported, Kind: "removeparam-exception-broadened", Detail: "does not exempt parameters and can cancel ordinary blocking"}
+		}
 		if opt := rule.options.Unsupported; opt != "" {
 			// AddException keeps these; the exception applies as if the
 			// option were absent, which only means blocking less.

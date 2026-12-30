@@ -83,6 +83,15 @@ try {
       }
       if (r.tabOrder.join() !== fx.tabOrder.join()) fail(id, `tab order ${r.tabOrder} want ${fx.tabOrder}`);
 
+      // A trailing control inside an incorrectly exposed overlay would
+      // pass the prefix check above. The next Tab should leave the page.
+      await page.keyboard.press('Tab');
+      const trailing = await page.evaluate(() => {
+        const el = document.activeElement;
+        return el && el !== document.body ? el.id || el.tagName : null;
+      });
+      if (trailing) fail(id, `unexpected trailing tab stop ${trailing}`);
+
       // Controls: not covered, and they work with the profile's pointer.
       for (const c of fx.controls) {
         if (!await hitTarget(page, c.id)) { fail(id, `#${c.id} is covered`); continue; }

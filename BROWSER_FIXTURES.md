@@ -47,7 +47,7 @@ Synthesized touch scroll gestures do not scroll the headless shell. Raw `Input.d
 |---|---|
 | probes with `hidden` | the element (or an ancestor) is not rendered |
 | probes with `visible` | the element renders |
-| tab order | Tab from the top reaches exactly the listed ids, skipping focusable content inside hidden ads |
+| tab order | Tab from the top reaches exactly the listed ids, skipping focusable content inside hidden ads and leaving the page after the last stop |
 | controls | each control is the hit target at its centre and works with the profile's pointer: buttons count one activation, inputs accept typing |
 | scroll `scrolls` | the page moves under the profile's scroll input |
 | page errors | no uncaught script errors |
@@ -71,7 +71,7 @@ On 900db64 with Chromium 161.0.8219.4, in both profiles:
 | delayed overlay (`.late-overlay`) | shown, and `#late-button` under it is unreachable |
 | cookie wall hidden, site scroll lock left | locked |
 
-The injected CSS contains only selectors that matched the HTML, so elements that a site adds later with other selectors stay visible.
+For these simple class selectors, the filter uses tokens from the original HTML. A class that first appears after load misses that check. Complex selectors can still be injected without a token match.
 
 ## Scope
 
