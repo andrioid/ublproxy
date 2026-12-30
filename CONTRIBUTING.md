@@ -198,8 +198,10 @@ HTTP):
   net/http would otherwise add its own product name or a sniffed type.
 - Request and response trailers are forwarded. HTTP/2 can send trailers
   after a body of known length, HTTP/1.1 only after a chunked one, so a
-  message with trailers is forwarded without its length; messages without
-  trailers keep theirs. An edited page drops the trailers that describe the
+  message that declares trailers (a `Trailer` header) is forwarded without
+  its length; messages without declared trailers keep theirs, with no extra
+  buffering. Limit: trailers an HTTP/2 origin sends without declaring them
+  are lost when a known-length response goes to an HTTP/1.1 client. An edited page drops the trailers that describe the
   original bytes (`representationFields`: digests and validators), as its
   header does. 1xx responses such as `103
   Early Hints` are forwarded with this hop's `Via` entry, except 100 and
@@ -359,6 +361,48 @@ node scripts/html-csp-browser.mjs
 ```
 
 Results are written to `tmp/html-csp-browser/`.
+
+### Browser benchmark
+
+`scripts/html-browser-bench.mjs` compares page loads in Chromium directly and
+through a real intercepting ublproxy, with empty lists and two filtering
+profiles. `TestBrowserBenchServer` (`browser_bench_test.go`) serves a local
+origin, one proxy per profile and a control endpoint for origin request
+counts; nothing leaves loopback. Both paths present the same leaf
+certificates, trusted by SPKI, so Chromium caches as it would normally.
+
+- Pages show the same heading, hero image and article. Variants: fast and
+  staged (three parts, 150 ms apart) with no match, an early edit (a blocked
+  script) or a late match, a cacheable page and two `no-cache` pages with an
+  `ETag`, one that filtering edits and one it leaves unchanged (so the
+  browser keeps the origin's validator and the 304 refetch runs). Every page
+  embeds a blocked image.
+- Profiles: `filter-simple` has URL rules and simple class/id selectors,
+  which select the no-match, early and late paths; `filter-list` adds complex
+  generic selectors, as real lists have, which make every page's edit
+  certain at its start. Filler rules are synthetic and never match.
+- Each trial loads cold in a fresh context, then warm in the same context.
+  The script fails if a cold load touches the cache, a warm load misses it
+  for cacheable resources, the visible content differs, or the origin's
+  request and refetch counts are not what the cache state implies.
+- It reports TTFB, FCP, LCP, load, bytes on the wire (CDP), browser requests,
+  cache hits and origin requests: median and IQR over the trials. Waits are
+  on browser events; timings are reported, never asserted.
+- Limits: loopback has no network latency or loss, pages are small and
+  synthetic, and rules are synthetic, so absolute numbers say little; the
+  comparison between modes is the point.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
+CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell \
+BENCH_TRIALS=7 BENCH_LABEL=branch node scripts/html-browser-bench.mjs
+```
+
+Results go to `tmp/html-browser-bench/<label>/` (`summary.md`,
+`samples.json`). To compare another build, run the same script there with
+`browser_bench_test.go` copied in (it uses only APIs main also has) and
+`BENCH_EXPECT_REFETCH=0` if that build has no 304 refetch.
+`TestBrowserBenchFixture` checks the fixture itself without a browser.
 
 ### Writing timing-sensitive tests
 
