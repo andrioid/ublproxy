@@ -205,6 +205,8 @@ remain available through the authenticated administration API.
 Browser fixtures for drafts, effects (including `$match-case`) and complete
 history records are exported by `TestNetworkReviewFixtures` through the actual
 backend handlers. The browser review does not maintain independent copies of
-those responses. It additionally exercises confirmation/cancellation and the
+those responses. Simulated mutation tests use isolated state and reset before
+later captures, keeping displayed settings consistent with the exported history.
+It additionally exercises confirmation/cancellation and the
 hostname-only host-wide workflow. Selection/copy preserves exact rule text; the
 matching-source selector appears only for source disabling.

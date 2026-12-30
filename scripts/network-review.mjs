@@ -13,6 +13,7 @@ const out='tmp/network-review';await mkdir(out,{recursive:true});
 await mkdir('tmp/.go-tmp',{recursive:true});process.env.GOTMPDIR=resolve('tmp/.go-tmp');
 execFileSync(process.env.GO_BINARY||'go',['test','.','-run','^TestNetworkReviewFixtures$','-count=1'],{stdio:'inherit',env:{...process.env,NETWORK_REVIEW_FIXTURES:out+'/backend.json'}});
 const fixture=JSON.parse(await readFile(out+'/backend.json','utf8'));
+const initialStateJSON=JSON.stringify(fixture.state);
 const fragments=await readFile('static/nav.gohtml','utf8');
 const nav=fragments.match(/{{ define "nav" }}([\s\S]*?){{ end }}/)[1];
 const sessionError=fragments.match(/{{ define "session-error" }}([\s\S]*?){{ end }}/)[1];
@@ -35,7 +36,7 @@ try{
  const page=await browser.newPage();
  const errors=[];page.on('pageerror',err=>errors.push(String(err)));
  let role='admin',firstRun=false,failSave=false,saveRequests=0;
- let state=fixture.state;
+ let state=structuredClone(fixture.state);
  const entries=fixture.entries,history=fixture.history;
  await page.route('**/api/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname,body=req.postDataJSON();
@@ -92,6 +93,10 @@ try{
    await capture('1280-admin-broad-confirmation',dialog);
    await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
    await page.locator('#network-save-rule').click();await dialog.waitFor();await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'Confirm broad rule',exact:true}).click();await dialog.waitFor({state:'hidden'});
+   await page.locator('#network-msg').filter({hasText:'Saved.'}).waitFor();
+   assert.equal(JSON.stringify(fixture.state),initialStateJSON,'interaction test changed backend screenshot fixture');
+   state=structuredClone(fixture.state);
+   await visit('/network');await page.locator('#network-sources .item').first().waitFor();
   }
 
   await page.locator('#network-find-entries').click();await page.locator('#network-entries code').waitFor();
