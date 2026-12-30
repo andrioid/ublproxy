@@ -8,7 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
@@ -28,33 +33,44 @@ import (
 //  3. Until then, the page is held, because later content could still
 //     decide whether it is edited. If it ends unedited, the exact original
 //     bytes and headers are forwarded, validators included (INT-02, INT-04).
-//     Like the buffering it replaces, the hold has no size bound: any bound
-//     would have to give up exact preservation, filtering or the response,
-//     and that choice is open (#46).
+//     Like the buffering it replaces, the hold has no hard ceiling (deferred
+//     by the #46 memory decision): any bound would have to give up exact
+//     preservation, filtering or the response.
 //
 // CSS for simple .class/#id selectors that match before commit goes before
 // </head>, as before. A selector that first matches after the head was sent
 // gets its own <style> just before the first element that carries its class
 // or id, so the element is hidden before it renders. Inside SVG or MathML
-// that style waits until the foreign element closes.
+// that style waits until the foreign element closes, and inside <template>
+// until the template closes: template content is inert, so CSS there would
+// hide nothing, though a match there still counts because script may clone
+// it into the page. Head content is never placed inside a template.
+//
+// Memory (#46 decision): a held page costs its wire bytes (for exact replay)
+// plus its filtered output, so residual memory grows with the size of
+// undecided pages and with how many are in flight. Per-tag work allocates
+// nothing that grows with the page, and only class and id values some
+// selector names are tracked, as token numbers rather than page strings.
 
 // htmlPlan is what the rules can do to one page, fixed before the body is
 // read. Personal rules are resolved once per response, so a rule change
 // takes effect from the next response (as with buffered filtering).
 type htmlPlan struct {
-	p            *proxyHandler
-	host         string
-	clientIP     string
-	credID       string
-	encoding     string // output Content-Encoding, "" for identity
-	strip        bool   // URL rules exist, so embeds may be stripped
-	always       []string
-	simple       []simpleSelector
-	byClass      map[string][]int
-	byID         map[string][]int
-	scriptletTag string
-	headerPolicy bool
-	kinds        injectedKinds // what may be injected, for CSP nonces
+	p        *proxyHandler
+	host     string
+	clientIP string
+	credID   string
+	encoding string // output Content-Encoding, "" for identity
+	strip    bool   // URL rules exist, so embeds may be stripped
+	always   []string
+	simple   []simpleSelector
+	// classTok and idTok number the tokens simple selectors need;
+	// tokenSelectors lists, per token, the selectors that need it.
+	classTok, idTok map[string]int
+	tokenSelectors  [][]int
+	scriptletTag    string
+	headerPolicy    bool
+	kinds           injectedKinds // what may be injected, for CSP nonces
 }
 
 // simpleSelector needs every listed class (or the id) somewhere in the page,
@@ -105,7 +121,7 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 	if userRS != nil {
 		userEH = userRS.ElementHidingForDomain(host)
 	}
-	plan = &htmlPlan{p: p, host: host, clientIP: clientIP, credID: credID, byClass: map[string][]int{}, byID: map[string][]int{}}
+	plan = &htmlPlan{p: p, host: host, clientIP: clientIP, credID: credID}
 	plan.strip = (baseline != nil && (baseline.HostCount() > 0 || baseline.RuleCount() > 0)) ||
 		(userRS != nil && (userRS.HostCount() > 0 || userRS.RuleCount() > 0))
 	plan.scriptletTag = buildScriptletTag(
@@ -116,19 +132,7 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 		pageURL := "https://" + host + "/"
 		cosmeticExc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
 		for _, sel := range mergeElementHidingSelectors(baselineEH, userEH, userRS, host, cosmeticExc) {
-			simple, ok := splitSelector(sel)
-			if !ok {
-				plan.always = append(plan.always, sel)
-				continue
-			}
-			i := len(plan.simple)
-			plan.simple = append(plan.simple, simple)
-			if simple.id != "" {
-				plan.byID[simple.id] = append(plan.byID[simple.id], i)
-			}
-			for _, c := range simple.classes {
-				plan.byClass[c] = append(plan.byClass[c], i)
-			}
+			plan.addSelector(sel)
 		}
 	}
 	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+len(plan.simple) > 0}
@@ -136,6 +140,37 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 		return nil
 	}
 	return plan
+}
+
+// addSelector indexes a simple selector by the tokens it needs, or keeps a
+// selector that cannot be pre-checked for every page.
+func (plan *htmlPlan) addSelector(sel string) {
+	simple, ok := splitSelector(sel)
+	if !ok {
+		plan.always = append(plan.always, sel)
+		return
+	}
+	i := len(plan.simple)
+	plan.simple = append(plan.simple, simple)
+	if simple.id != "" {
+		plan.indexToken(&plan.idTok, simple.id, i)
+	}
+	for _, c := range simple.classes {
+		plan.indexToken(&plan.classTok, c, i)
+	}
+}
+
+func (plan *htmlPlan) indexToken(tokens *map[string]int, token string, selector int) {
+	if *tokens == nil {
+		*tokens = map[string]int{}
+	}
+	n, ok := (*tokens)[token]
+	if !ok {
+		n = len(plan.tokenSelectors)
+		(*tokens)[token] = n
+		plan.tokenSelectors = append(plan.tokenSelectors, nil)
+	}
+	plan.tokenSelectors[n] = append(plan.tokenSelectors[n], selector)
 }
 
 // htmlFilteringMayApply reports whether some rule could edit an HTML page on
@@ -206,17 +241,49 @@ type identityEncoder struct{ io.Writer }
 func (identityEncoder) Flush() error { return nil }
 func (identityEncoder) Close() error { return nil }
 
-// newHTMLEncoder uses fast settings suitable for a router, as encodeHTML does.
+// Compressor state is most of a committed stream's memory, so encoders of
+// completed responses are reused.
+var gzipEncoders, brotliEncoders, zstdEncoders sync.Pool
+
+// newHTMLEncoder uses fast settings suitable for a router.
 func newHTMLEncoder(encoding string, w io.Writer) (flushWriteCloser, error) {
 	switch encoding {
 	case "gzip":
+		if e, ok := gzipEncoders.Get().(*gzip.Writer); ok {
+			e.Reset(w)
+			return e, nil
+		}
 		return gzip.NewWriterLevel(w, gzip.BestSpeed)
 	case "br":
+		if e, ok := brotliEncoders.Get().(*brotli.Writer); ok {
+			e.Reset(w)
+			return e, nil
+		}
 		return brotli.NewWriterLevel(w, 1), nil
 	case "zstd":
+		if e, ok := zstdEncoders.Get().(*zstd.Encoder); ok {
+			e.Reset(w)
+			return e, nil
+		}
 		return zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
 	}
 	return identityEncoder{w}, nil
+}
+
+// releaseHTMLEncoder keeps a closed encoder for reuse, detached from the
+// response. Encoders of failed responses are dropped instead.
+func releaseHTMLEncoder(encoding string, e flushWriteCloser) {
+	switch e := e.(type) {
+	case *gzip.Writer:
+		e.Reset(io.Discard)
+		gzipEncoders.Put(e)
+	case *brotli.Writer:
+		e.Reset(io.Discard)
+		brotliEncoders.Put(e)
+	case *zstd.Encoder:
+		e.Reset(io.Discard)
+		zstdEncoders.Put(e)
+	}
 }
 
 func newHTMLDecoder(resp *http.Response, r io.Reader) (io.Reader, func(), error) {
@@ -265,27 +332,29 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 	original := resp.Body
 	wire := &recordingReader{source: original}
 	originalHeader := resp.Header.Clone()
-	f := &htmlFilter{plan: plan, sc: srcBlockContext{scheme: "https", host: plan.host, proxy: p, clientIP: plan.clientIP}}
-	f.remaining = make([]int, len(plan.simple))
-	for i, s := range plan.simple {
-		f.remaining[i] = len(s.classes)
-		if s.id != "" {
-			f.remaining[i] = 1
-		}
-	}
-	f.seenClass, f.seenID = map[string]bool{}, map[string]bool{}
+	f := newHTMLFilter(plan)
+	f.sc = srcBlockContext{scheme: "https", host: plan.host, proxy: p, clientIP: plan.clientIP}
 
 	var encoder flushWriteCloser
 	var clientErr error
+	// drain hands committed output to the encoder without a network flush,
+	// so one large decoded read never accumulates in memory.
+	drain := func() error {
+		if err := f.out.WriteEdited(encoder, f.edits); err != nil {
+			clientErr = err
+			return errClientGone
+		}
+		f.edits = nil
+		f.out.Reset()
+		return nil
+	}
 	flush := func() error {
 		if !f.committed || f.out.Len() == 0 {
 			return nil
 		}
-		if _, err := encoder.Write(f.out.Bytes()); err != nil {
-			clientErr = err
-			return errClientGone
+		if err := drain(); err != nil {
+			return err
 		}
-		f.out.Reset()
 		if err := encoder.Flush(); err != nil {
 			clientErr = err
 			return errClientGone
@@ -299,21 +368,21 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 	// Restore the original response so the caller can forward it as is.
 	unhandled := func() (bool, elementHidingStats, error) {
 		resp.Header = originalHeader
-		resp.Body = &replayBody{Reader: io.MultiReader(bytes.NewReader(wire.consumed.Bytes()), original), Closer: original}
+		resp.Body = &replayBody{Reader: io.MultiReader(wire.consumed.Reader(), original), Closer: original}
 		return false, elementHidingStats{}, nil
 	}
 	commit := func() error {
 		f.committed = true
-		if plan.headerPolicy || f.metaPolicy {
+		// Only pages with a policy get a nonce, and policies change only for
+		// the kinds that may be injected (SEC-07): a style nonce is reserved
+		// while CSS may still match. A policy <meta> that arrives after
+		// commit gets one then (see step).
+		if (plan.headerPolicy || len(f.metaSpans) > 0) && (plan.kinds.script || plan.kinds.style) {
 			f.nonce = newNonce()
 		}
+		f.allowNonceInHeldMeta()
 		f.placeHead()
-		if f.metaPolicy && f.nonce != "" && (plan.kinds.script || plan.kinds.style) {
-			rewritten := allowNonceInMetaPolicies(f.out.Bytes(), f.nonce, plan.kinds)
-			f.out.Reset()
-			f.out.Write(rewritten)
-		}
-		if plan.headerPolicy && f.nonce != "" && (plan.kinds.script || plan.kinds.style) {
+		if plan.headerPolicy && f.nonce != "" {
 			allowNonceInHeaders(resp.Header, f.nonce, plan.kinds)
 			slog.Debug("csp/relaxed", "host", plan.host)
 		}
@@ -326,7 +395,7 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 		if encoder, err = newHTMLEncoder(plan.encoding, out); err != nil {
 			return err
 		}
-		if len(f.out.Bytes()) == 0 {
+		if f.out.Len() == 0 {
 			// Send the header now: the edit is certain and the body may
 			// take a while to arrive.
 			if err := out.Flush(); err != nil {
@@ -369,6 +438,11 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 				return fail(err)
 			}
 		}
+		if f.committed && f.out.Len() >= drainSize {
+			if err := drain(); err != nil {
+				return fail(clientErr)
+			}
+		}
 		if !done {
 			continue
 		}
@@ -399,11 +473,16 @@ func (p *proxyHandler) filterHTML(plan *htmlPlan, resp *http.Response, out htmlO
 		if err := encoder.Close(); err != nil {
 			return fail(err)
 		}
+		releaseHTMLEncoder(plan.encoding, encoder)
 		f.logHidden()
 		slog.Debug("elemhide/applied", "host", plan.host, "hidden", f.hidden, "stripped", f.stripped, "ip", plan.clientIP)
 		return true, f.stats(), nil
 	}
 }
+
+// drainSize bounds committed output waiting for the next flush; it fits in
+// what chunkBuffer.Reset keeps, so streaming reuses one buffer.
+const drainSize = keepChunks / 2
 
 // setStreamingRepresentation describes an edited body of unknown length.
 func setStreamingRepresentation(resp *http.Response, encoding string) {
@@ -418,36 +497,60 @@ type htmlFilter struct {
 	plan *htmlPlan
 	tz   *html.Tokenizer
 	sc   srcBlockContext
-	out  bytes.Buffer
+	out  chunkBuffer
+	// edits apply to held output when it is first written (at commit),
+	// so the held page is never copied or moved to change it.
+	edits []bufferEdit
 
-	seenClass, seenID map[string]bool
-	remaining         []int
+	seen              []bool   // per plan token: already seen on this page
+	remaining         []int    // per simple selector: tokens still missing
 	pending           []string // matched, not yet injected
 	injectedSelectors []string
 	alwaysPlaced      bool
 
-	committed    bool
-	edited       bool
-	headDone     bool // the head injection point has been reached
-	headPos      int  // where head content goes if reached before commit
-	headPlaced   bool
-	nonce        string
-	metaPolicy   bool
-	foreignDepth int
-	hidden       int
-	stripped     int
+	committed     bool
+	edited        bool
+	headDone      bool // the head injection point has been reached
+	headPos       int  // where head content goes if reached before commit
+	headPlaced    bool
+	nonce         string
+	metaSpans     []span // policy <meta> tags in held output
+	foreignDepth  int
+	templateDepth int
+	skip          string // a stripped element whose content is still to skip
+	raw           []byte // the current tag, copied before attributes are read
+	hidden        int
+	stripped      int
+}
+
+type span struct{ start, end int }
+
+func newHTMLFilter(plan *htmlPlan) *htmlFilter {
+	f := &htmlFilter{plan: plan, seen: make([]bool, len(plan.tokenSelectors)), remaining: make([]int, len(plan.simple))}
+	for i, s := range plan.simple {
+		f.remaining[i] = len(s.classes)
+		if s.id != "" {
+			f.remaining[i] = 1
+		}
+	}
+	return f
 }
 
 func (f *htmlFilter) stats() elementHidingStats {
 	return elementHidingStats{Modified: f.committed, Hidden: f.hidden, Stripped: f.stripped}
 }
 
-// observe records a start tag's classes and id and queues selectors that
-// now match. It reports whether any did.
-func (f *htmlFilter) observe(attrs map[string]string) bool {
+// observe records a start tag's class and id values and queues selectors
+// that now match. It reports whether any did. Values no selector names are
+// looked up and forgotten, so tracking never grows with the page.
+func (f *htmlFilter) observe(class, id []byte) bool {
 	matched := false
-	mark := func(indexes []int) {
-		for _, i := range indexes {
+	mark := func(n int, indexed bool) {
+		if !indexed || f.seen[n] {
+			return
+		}
+		f.seen[n] = true
+		for _, i := range f.plan.tokenSelectors[n] {
 			f.remaining[i]--
 			if f.remaining[i] == 0 {
 				f.pending = append(f.pending, f.plan.simple[i].text)
@@ -455,17 +558,46 @@ func (f *htmlFilter) observe(attrs map[string]string) bool {
 			}
 		}
 	}
-	for _, c := range strings.Fields(attrs["class"]) {
-		if !f.seenClass[c] {
-			f.seenClass[c] = true
-			mark(f.plan.byClass[c])
+	for rest := class; len(rest) > 0; {
+		var field []byte
+		field, rest = nextField(rest)
+		if len(field) > 0 {
+			n, ok := f.plan.classTok[string(field)]
+			mark(n, ok)
 		}
 	}
-	if id := strings.TrimSpace(attrs["id"]); id != "" && !f.seenID[id] {
-		f.seenID[id] = true
-		mark(f.plan.byID[id])
+	if id = bytes.TrimSpace(id); len(id) > 0 {
+		n, ok := f.plan.idTok[string(id)]
+		mark(n, ok)
 	}
 	return matched
+}
+
+// nextField splits b like strings.Fields, without allocating.
+func nextField(b []byte) (field, rest []byte) {
+	isSpace := func(b []byte) (bool, int) {
+		if b[0] < utf8.RuneSelf {
+			return unicode.IsSpace(rune(b[0])), 1
+		}
+		r, size := utf8.DecodeRune(b)
+		return unicode.IsSpace(r), size
+	}
+	for len(b) > 0 {
+		space, size := isSpace(b)
+		if !space {
+			break
+		}
+		b = b[size:]
+	}
+	i := 0
+	for i < len(b) {
+		space, size := isSpace(b[i:])
+		if space {
+			break
+		}
+		i += size
+	}
+	return b[:i], b[i:]
 }
 
 func (f *htmlFilter) styleTag(selectors []string) string {
@@ -511,18 +643,36 @@ func (f *htmlFilter) placeHead() {
 	if !f.headDone || f.headPlaced {
 		return
 	}
-	content := f.headContent()
-	held := append([]byte(nil), f.out.Bytes()...)
-	f.out.Reset()
-	f.out.Write(held[:f.headPos])
-	f.out.WriteString(content)
-	f.out.Write(held[f.headPos:])
+	f.addEdit(bufferEdit{f.headPos, f.headPos, f.headContent()})
 	f.headPlaced = true
+}
+
+// addEdit keeps edits sorted by position; an insertion goes before a
+// replacement that starts at the same place.
+func (f *htmlFilter) addEdit(e bufferEdit) {
+	i := sort.Search(len(f.edits), func(i int) bool {
+		o := f.edits[i]
+		return o.start > e.start || (o.start == e.start && e.start == e.end)
+	})
+	f.edits = slices.Insert(f.edits, i, e)
+}
+
+// allowNonceInHeldMeta rewrites the policy <meta> tags held before commit.
+func (f *htmlFilter) allowNonceInHeldMeta() {
+	if f.nonce != "" {
+		for _, sp := range f.metaSpans {
+			tag := f.out.Range(sp.start, sp.end)
+			if rewritten := allowNonceInMetaPolicies(tag, f.nonce, f.plan.kinds); !bytes.Equal(rewritten, tag) {
+				f.addEdit(bufferEdit{sp.start, sp.end, string(rewritten)})
+			}
+		}
+	}
+	f.metaSpans = nil
 }
 
 // emitPending places CSS for late matches before the current element.
 func (f *htmlFilter) emitPending() {
-	if f.committed && f.headPlaced && f.foreignDepth == 0 && len(f.pending) > 0 {
+	if f.committed && f.headPlaced && f.foreignDepth == 0 && f.templateDepth == 0 && len(f.pending) > 0 {
 		f.out.WriteString(f.styleTag(f.pending))
 		f.pending = nil
 	}
@@ -549,6 +699,14 @@ func (f *htmlFilter) logHidden() {
 // step processes one token and reports whether the input has ended (see
 // tz.Err for why).
 func (f *htmlFilter) step() bool {
+	if f.skip != "" {
+		// The element was replaced at its start tag, so the edit could be
+		// committed before its content and closing tag arrive.
+		tag := f.skip
+		f.skip = ""
+		skipUntilClose(f.tz, tag)
+		return false
+	}
 	tt := f.tz.Next()
 	switch tt {
 	case html.ErrorToken:
@@ -557,60 +715,129 @@ func (f *htmlFilter) step() bool {
 	case html.StartTagToken, html.SelfClosingTagToken:
 		// Raw before attributes: TagAttr rewrites Raw with lowercased
 		// names, which breaks React hydration.
-		raw := copyBytes(f.tz.Raw())
+		f.raw = append(f.raw[:0], f.tz.Raw()...)
 		name, hasAttr := f.tz.TagName()
-		tag := strings.ToLower(string(name))
-		attrs := collectAttrs(f.tz, hasAttr)
-
-		if urlAttr, blockable := srcBlockableTags[tag]; blockable && tt == html.StartTagToken {
-			if src := attrs[urlAttr]; src != "" {
-				resolved := f.sc.resolveSrc(src)
-				ctx := blocklist.MatchContext{PageDomain: f.sc.host, ResourceType: srcTagResourceType[tag]}
-				if f.sc.proxy.shouldBlock(f.sc.clientIP, resolved, ctx) {
-					// See stripBlockedResources for why an empty comment
-					// takes the element's place (SEC-05, SEC-09).
-					slog.Debug("elemhide/stripped", "host", f.sc.host, "tag", tag, "url", resolved)
-					f.out.WriteString("<!---->")
-					f.stripped++
-					f.edited = true
-					if !voidElements[tag] {
-						skipUntilClose(f.tz, tag)
-					}
-					return false
+		tag := knownTag(name)
+		urlAttr := srcBlockableTags[tag]
+		// Like browsers, the first of duplicate attributes wins. Values
+		// point into the tokenizer and are only used before the next token.
+		var class, id, src, httpEquiv []byte
+		var haveClass, haveID, haveSrc, haveEquiv bool
+		for hasAttr {
+			key, val, more := f.tz.TagAttr()
+			hasAttr = more
+			switch {
+			case string(key) == "class":
+				if !haveClass {
+					class, haveClass = val, true
+				}
+			case string(key) == "id":
+				if !haveID {
+					id, haveID = val, true
+				}
+			case tag == "meta" && string(key) == "http-equiv":
+				if !haveEquiv {
+					httpEquiv, haveEquiv = val, true
+				}
+			case urlAttr != "" && string(key) == urlAttr:
+				if !haveSrc {
+					src, haveSrc = val, true
 				}
 			}
 		}
-		if f.observe(attrs) {
+
+		if urlAttr != "" && tt == html.StartTagToken && len(src) > 0 {
+			resolved := f.sc.resolveSrc(string(src))
+			ctx := blocklist.MatchContext{PageDomain: f.sc.host, ResourceType: srcTagResourceType[tag]}
+			if f.sc.proxy.shouldBlock(f.sc.clientIP, resolved, ctx) {
+				// An empty comment takes the element's place, so the page
+				// shows no gap or marker (SEC-05, SEC-09).
+				slog.Debug("elemhide/stripped", "host", f.sc.host, "tag", tag, "url", resolved)
+				f.out.WriteString("<!---->")
+				f.stripped++
+				f.edited = true
+				if !voidElements[tag] {
+					f.skip = tag
+				}
+				return false
+			}
+		}
+		if f.observe(class, id) {
 			f.edited = true
 		}
-		if tag == "body" {
+		if tag == "body" && f.templateDepth == 0 {
 			f.headPoint()
 		}
-		if tag == "meta" && isMetaPolicy(attrs) {
-			f.metaPolicy = true
-			if f.committed && f.nonce != "" && (f.plan.kinds.script || f.plan.kinds.style) {
-				raw = allowNonceInMetaPolicies(raw, f.nonce, f.plan.kinds)
+		raw := f.raw
+		isPolicy := tag == "meta" && bytes.EqualFold(bytes.TrimSpace(httpEquiv), []byte(cspHeader))
+		if isPolicy && f.committed && (f.plan.kinds.script || f.plan.kinds.style) {
+			// A <meta> policy governs only what is parsed after it, so code
+			// injected earlier needed no nonce; what follows gets this one.
+			if f.nonce == "" {
+				f.nonce = newNonce()
 			}
+			raw = allowNonceInMetaPolicies(raw, f.nonce, f.plan.kinds)
 		}
 		f.emitPending()
 		if (tag == "svg" || tag == "math") && tt == html.StartTagToken {
 			f.foreignDepth++
 		}
-		f.out.Write(raw)
-	case html.EndTagToken:
-		name, _ := f.tz.TagName()
-		tag := strings.ToLower(string(name))
-		raw := copyBytes(f.tz.Raw())
-		if tag == "head" || tag == "body" || tag == "html" {
-			f.headPoint()
+		if isPolicy && !f.committed {
+			f.metaSpans = append(f.metaSpans, span{f.out.Len(), f.out.Len() + len(raw)})
 		}
 		f.out.Write(raw)
+		// <template/> opens a template too: HTML ignores the slash there.
+		if tag == "template" && f.foreignDepth == 0 {
+			f.templateDepth++
+		}
+	case html.EndTagToken:
+		f.raw = append(f.raw[:0], f.tz.Raw()...)
+		name, _ := f.tz.TagName()
+		tag := knownTag(name)
+		if (tag == "head" || tag == "body" || tag == "html") && f.templateDepth == 0 {
+			f.headPoint()
+		}
+		f.out.Write(f.raw)
 		if (tag == "svg" || tag == "math") && f.foreignDepth > 0 {
 			f.foreignDepth--
+			f.emitPending()
+		}
+		if tag == "template" && f.foreignDepth == 0 && f.templateDepth > 0 {
+			f.templateDepth--
 			f.emitPending()
 		}
 	default:
 		f.out.Write(f.tz.Raw())
 	}
 	return false
+}
+
+// knownTag returns the tag names the filter acts on as constants, and ""
+// for the rest, so no tag name is allocated.
+func knownTag(name []byte) string {
+	switch string(name) {
+	case "script":
+		return "script"
+	case "iframe":
+		return "iframe"
+	case "object":
+		return "object"
+	case "embed":
+		return "embed"
+	case "meta":
+		return "meta"
+	case "head":
+		return "head"
+	case "body":
+		return "body"
+	case "html":
+		return "html"
+	case "svg":
+		return "svg"
+	case "math":
+		return "math"
+	case "template":
+		return "template"
+	}
+	return ""
 }

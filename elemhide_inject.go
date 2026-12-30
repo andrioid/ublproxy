@@ -242,12 +242,12 @@ func skipUntilClose(tokenizer *html.Tokenizer, tagName string) {
 			return
 		case html.StartTagToken:
 			tn, _ := tokenizer.TagName()
-			if strings.ToLower(string(tn)) == tagName {
+			if string(tn) == tagName { // TagName is already lowercase
 				depth++
 			}
 		case html.EndTagToken:
 			tn, _ := tokenizer.TagName()
-			if strings.ToLower(string(tn)) == tagName {
+			if string(tn) == tagName { // TagName is already lowercase
 				depth--
 			}
 		}

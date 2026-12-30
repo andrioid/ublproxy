@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"io"
 	"net/http"
 	"strconv"
@@ -17,7 +16,7 @@ type replayBody struct {
 // consume those bytes successfully without propagating the source read error.
 type recordingReader struct {
 	source   io.Reader
-	consumed bytes.Buffer
+	consumed chunkBuffer
 	err      error
 	stopped  bool
 }
@@ -25,7 +24,7 @@ type recordingReader struct {
 // stop discards the recording once the original can no longer be sent.
 func (r *recordingReader) stop() {
 	r.stopped = true
-	r.consumed = bytes.Buffer{}
+	r.consumed.Release()
 }
 
 func (r *recordingReader) Read(p []byte) (int, error) {
@@ -111,6 +110,16 @@ func outputEncoding(resp *http.Response) (string, bool) {
 	return "", true
 }
 
+// representationFields describe the original representation's exact bytes,
+// so an edited body must not carry them, in the header or as trailers.
+var representationFields = []string{"ETag", "Last-Modified", "Content-MD5", "Digest", "Content-Digest", "Repr-Digest", "Accept-Ranges"}
+
+func dropRepresentationFields(h http.Header) {
+	for _, key := range representationFields {
+		h.Del(key)
+	}
+}
+
 func setHTMLRepresentation(resp *http.Response, body []byte, encoding string) {
 	resp.Header.Del("Content-Encoding")
 	if encoding != "" {
@@ -119,11 +128,8 @@ func setHTMLRepresentation(resp *http.Response, body []byte, encoding string) {
 	resp.ContentLength = int64(len(body))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
 	resp.TransferEncoding = nil
-	// Upstream validators and digests describe the original representation.
-	for _, key := range []string{"ETag", "Last-Modified", "Content-MD5", "Digest", "Content-Digest", "Repr-Digest", "Accept-Ranges"} {
-		resp.Header.Del(key)
-		resp.Trailer.Del(key)
-	}
+	dropRepresentationFields(resp.Header)
+	dropRepresentationFields(resp.Trailer)
 	for _, value := range resp.Header.Values("Vary") {
 		for _, token := range strings.Split(value, ",") {
 			if strings.TrimSpace(token) == "*" || strings.EqualFold(strings.TrimSpace(token), "Accept-Encoding") {

@@ -6,11 +6,15 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +23,7 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
+	"golang.org/x/net/html"
 
 	"ublproxy/internal/blocklist"
 )
@@ -184,6 +189,9 @@ func (p *bodyPump) waitFor(want string, d time.Duration) bool {
 	return true
 }
 
+// errBodyTimeout is the test's own deadline, never the response's failure.
+var errBodyTimeout = errors.New("body did not finish before the test deadline")
+
 // finish returns the whole decoded body and the read error, if any.
 func (p *bodyPump) finish(d time.Duration) (string, error) {
 	deadline := time.After(d)
@@ -201,7 +209,7 @@ func (p *bodyPump) finish(d time.Duration) (string, error) {
 				}
 			}
 		case <-deadline:
-			return p.buf.String(), errors.New("body did not finish")
+			return p.buf.String(), errBodyTimeout
 		}
 	}
 }
@@ -605,8 +613,12 @@ func TestHTMLStreamErrorsAndCancellation(t *testing.T) {
 					if res.err != nil {
 						return // failing before the header is not a false success
 					}
+					// The abort must end the body promptly with a read error; the
+					// test's own deadline expiring proves nothing.
 					if _, err := pumpBody(t, res.resp).finish(4 * time.Second); err == nil {
 						t.Error("aborted upstream became a complete response")
+					} else if errors.Is(err, errBodyTimeout) {
+						t.Errorf("body neither completed nor failed: %v", err)
 					}
 				case <-time.After(5 * time.Second):
 					t.Fatal("no response")
@@ -631,5 +643,381 @@ func TestHTMLStreamErrorsAndCancellation(t *testing.T) {
 				t.Error("upstream request outlived the client")
 			}
 		})
+	}
+}
+
+// filterPage runs one page through filterHTML on the buffered path, which
+// shares every edit with streaming. It fails if the page was not edited.
+func filterPage(t *testing.T, rules *blocklist.RuleSet, header http.Header, body string) (http.Header, string) {
+	t.Helper()
+	p := &proxyHandler{sessions: newSessionMap()}
+	p.baselineRules.Store(rules)
+	resp := cspPage(header, body)
+	out, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1")
+	if out == nil {
+		t.Fatalf("page was not edited: %s", body)
+	}
+	return resp.Header, string(out)
+}
+
+var injectedNonceRe = regexp.MustCompile(`<(script|style) nonce="([^"]+)"`)
+
+// injectedNonces returns the nonce of each tag ublproxy injected, by kind.
+func injectedNonces(body string) map[string][]string {
+	got := map[string][]string{}
+	for _, m := range injectedNonceRe.FindAllStringSubmatch(body, -1) {
+		got[m[1]] = append(got[m[1]], m[2])
+	}
+	return got
+}
+
+// SEC-07, #46 review: a <meta> policy that arrives after the edited page was
+// committed (a scriptlet commits at once) must still allow what ublproxy
+// injects after it, so every injection carries a nonce the policy names.
+func TestHTMLStreamMetaPolicyAfterCommit(t *testing.T) {
+	const page = `<html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head><body><div class="late"></div></body></html>`
+	cases := []struct {
+		name  string
+		rules []string
+		kinds []string
+	}{
+		{"scriptlet and late CSS", []string{"example.com##+js(set, adsLoaded, true)", "##.late"}, []string{"script", "style"}},
+		{"CSS that needs no match", []string{"##div > .late"}, []string{"style"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, body := filterPage(t, streamRules(c.rules...), http.Header{}, page)
+			meta := html.UnescapeString(between(body, `<meta http-equiv="Content-Security-Policy" content="`, `"`))
+			nonces := injectedNonces(body)
+			for _, kind := range c.kinds {
+				if len(nonces[kind]) == 0 {
+					t.Fatalf("injected %s has no nonce: %s", kind, body)
+				}
+				for _, n := range nonces[kind] {
+					directive := regexp.MustCompile(kind + `-src [^;]*'nonce-` + regexp.QuoteMeta(n) + `'`)
+					if !directive.MatchString(meta) {
+						t.Errorf("meta policy %q does not allow injected %s nonce %q", meta, kind, n)
+					}
+				}
+			}
+			if strings.Contains(body, "<style>") || strings.Contains(body, "<script>(") {
+				t.Errorf("an injection has no nonce: %s", body)
+			}
+		})
+	}
+}
+
+// #46 review: <template> content is inert, so CSS placed inside it hides
+// nothing. A match there still counts (script may clone it into the page),
+// but its CSS waits until the template closes, and the head content is never
+// placed inside a template either.
+func TestHTMLStreamTemplateContent(t *testing.T) {
+	cases := []struct {
+		name, rules, body string
+	}{
+		{"match in template, then live", "##.late", `<script src="https://ads.example.net/a"></script><template><div class="late"></div></template><div class="late"></div>`},
+		{"match only in template", "##.late", `<script src="https://ads.example.net/a"></script><template><div class="late"></div></template><p>x</p>`},
+		{"nested template", "##.late", `<script src="https://ads.example.net/a"></script><template><template><div class="late"></div></template><p>t</p></template><p>x</p>`},
+		{"body tag inside template", "example.com##+js(set, adsLoaded, true)", `<template><body></body></template><title>t</title>`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			page := `<html><head>` + c.body + `</head><body></body></html>`
+			if strings.Contains(c.body, "ads.example.net") {
+				page = `<html><head></head><body>` + c.body + `</body></html>`
+			}
+			_, body := filterPage(t, streamRules("||ads.example.net^", c.rules), http.Header{"Content-Security-Policy": {"style-src 'self'"}}, page)
+			depth, injected := 0, false
+			z := html.NewTokenizer(strings.NewReader(body))
+			for tt := z.Next(); tt != html.ErrorToken; tt = z.Next() {
+				name, _ := z.TagName()
+				switch {
+				case tt == html.StartTagToken && string(name) == "template":
+					depth++
+				case tt == html.EndTagToken && string(name) == "template":
+					depth--
+				case tt == html.StartTagToken && (string(name) == "style" || string(name) == "script"):
+					injected = true
+					if depth > 0 {
+						t.Errorf("<%s> injected inside a template: %s", name, body)
+					}
+				}
+			}
+			if !injected {
+				t.Errorf("nothing injected: %s", body)
+			}
+			if strings.Contains(c.body, `class="late"></div></template><div class="late">`) && !strings.Contains(body, `</template><style nonce=`) {
+				t.Errorf("CSS not placed before the first live match: %s", body)
+			}
+		})
+	}
+}
+
+// #46 review: stripping a blocked script is certain at its start tag, so the
+// edited page commits then, without waiting for the closing tag.
+func TestHTMLStreamCommitsAtBlockedStartTag(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &proxyHandler{sessions: newSessionMap()}
+		p.baselineRules.Store(streamRules("||ads.example.net^"))
+		r, w := io.Pipe()
+		defer w.Close()
+		resp := &http.Response{StatusCode: 200, Header: htmlHeaders(), Body: r}
+		plan := p.planHTML(resp, "example.com", "127.0.0.1")
+		out := new(commitRecorder)
+		done := make(chan error, 1)
+		go func() {
+			defer r.Close()
+			_, _, err := p.filterHTML(plan, resp, out, false)
+			done <- err
+		}()
+		if _, err := io.WriteString(w, `<html><head><script src="https://ads.example.net/a">`); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if !out.committed {
+			t.Error("commit waited for the blocked script's closing tag")
+		}
+		io.WriteString(w, `var x = 1;</script></head><body>ok</body></html>`)
+		w.Close()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got := out.String(); got != `<html><head><!----></head><body>ok</body></html>` {
+			t.Errorf("body %q", got)
+		}
+	})
+}
+
+// SEC-07, #46 architect decision: a page already edited for another reason
+// reserves a style nonce while CSS may still match, and only then. Pages
+// left untouched keep their policies exactly.
+func TestHTMLStreamStyleNonceScope(t *testing.T) {
+	const csp = "script-src 'self'; style-src 'self'"
+	t.Run("unused reserved nonce", func(t *testing.T) {
+		h, body := filterPage(t, streamRules("||ads.example.net^", "##.late"), http.Header{"Content-Security-Policy": {csp}},
+			`<html><head></head><body><script src="https://ads.example.net/a"></script><p>no match</p></body></html>`)
+		got := h.Get("Content-Security-Policy")
+		if strings.Contains(body, "<style") {
+			t.Fatalf("CSS injected without a match: %s", body)
+		}
+		if !regexp.MustCompile(`^script-src 'self'; style-src 'self' 'nonce-[^']+'$`).MatchString(got) {
+			t.Errorf("policy %q: want only style-src to gain a nonce", got)
+		}
+	})
+	t.Run("late CSS uses the reserved nonce", func(t *testing.T) {
+		h, body := filterPage(t, streamRules("||ads.example.net^", "##.late"), http.Header{"Content-Security-Policy": {csp}},
+			`<html><head></head><body><script src="https://ads.example.net/a"></script><div class="late">x</div></body></html>`)
+		nonces := injectedNonces(body)["style"]
+		if len(nonces) != 1 || !strings.Contains(h.Get("Content-Security-Policy"), "style-src 'self' 'nonce-"+nonces[0]+"'") {
+			t.Errorf("late style nonces %v not allowed by %q: %s", nonces, h.Get("Content-Security-Policy"), body)
+		}
+		if strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self' 'nonce-") {
+			t.Errorf("script policy relaxed with no script injected: %q", h.Get("Content-Security-Policy"))
+		}
+	})
+	t.Run("no CSS can match", func(t *testing.T) {
+		h, _ := filterPage(t, streamRules("||ads.example.net^"), http.Header{"Content-Security-Policy": {csp}},
+			`<html><head></head><body><script src="https://ads.example.net/a"></script></body></html>`)
+		if got := h.Get("Content-Security-Policy"); got != csp {
+			t.Errorf("policy changed although nothing needs a nonce: %q", got)
+		}
+	})
+	t.Run("untouched page", func(t *testing.T) {
+		p := &proxyHandler{sessions: newSessionMap()}
+		p.baselineRules.Store(streamRules("||ads.example.net^", "##.late"))
+		resp := cspPage(http.Header{"Content-Security-Policy": {csp}}, `<html><head></head><body><p>nothing</p></body></html>`)
+		if out, _ := p.applyElementHiding(resp, "example.com", "127.0.0.1"); out != nil || resp.Header.Get("Content-Security-Policy") != csp {
+			t.Errorf("untouched page changed: %q %s", resp.Header.Get("Content-Security-Policy"), out)
+		}
+	})
+}
+
+// discardOutput is a committed response whose client reads everything.
+type discardOutput struct{}
+
+func (discardOutput) Write(b []byte) (int, error) { return len(b), nil }
+func (discardOutput) WriteHeader(*http.Response)  {}
+func (discardOutput) Flush() error                { return nil }
+
+// distinctTokenPage has n elements, each with its own class and id that no
+// selector names, so none of them can ever match.
+func distinctTokenPage(n int) []byte {
+	var b strings.Builder
+	b.WriteString(`<html><head></head><body>`)
+	for i := range n {
+		fmt.Fprintf(&b, `<DIV class="c%06d other-%06d" id="i%06d" data-x="%d">x</DIV>`, i, i, i, i)
+	}
+	b.WriteString(`<div class="ad">x</div></body></html>`)
+	return []byte(b.String())
+}
+
+// #46 memory decision: on the committed path, per-tag work allocates nothing
+// that grows with the number of tags, and class and id values no selector
+// indexes are not remembered. Only buffer growth may scale (logarithmically).
+func TestHTMLStreamTrackingAllocations(t *testing.T) {
+	p := &proxyHandler{sessions: newSessionMap()}
+	// The complex selector commits at once; .ad and #promo are indexed.
+	p.baselineRules.Store(streamRules("##div > .never", "##.ad", "###promo", "##.a.b"))
+	run := func(page []byte) float64 {
+		return testing.AllocsPerRun(5, func() {
+			resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(bytes.NewReader(page))}
+			plan := p.planHTML(resp, "example.com", "127.0.0.1")
+			handled, stats, err := p.filterHTML(plan, resp, discardOutput{}, false)
+			if !handled || err != nil || stats.Hidden != 2 {
+				t.Fatalf("handled %t, err %v, stats %+v", handled, err, stats)
+			}
+		})
+	}
+	small, large := run(distinctTokenPage(50)), run(distinctTokenPage(5000))
+	if growth := large - small; growth > 100 {
+		t.Errorf("allocations grew by %.0f for 4950 more tags (%.0f -> %.0f): per-tag or per-token state", growth, small, large)
+	}
+}
+
+// Indexed-only tracking must keep the whole-page presence test exact,
+// including compound selectors (#46).
+func TestHTMLStreamCompoundSelectorPresence(t *testing.T) {
+	rules := []string{"||ads.example.net^", "##.a.b", "##.c", "###x", "##.x", "##.d.d.e"}
+	cases := []struct {
+		name, body string
+		hidden     []string
+	}{
+		{"one class of two", `<p class="a">`, nil},
+		{"both on one element", `<p class="a b">`, []string{".a.b"}},
+		{"both on different elements", `<p class="a"></p><p class="b">`, []string{".a.b"}},
+		{"repeated class counts once", `<p class="a a"></p><p class=" a ">`, nil},
+		{"repeated on other elements", `<p class="a"></p><p class="a"></p><p class="a">`, nil},
+		{"duplicate class in selector", `<p class="d"></p><p class="e">`, []string{".d.d.e"}},
+		{"id is not a class", `<p id="x">`, []string{"#x"}},
+		{"class is not an id", `<p class="x">`, []string{".x"}},
+		{"case sensitive", `<p class="A B C"></p><p id="X">`, nil},
+		{"tab and newline separate", "<p class=\"a\tb\nc\">", []string{".a.b", ".c"}},
+		{"padded id", `<p id="  x ">`, []string{"#x"}},
+		{"first duplicate attribute wins", `<p class="c" class="a b">`, []string{".c"}},
+		{"entity in value", `<p class="&#97; b">`, []string{".a.b"}},
+		{"unrelated tokens", `<p class="ab ba" id="xx">`, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// The blocked script makes the page edited either way, so the CSS
+			// shows exactly which selectors matched.
+			_, body := filterPage(t, streamRules(rules...), http.Header{},
+				`<html><head></head><body><script src="https://ads.example.net/a"></script>`+c.body+`</body></html>`)
+			var got []string
+			for _, sel := range []string{".a.b", ".c", "#x", ".x", ".d.d.e"} {
+				if strings.Contains(body, sel+" {") || strings.Contains(body, sel+",") {
+					got = append(got, sel)
+				}
+			}
+			if strings.Join(got, " ") != strings.Join(c.hidden, " ") {
+				t.Errorf("hidden %v, want %v: %s", got, c.hidden, body)
+			}
+		})
+	}
+}
+
+// browserFixture is one filtered page for scripts/html-csp-browser.mjs,
+// which loads it offline in Chromium and checks what actually applies.
+type browserFixture struct {
+	Name    string   `json:"name"`
+	CSP     string   `json:"csp,omitempty"` // response header after filtering
+	Body    string   `json:"body"`
+	Hidden  []string `json:"hidden"`  // selectors that must not render
+	Visible []string `json:"visible"` // selectors that must still render
+	// AdsLoaded is whether the scriptlet must have run.
+	AdsLoaded bool `json:"adsLoaded"`
+	// SiteStyleBlocked: the site's own un-nonced inline style must stay
+	// blocked, so the policy was not loosened beyond the nonce.
+	SiteStyleBlocked bool `json:"siteStyleBlocked"`
+}
+
+// TestHTMLBrowserFixtures writes the CSP and <template> fixtures for the
+// offline browser regression; it does nothing unless the script runs it.
+func TestHTMLBrowserFixtures(t *testing.T) {
+	path := os.Getenv("HTML_BROWSER_FIXTURES")
+	if path == "" {
+		t.Skip("run by scripts/html-csp-browser.mjs")
+	}
+	const scriptlet = "example.com##+js(set, adsLoaded, true)"
+	const siteStyle = `<style>.site { visibility: hidden; }</style>`
+	const meta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`
+	cases := []struct {
+		browserFixture
+		rules  []string
+		header string
+		page   string
+	}{
+		{browserFixture: browserFixture{Name: "meta policy after scriptlet commit", Hidden: []string{".late"}, Visible: []string{".site"}, AdsLoaded: true, SiteStyleBlocked: true},
+			rules: []string{scriptlet, "##.late"},
+			page:  `<html><head>` + meta + siteStyle + `</head><body><div class="late">ad</div><div class="site">site</div></body></html>`},
+		{browserFixture: browserFixture{Name: "meta policy after CSS commit", Hidden: []string{".late"}, Visible: []string{".site"}, SiteStyleBlocked: true},
+			rules: []string{"##div > .late"},
+			page:  `<html><head>` + meta + siteStyle + `</head><body><div><p class="late">ad</p></div><div class="site">site</div></body></html>`},
+		{browserFixture: browserFixture{Name: "template match then live match", Hidden: []string{"body > .late"}, Visible: []string{".site"}, SiteStyleBlocked: true},
+			rules: []string{"||ads.example.net^", "##.late"}, header: "style-src 'self'",
+			page: `<html><head>` + siteStyle + `</head><body><script src="https://ads.example.net/a"></script><template><div class="late">t</div></template><div class="late">ad</div><div class="site">site</div></body></html>`},
+		{browserFixture: browserFixture{Name: "late CSS with reserved nonce", Hidden: []string{".late"}, Visible: []string{".site"}, SiteStyleBlocked: true},
+			rules: []string{"||ads.example.net^", "##.late"}, header: "script-src 'self'; style-src 'self'",
+			page: `<html><head>` + siteStyle + `</head><body><script src="https://ads.example.net/a"></script><p>first</p><div class="late">ad</div><div class="site">site</div></body></html>`},
+		{browserFixture: browserFixture{Name: "unused reserved nonce", Visible: []string{".site"}, SiteStyleBlocked: true},
+			rules: []string{"||ads.example.net^", "##.late"}, header: "script-src 'self'; style-src 'self'",
+			page: `<html><head>` + siteStyle + `</head><body><script src="https://ads.example.net/a"></script><div class="site">site</div></body></html>`},
+	}
+	var fixtures []browserFixture
+	for _, c := range cases {
+		header := http.Header{}
+		if c.header != "" {
+			header.Set("Content-Security-Policy", c.header)
+		}
+		h, body := filterPage(t, streamRules(c.rules...), header, c.page)
+		c.CSP, c.Body = h.Get("Content-Security-Policy"), body
+		fixtures = append(fixtures, c.browserFixture)
+	}
+	data, err := json.MarshalIndent(fixtures, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// #46 memory decision: holding an undecided page costs its wire bytes plus
+// its filtered output, and growing those holds must not copy them over and
+// over. Not parallel: it reads process-wide allocation totals.
+func TestHTMLStreamHeldBufferAllocations(t *testing.T) {
+	p := &proxyHandler{sessions: newSessionMap()}
+	p.baselineRules.Store(streamRules("##.late-ad"))
+	var b strings.Builder
+	b.WriteString(`<html><head></head><body>`)
+	for b.Len() < 4<<20 {
+		b.WriteString(`<p>filler text that no selector matches, kept until the page ends</p>`)
+	}
+	b.WriteString(`<div class="late-ad">x</div></body></html>`)
+	page := []byte(b.String())
+	for _, late := range []bool{false, true} {
+		body := page
+		if !late {
+			body = bytes.Replace(page, []byte("late-ad"), []byte("plain-x"), 1)
+		}
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(bytes.NewReader(body))}
+		plan := p.planHTML(resp, "example.com", "127.0.0.1")
+		handled, _, err := p.filterHTML(plan, resp, discardOutput{}, false)
+		if err != nil || handled != late {
+			t.Fatalf("late=%t: handled %t, err %v", late, handled, err)
+		}
+		if !late {
+			io.Copy(io.Discard, resp.Body)
+		}
+		runtime.ReadMemStats(&after)
+		ratio := float64(after.TotalAlloc-before.TotalAlloc) / float64(len(body))
+		// The hold itself is about 2x (wire plus output); 3x leaves room
+		// for the tokenizer and small per-page state.
+		if ratio > 3 {
+			t.Errorf("late=%t: allocated %.1fx the page while holding it", late, ratio)
+		}
 	}
 }

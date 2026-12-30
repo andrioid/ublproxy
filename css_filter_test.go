@@ -240,49 +240,30 @@ func extractHTMLTokens(src []byte) htmlTokens {
 // a whole page: those it cannot pre-check plus those whose classes or id the
 // page contains.
 func filterSelectors(selectors []string, htmlBody []byte) []string {
-	plan := &htmlPlan{byClass: map[string][]int{}, byID: map[string][]int{}}
-	var matched []string
+	plan := &htmlPlan{}
 	for _, sel := range selectors {
-		simple, ok := splitSelector(sel)
-		if !ok {
-			matched = append(matched, sel)
-			continue
-		}
-		i := len(plan.simple)
-		plan.simple = append(plan.simple, simple)
-		if simple.id != "" {
-			plan.byID[simple.id] = append(plan.byID[simple.id], i)
-		}
-		for _, c := range simple.classes {
-			plan.byClass[c] = append(plan.byClass[c], i)
-		}
+		plan.addSelector(sel)
 	}
 	f := newTestHTMLFilter(plan, htmlBody)
 	for !f.step() {
 	}
-	return append(matched, f.pending...)
+	return append(plan.always, f.pending...)
 }
 
 // newTestHTMLFilter runs the production token filter over a whole page,
 // without committing, so tests can inspect its decisions.
 func newTestHTMLFilter(plan *htmlPlan, page []byte) *htmlFilter {
-	f := &htmlFilter{plan: plan, tz: html.NewTokenizer(bytes.NewReader(page)), seenClass: map[string]bool{}, seenID: map[string]bool{}}
-	f.remaining = make([]int, len(plan.simple))
-	for i, s := range plan.simple {
-		f.remaining[i] = len(s.classes)
-		if s.id != "" {
-			f.remaining[i] = 1
-		}
-	}
+	f := newHTMLFilter(plan)
+	f.tz = html.NewTokenizer(bytes.NewReader(page))
 	return f
 }
 
 // stripBlockedResources runs only the production stripping on a page.
 func stripBlockedResources(src []byte, sc srcBlockContext) ([]byte, int) {
-	plan := &htmlPlan{p: sc.proxy, host: sc.host, clientIP: sc.clientIP, strip: true, byClass: map[string][]int{}, byID: map[string][]int{}}
+	plan := &htmlPlan{p: sc.proxy, host: sc.host, clientIP: sc.clientIP, strip: true}
 	f := newTestHTMLFilter(plan, src)
 	f.sc = sc
 	for !f.step() {
 	}
-	return f.out.Bytes(), f.stripped
+	return f.out.Range(0, f.out.Len()), f.stripped
 }
