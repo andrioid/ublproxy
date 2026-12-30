@@ -26,20 +26,20 @@
   }
 </style>
 </head>
-<body>
+<body class="portal-ui setup-ui">
 
 <main class="setup-main">
   <div class="setup-header">
-    <h1>ublproxy Setup</h1>
+    <p class="wordmark">ublproxy</p><h1>Device setup</h1>
     <p>Get your device connected in a few steps.</p>
   </div>
 
   <!-- Progress dots -->
-  <div class="wizard-progress" id="wizard-progress"></div>
+  <div class="wizard-progress" id="wizard-progress" role="status" aria-label="Setup progress"></div>
 
-  <!-- Step 1: Install Certificate -->
+  <!-- Step 1: Install certificate -->
   <div class="card wizard-card" id="step-cert">
-    <h2 class="card-title" style="margin-bottom:0.75rem">Install Certificate</h2>
+    <h2 class="card-title" style="margin-bottom:0.75rem">Install certificate</h2>
     <p style="margin-bottom:1rem; font-size:0.9rem; color:var(--color-text-muted)" id="cert-intro">
       Your device must trust the ublproxy CA certificate before the proxy can
       filter HTTPS traffic. Without it, every HTTPS request through the proxy
@@ -58,7 +58,7 @@
     <!-- Apple: .mobileconfig -->
     <div class="platform-instructions" data-platform="apple">
       <a class="setup-download setup-download-primary" href="/ublproxy.mobileconfig">
-        Download Profile (.mobileconfig)
+        Download profile (.mobileconfig)
       </a>
       <p style="margin-top:0.75rem; font-size:0.85rem; color:var(--color-text-muted)">
         {{if .Transparent}}This profile installs the CA certificate. No proxy configuration is needed.{{else}}This profile installs the CA certificate <strong>and</strong> configures
@@ -74,7 +74,7 @@
       <div class="setup-or">or install manually</div>
 
       <a class="setup-download setup-download-secondary" href="/ca.crt">
-        Download CA Certificate (.crt)
+        Download CA certificate (.crt)
       </a>
       <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
         <li><strong>macOS:</strong> Open the .crt file &rarr; add to System keychain &rarr; find <strong>ublproxy CA</strong> &rarr; set Trust to <strong>Always Trust</strong></li>
@@ -86,7 +86,7 @@
     <!-- Android -->
     <div class="platform-instructions" data-platform="android">
       <a class="setup-download setup-download-primary" href="/ca.crt">
-        Download CA Certificate
+        Download CA certificate
       </a>
       <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
         <li>Download the certificate above</li>
@@ -101,11 +101,11 @@
     <!-- Windows -->
     <div class="platform-instructions" data-platform="windows">
       <a class="setup-download setup-download-primary" href="/ca.crt">
-        Download CA Certificate
+        Download CA certificate
       </a>
       <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
         <li>Download and double-click the certificate</li>
-        <li>Click <strong>Install Certificate</strong></li>
+        <li>Click <strong>Install certificate</strong></li>
         <li>Select <strong>Local Machine</strong>, then <strong>Place all certificates in the following store</strong></li>
         <li>Choose <strong>Trusted Root Certification Authorities</strong> and finish the wizard</li>
         <li>Restart your browser</li>
@@ -115,7 +115,7 @@
     <!-- Linux -->
     <div class="platform-instructions" data-platform="linux">
       <a class="setup-download setup-download-primary" href="/ca.crt">
-        Download CA Certificate
+        Download CA certificate
       </a>
       <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
         <li>Copy the certificate:<br><code class="code-block">sudo cp ublproxy-ca.crt /usr/local/share/ca-certificates/</code></li>
@@ -131,7 +131,7 @@
         You may need to install the certificate here in addition to your OS trust store.
       </p>
       <a class="setup-download setup-download-primary" href="/ca.crt">
-        Download CA Certificate
+        Download CA certificate
       </a>
       <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
         <li>Open <strong>Settings &rarr; Privacy &amp; Security &rarr; Certificates &rarr; View Certificates</strong></li>
@@ -155,9 +155,9 @@
     </div>
   </div>
 
-  <!-- Step 2: Configure Proxy -->
+  <!-- Step 2: Configure proxy -->
   <div class="card wizard-card" id="step-proxy">
-    <h2 class="card-title" style="margin-bottom:0.75rem">Configure Proxy</h2>
+    <h2 class="card-title" style="margin-bottom:0.75rem">Configure proxy</h2>
 
     <div id="proxy-apple-skip" style="display:none">
       <div class="verify-status success">
@@ -223,7 +223,7 @@
         <ol style="margin-top:0.75rem; padding-left:1.5rem; font-size:0.88rem">
           <li>Go to <strong>Settings &rarr; Wi-Fi</strong></li>
           <li>Tap the info button on your connected network</li>
-          <li>Scroll to <strong>Configure Proxy</strong> and select <strong>Automatic</strong></li>
+          <li>Scroll to <strong>Configure proxy</strong> and select <strong>Automatic</strong></li>
           <li>Enter the mobile PAC URL shown above</li>
         </ol>
       </div>
@@ -254,13 +254,13 @@
 
   <!-- Step 3: Verify -->
   <div class="card wizard-card" id="step-verify">
-    <h2 class="card-title" style="margin-bottom:0.75rem">Verify Setup</h2>
+    <h2 class="card-title" style="margin-bottom:0.75rem">Verify setup</h2>
     <p style="margin-bottom:1rem; font-size:0.9rem; color:var(--color-text-muted)">
       Check that the CA certificate is installed and trusted by your browser.
     </p>
 
     {{if .PortalURL}}
-    <div class="verify-status pending" id="verify-status">
+    <div class="verify-status pending" id="verify-status" role="status">
       <span class="verify-spinner"></span>
       <span id="verify-text">Checking certificate trust&hellip;</span>
     </div>
@@ -278,7 +278,7 @@
     <div class="wizard-nav">
       <button class="btn btn-secondary" onclick="wizardPrev()">Back</button>
       <div class="wizard-actions">
-        {{if .PortalURL}}<button class="btn btn-secondary" onclick="runVerify()">Check Again</button>{{end}}
+        {{if .PortalURL}}<button class="btn btn-secondary" onclick="runVerify()">Check again</button>{{end}}
         <button class="btn btn-primary" onclick="wizardNext()">Next</button>
       </div>
     </div>
@@ -287,7 +287,7 @@
   <!-- Step 4: Done -->
   <div class="card wizard-card done-card" id="step-done">
     {{if .PortalURL}}
-    <h2>Setup Complete</h2>
+    <h2>Setup complete</h2>
     <p style="color:var(--color-text-muted); margin-top:0.25rem">
       Your device is ready to use ublproxy for ad-free browsing.
     </p>
@@ -296,17 +296,18 @@
       rules and manage your blocklist subscriptions.
     </p>
     {{else}}
-    <h2>Try HTTPS Browsing</h2>
+    <h2>Try HTTPS browsing</h2>
     <p>Certificate installation has not been verified. If secure sites still show
       certificate errors, return to the installation instructions.</p>
     {{end}}
     <div class="done-links">
-      {{if .PortalURL}}<a class="btn btn-primary" id="portal-link" href="">Open Management Portal</a>{{end}}
-      <button class="btn btn-secondary" onclick="wizardGoTo(0)">Start Over</button>
+      {{if .PortalURL}}<a class="btn btn-primary" id="portal-link" href="">Open management portal</a>{{end}}
+      <button class="btn btn-secondary" onclick="wizardGoTo(0)">Start over</button>
     </div>
   </div>
 </main>
 
+<script src="/static/shared.js"></script>
 <script>
 (function() {
   var portalURL = '{{.PortalURL}}';
@@ -323,12 +324,12 @@
   var mobilePacURL = httpOrigin + '/mobile.pac';
   var pacEl = document.getElementById('pac-url');
   var mobilePacEl = document.getElementById('mobile-pac-url');
-  if (pacEl) pacEl.textContent = pacURL;
-  if (mobilePacEl) mobilePacEl.textContent = mobilePacURL;
+  if (pacEl) window.ublproxy.setTechnicalText(pacEl, pacURL);
+  if (mobilePacEl) window.ublproxy.setTechnicalText(mobilePacEl, mobilePacURL);
   var portalLink = document.getElementById('portal-link');
   if (portalLink) portalLink.href = portalURL;
   var chromeFlag = document.getElementById('chrome-flag');
-  if (chromeFlag) chromeFlag.textContent = 'chromium --proxy-pac-url=' + pacURL;
+  if (chromeFlag) window.ublproxy.setTechnicalText(chromeFlag, 'chromium --proxy-pac-url=' + pacURL);
 
   // In transparent mode, update intro text and hide proxy step
   if (transparentMode) {
@@ -357,6 +358,7 @@
     var btns = document.querySelectorAll('.platform-btn');
     for (var i = 0; i < btns.length; i++) {
       btns[i].classList.toggle('active', btns[i].getAttribute('data-platform') === platform);
+      btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-platform') === platform ? 'true' : 'false');
     }
     // Show platform-specific instructions (cert step)
     var instructions = document.querySelectorAll('.platform-instructions:not([data-proxy]):not([data-proxy-mobile])');
@@ -410,6 +412,7 @@
   function renderProgress() {
     var container = document.getElementById('wizard-progress');
     container.innerHTML = '';
+    container.setAttribute('aria-label', 'Step ' + (currentStep + 1) + ' of ' + steps.length);
     for (var i = 0; i < steps.length; i++) {
       if (i > 0) {
         var conn = document.createElement('div');
@@ -425,13 +428,15 @@
     }
   }
 
-  function showStep(index) {
+  function showStep(index, focusHeading) {
     currentStep = index;
     for (var i = 0; i < steps.length; i++) {
       var el = document.getElementById(steps[i]);
       el.classList.toggle('active', i === index);
     }
     renderProgress();
+    var heading = document.querySelector('#' + steps[index] + ' h2');
+    if (heading && focusHeading) { heading.setAttribute('tabindex', '-1'); heading.focus({preventScroll:true}); }
     sessionStorage.setItem('ublproxy_step', index);
 
     if (steps[index] === 'step-verify') {
@@ -440,15 +445,15 @@
   }
 
   window.wizardNext = function() {
-    if (currentStep < steps.length - 1) showStep(currentStep + 1);
+    if (currentStep < steps.length - 1) showStep(currentStep + 1, true);
   };
 
   window.wizardPrev = function() {
-    if (currentStep > 0) showStep(currentStep - 1);
+    if (currentStep > 0) showStep(currentStep - 1, true);
   };
 
   window.wizardGoTo = function(index) {
-    showStep(index);
+    showStep(index, true);
   };
 
   // Verification

@@ -225,7 +225,7 @@ Run the portal handler regression tests with `node --test static/*.test.mjs` (No
 
 The portal review script uses local API fixtures and the actual embedded HTML,
 CSS and JavaScript. See [PORTAL.md](PORTAL.md) for the viewport/role/state matrix,
-accessibility checks and review limitations. It writes all screenshots and
+accessibility checks, Go-rendered setup fixtures, settled-transition captures and review limitations. It writes all screenshots and
 accessibility evidence under `tmp/portal-review/`.
 
 ## Website images
@@ -309,6 +309,12 @@ graph TB
 | `internal/webauthn/` | Minimal WebAuthn server (ES256/P-256 with "none" attestation) |
 | `internal/mobileconfig/` | Apple .mobileconfig profile generation |
 | `static/` | Embedded HTML, CSS, JS for portal UI and setup wizard |
+
+## Brand design
+
+Read [the brand design contract](PORTAL.md#brand-design) before changing portal
+or setup visuals. It links the shared identity to the portal's typography,
+contrast, accent roles and control treatment.
 
 ## Code style
 

@@ -2,26 +2,34 @@
 // Usage: PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs node scripts/portal-review.mjs
 // POR-01, POR-02, POR-03, POR-05, POR-06, POR-07, ADM-02, ADM-04, RULE-01, RULE-02, ONB-01, SEC-04; evidence stays in tmp/.
 import { createServer } from 'node:http';
+import { execFileSync } from 'node:child_process';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { reviewPortalPolish } from './portal-polish-checks.mjs';
+import { reviewSetup } from './portal-setup-checks.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 await mkdir('tmp/portal-review', { recursive: true });
-const nav = (await readFile('static/nav.gohtml', 'utf8')).replace('{{ define "nav" }}', '').replace('{{ end }}', '');
+execFileSync(process.env.GO_BINARY || 'go',['run','scripts/render-portal-fixtures.go'],{stdio:'inherit'});
+const fragments=await readFile('static/nav.gohtml','utf8');
+const nav=fragments.match(/{{ define "nav" }}([\s\S]*?){{ end }}/)[1];
+const sessionError=fragments.match(/{{ define "session-error" }}([\s\S]*?){{ end }}/)[1];
 const routes = { '/': 'portal', '/rules': 'rules', '/subscriptions': 'subscriptions', '/activity': 'activity', '/users': 'users' };
 const server = createServer(async (req, res) => {
-  const file = routes[req.url] ? `static/${routes[req.url]}.gohtml` : req.url === '/static/shared.css' ? 'static/shared.css' : req.url === '/static/shared.js' ? 'static/shared.js' : null;
+  const file = req.url.startsWith('/setup') ? 'tmp/portal-review/setup-'+(new URL(req.url,'http://fixture').searchParams.get('mode') || 'explicit')+'.html' : routes[req.url] ? `static/${routes[req.url]}.gohtml` : req.url === '/static/shared.css' ? 'static/shared.css' : req.url === '/static/shared.js' ? 'static/shared.js' : null;
+  if (req.url==='/qr.png') { res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="white"/><text x="20" y="80">Local fixture</text></svg>');return;}
   if (!file) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'application/javascript' : 'text/html');
-  res.end((await readFile(file, 'utf8')).replace('{{ template "nav" }}', nav));
+  res.end((await readFile(file, 'utf8')).replace('{{ template "nav" }}', nav).replace('{{ template "session-error" }}',sessionError));
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 const results = [];
 let minimumTextContrast = Infinity;
+let focusContrast = 0;
 try {
   browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_EXECUTABLE});
   const page = await browser.newPage();
-  let role = 'admin', empty = false, patchFailure = '', sessionFailure = 0, loadFailure = false;
+  let role = 'admin', empty = false, patchFailure = '', sessionFailure = 0, loadFailure = false, dense = false;
   let holdPatch = false, releasePatch;
   const rules = [
     {id:1,rule:'@@||news.ycombinator.com^',domain:'',enabled:true},
@@ -31,6 +39,7 @@ try {
   const subs = [{id:1,name:'EasyList',url:'https://easylist.to/easylist/easylist.txt',enabled:true}];
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
+    if (path==='/api/setup/verify') return route.fulfill({json:{ok:true}});
     if (path === '/api/whoami') return route.fulfill({status:sessionFailure || 200,json:{is_admin:role==='admin',credential_id:'current-admin'}});
     if (route.request().method() === 'POST') return route.fulfill({status:500,json:{error:'Fixture save rejected'}});
     if (route.request().method() === 'PATCH') {
@@ -39,18 +48,28 @@ try {
       return route.fulfill({status:patchFailure ? 500 : 200,json:{}});
     }
     if (loadFailure) return route.fulfill({status:503,json:{error:'Fixture service unavailable'}});
-    const data = path === '/api/rules' ? (empty?[]:rules) : path === '/api/subscriptions' ? (empty?[]:subs) : path === '/api/activity/stats' ? {blocked:42,passthrough:9} : path === '/api/users' ? (empty?[]:[{id:'current-admin',is_admin:true,created_at:'2026-01-01'},{id:'another-local-fixture-credential-which-is-long',is_admin:false,created_at:'2026-02-01'}]) : (empty?[]:[{timestamp:'2026-12-30T12:34:56Z',type:'blocked',url:'https://ads.example.test/very/long/path/to/advertising.js',rule:'||ads.example.test^$script',ip:'192.0.2.10'}]);
+    let data = path === '/api/rules' ? (empty?[]:rules) : path === '/api/subscriptions' ? (empty?[]:subs) : path === '/api/activity/stats' ? {blocked:42,passthrough:9} : path === '/api/users' ? (empty?[]:[{id:'current-admin',is_admin:true,created_at:'2026-01-01'},{id:'another-local-fixture-credential-which-is-long',is_admin:false,created_at:'2026-02-01'}]) : (empty?[]:[{timestamp:'2026-12-30T12:34:56Z',type:'blocked',url:'https://ads.example.test/very/long/path/to/advertising.js',rule:'||ads.example.test^$script',ip:'192.0.2.10'}]);
+    if (dense && Array.isArray(data)) {
+      const original=data;
+      data=[...original,...Array.from({length:22},(_,i)=>path==='/api/rules'?{id:100+i,rule:`||advertising-${i}.example.test/tracking/path$script,third-party`,domain:'news.example.test',enabled:i%3!==0}:path==='/api/subscriptions'?{id:100+i,name:`Local fixture list ${i+1}`,url:`https://lists.example.test/privacy/list-${i+1}.txt`,enabled:i%3!==0}:path==='/api/users'?{id:`local-fixture-credential-${i+1}-with-a-long-identifier`,is_admin:i%4===0,created_at:'2026-03-01'}:{timestamp:'2026-12-30T12:34:56Z',type:['blocked','passthrough','element-hidden'][i%3],url:`https://ads-${i}.example.test/path/to/resource.js`,rule:'||ads.example.test^$script',ip:'192.0.2.10'})];
+    }
     return route.fulfill({json:data});
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
   await page.goto(origin);
   async function visit(path) {
+    await page.mouse.move(0,0);
     await page.evaluate(r => r === 'guest' ? localStorage.removeItem('ublproxy_token') : localStorage.setItem('ublproxy_token','local-fixture-token'),role);
     await page.goto(origin+path);
     await page.locator(role==='guest'?'#unauth-view':'#auth-view').waitFor({state:'visible'});
     if (path==='/' && role!=='guest') await page.locator('#stats-msg').filter({hasText:'Loading'}).waitFor({state:'hidden'});
   }
   async function capture(name) {
+    await page.evaluate(async()=>{
+      await document.fonts.ready;
+      await Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})));
+      await new Promise(requestAnimationFrame);
+    });
     await page.screenshot({path:`tmp/portal-review/${name}.png`,fullPage:true});
     const dimensions = await page.evaluate(() => ({width:innerWidth,scroll:document.documentElement.scrollWidth}));
     if (dimensions.width<=390 && name.includes('-rules-populated')) {
@@ -79,6 +98,7 @@ try {
     for (const item of contrast) assert.ok(item.ratio>=4.5, `${name}: text contrast ${JSON.stringify(item)}`);
     results.push({name,...dimensions});
   }
+  if (!process.argv.includes('--polish-only')) {
   for (const width of [1280,390,320]) {
     await page.setViewportSize({width,height:900});
     for (role of ['guest','user','admin']) {
@@ -136,15 +156,15 @@ try {
     assert.ok(await page.locator(path==='/rules'?'#rule-input':'#sub-url').inputValue());
   }
   await visit('/subscriptions');
-  assert.equal(await page.getByRole('button',{name:'Already added'}).count(),1);
-  assert.equal(await page.getByRole('button',{name:'Already added'}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:/already added/i}).count(),1);
+  assert.equal(await page.getByRole('button',{name:/already added/i}).isDisabled(),true);
   await visit('/users');
-  assert.equal(await page.getByRole('button',{name:/Revoke Admin.*current-admin/}).count(),0);
-  let confirmation='';
-  page.once('dialog',async dialog=>{confirmation=dialog.message();await dialog.dismiss();});
-  await page.getByRole('button',{name:/Make Admin.*another-local/}).click();
+  assert.equal(await page.getByRole('button',{name:/Revoke admin.*current-admin/}).count(),0);
+  await page.getByRole('button',{name:/Make admin.*another-local/}).click();
+  const confirmation=await page.getByRole('dialog').textContent();
   assert.match(confirmation,/another-local-fixture-credential-which-is-long/);
   assert.match(confirmation,/view network activity/);
+  await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
   for (sessionFailure of [503,401]) {
     await page.reload();
     await page.locator(sessionFailure===503?'#session-error':'#unauth-view').waitFor({state:'visible'});
@@ -167,6 +187,7 @@ try {
   await page.getByRole('button',{name:'Retry loading'}).click();
   await page.getByRole('status').filter({hasText:'Updated'}).waitFor();
   await visit('/rules');
+  await page.getByRole('button',{name:'Menu',exact:true}).click();
   const reached=[];
   for (let i=0;i<30;i++) {
     await page.keyboard.press('Tab');
@@ -178,6 +199,8 @@ try {
   assert.ok(reached.some(el=>el.text==='Users'));
   assert.equal(reached.at(-1).type,'checkbox');
   await writeFile('tmp/portal-review/keyboard.json',JSON.stringify(reached,null,2));
+  await page.keyboard.press('Escape');
+  await page.getByRole('checkbox').first().focus();
   await capture('320-admin-rules-keyboard-focus');
   const focus = await page.getByRole('checkbox').first().evaluate(el=>{
     const style=getComputedStyle(el.nextElementSibling);
@@ -195,7 +218,17 @@ try {
   await writeFile('tmp/portal-review/focus.json',JSON.stringify(focus,null,2));
   assert.ok(await page.getByRole('textbox',{name:'Rule text',exact:true}).count());
   assert.ok(await page.getByRole('textbox',{name:'Site restriction (optional)',exact:true}).count());
+  focusContrast=focus.contrast;
+  }
+  await reviewPortalPolish({page,visit,capture,setState(state) {
+    if ('role' in state) role=state.role;
+    if ('empty' in state) empty=state.empty;
+    if ('dense' in state) dense=state.dense;
+    if ('sessionFailure' in state) sessionFailure=state.sessionFailure;
+    if ('patchFailure' in state) patchFailure=state.patchFailure;
+  }});
+  if (!process.argv.includes('--polish-only')) await reviewSetup({page,capture});
   await writeFile('tmp/portal-review/matrix.json',JSON.stringify(results,null,2));
-  await writeFile('tmp/portal-review/summary.json',JSON.stringify({views:results.length,browser:browser.version(),node:process.version,minimumTextContrast,focusContrast:focus.contrast},null,2));
+  await writeFile('tmp/portal-review/summary.json',JSON.stringify({views:results.length,browser:browser.version(),node:process.version,minimumTextContrast,focusContrast},null,2));
   console.log(`Verified ${results.length} views with screenshots and Chromium accessibility trees.`);
 } finally { await browser?.close(); await new Promise(resolve=>server.close(resolve)); }

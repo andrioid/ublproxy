@@ -10,14 +10,16 @@
 {{ template "nav" }}
 
 <main class="main">
+  {{ template "session-error" }}
   <div id="unauth-view" class="hidden">
     <div class="card auth-card">
-      <p class="page-subtitle">You need to <a href="/" style="color:var(--color-primary)">sign in</a> to manage subscriptions.</p>
+      <p class="page-subtitle">You need to <a href="/">sign in</a> to manage subscriptions.</p>
     </div>
   </div>
 
   <div id="auth-view" class="hidden">
     <div class="page-header">
+      <p class="eyebrow">Personal settings</p>
       <h1 class="page-title">Subscriptions <span class="card-count" id="subs-count"></span></h1>
       <p class="page-subtitle">Personal subscriptions · Add community lists to the network defaults for your traffic only.</p>
     </div>
@@ -25,14 +27,14 @@
     <!-- Suggested lists — prominent for new users -->
     <div class="card" id="suggested-card">
       <div class="card-header">
-        <h3 class="card-title">Popular Lists</h3>
+        <h3 class="card-title">Suggested lists</h3>
       </div>
       <p class="help-text" style="margin-top:0;margin-bottom:0.75rem">
         Click to add a community-maintained blocklist. These lists are updated periodically and contain thousands of rules.
       </p>
       <div class="suggestions">
-        <div class="suggestion"><h3>EasyList</h3><p class="help-text">Blocks common advertising requests and hides ad elements.</p><button disabled class="btn btn-primary btn-sm suggest-link" data-url="https://easylist.to/easylist/easylist.txt" data-name="EasyList">Add EasyList</button></div>
-        <div class="suggestion"><h3>EasyPrivacy</h3><p class="help-text">Blocks known tracking and analytics requests.</p><button disabled class="btn btn-primary btn-sm suggest-link" data-url="https://easylist.to/easylist/easyprivacy.txt" data-name="EasyPrivacy">Add EasyPrivacy</button></div>
+        <div class="suggestion"><h3>EasyList</h3><p class="help-text">Blocks common advertising requests and hides ad elements.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/easylist.txt" data-name="EasyList">Add EasyList</button></div>
+        <div class="suggestion"><h3>EasyPrivacy</h3><p class="help-text">Blocks known tracking and analytics requests.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/easyprivacy.txt" data-name="EasyPrivacy">Add EasyPrivacy</button></div>
         <div class="suggestion"><h3>Fanboy Social</h3><p class="help-text">Blocks social widgets and sharing buttons; embedded social features may disappear.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/fanboy-social.txt" data-name="Fanboy Social">Add Fanboy Social</button></div>
         <div class="suggestion"><h3>Fanboy Annoyances</h3><p class="help-text">Hides cookie notices, popups and other distractions; some site controls may be affected.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://secure.fanboy.co.nz/fanboy-annoyance.txt" data-name="Fanboy Annoyances">Add Fanboy Annoyances</button></div>
         <div class="suggestion"><h3>No Google</h3><p class="help-text">Blocks Google domains, including services you may rely on such as sign-in, video and search.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://raw.githubusercontent.com/nickspaargaren/no-google/refs/heads/master/pihole-google.txt" data-name="No Google">Add No Google</button></div>
@@ -43,21 +45,24 @@
     <!-- Subscription list + add form -->
     <div class="card">
       <div class="card-header">
-        <h3 class="card-title">Your Subscriptions</h3>
-        <button class="btn btn-secondary btn-sm" id="btn-refresh-subs">Refresh All</button>
+        <h3 class="card-title">Your subscriptions</h3>
+        <button class="btn btn-secondary btn-sm" id="btn-refresh-subs">Refresh all</button>
       </div>
       <div class="msg" id="load-msg" role="status">Loading…</div>
       <button class="btn btn-secondary btn-sm hidden" id="load-retry">Retry loading</button>
       <ul class="item-list" id="subs-list"></ul>
       <div class="empty-state hidden" id="subs-empty">No subscriptions yet. Add one from the popular lists above, or enter a custom URL below.</div>
 
+      <div class="custom-list-form">
+      <h3 class="card-title">Add a custom list</h3>
       <div class="form-row">
-        <label class="field" for="sub-url"><span>Blocklist URL</span><input type="text" class="form-input" id="sub-url" placeholder="Blocklist URL (e.g. https://easylist.to/easylist/easylist.txt)"></label>
-        <label class="field" for="sub-name"><span>Name (optional)</span><input type="text" class="form-input form-input-narrow" id="sub-name" placeholder="Name (optional)"></label>
+        <label class="field" for="sub-url"><span>Blocklist URL</span><input type="text" class="form-input" id="sub-url" placeholder="https://lists.example.com/ads.txt"></label>
+        <label class="field" for="sub-name"><span>Name (optional)</span><input type="text" class="form-input form-input-narrow" id="sub-name" placeholder="My blocklist"></label>
         <button class="btn btn-primary btn-sm" id="btn-add-sub">Add</button>
       </div>
 
-      <div class="msg" id="subs-msg" style="white-space:pre-line;overflow-wrap:anywhere" role="status"></div>
+      <div class="msg" id="subs-msg" role="status"></div>
+      </div>
     </div>
   </div>
 </main>
@@ -98,7 +103,8 @@
     document.querySelectorAll('.suggest-link').forEach(function(button) {
       var added = subs.some(function(sub) { return sub.url === button.dataset.url; });
       button.disabled = added;
-      button.textContent = added ? 'Already added' : 'Add ' + button.dataset.name;
+      button.textContent = added ? '✓ Added' : 'Add ' + button.dataset.name;
+      button.setAttribute('aria-label', added ? button.dataset.name + ' already added' : 'Add ' + button.dataset.name);
     });
     subsCount.textContent = '(' + subs.length + ')';
     subsList.innerHTML = '';
@@ -127,19 +133,18 @@
       info.className = 'item-info';
 
       var nameRow = document.createElement('div');
-      nameRow.className = 'item-name';
-      nameRow.textContent = s.name || s.url;
+      nameRow.className = s.name ? 'item-name' : 'item-name technical';
+      U.setTechnicalText(nameRow, s.name || s.url);
       info.appendChild(nameRow);
       var state = document.createElement('span');
       state.className = 'state-text';
       state.textContent = s.enabled ? 'Enabled' : 'Paused';
-      info.appendChild(state);
-      info.appendChild(rowMsg);
+
 
       if (s.name) {
         var urlRow = document.createElement('div');
         urlRow.className = 'item-url';
-        urlRow.textContent = s.url;
+        U.setTechnicalText(urlRow, s.url);
         info.appendChild(urlRow);
       }
 
@@ -149,9 +154,14 @@
       del.setAttribute('aria-label', 'Delete ' + (s.name || s.url));
       del.addEventListener('click', function() { deleteSubscription(s.id, rowMsg, del); });
 
-      li.appendChild(toggle);
       li.appendChild(info);
-      li.appendChild(del);
+      var controls = document.createElement('div');
+      controls.className = 'item-controls';
+      controls.appendChild(toggle);
+      controls.appendChild(state);
+      controls.appendChild(del);
+      li.appendChild(controls);
+      li.appendChild(rowMsg);
       subsList.appendChild(li);
     });
   }
@@ -167,13 +177,18 @@
       var resp = await fetch('/api/subscriptions', {
         method: 'POST', headers: U.authHeaders(), body: JSON.stringify({ url: url, name: name || '' })
       });
-      if (!resp.ok) { var e = await resp.json(); throw new Error(e.error || 'Failed to add subscription'); }
+      if (!resp.ok) {
+        var e = await resp.json();
+        var rejected = new Error('Rejected');
+        rejected.userMessage = e.error || 'The server rejected this subscription.';
+        throw rejected;
+      }
       subUrl.value = '';
       subName.value = '';
       U.showMsg(msgEl, 'Subscription added.', 'success');
       loadSubscriptions();
     } catch (err) {
-      U.showMsg(msgEl, 'Could not confirm save: ' + err.message + '. Your input is preserved; reload to check saved entries before retrying Add.', 'error');
+      U.showMsg(msgEl, err.userMessage ? err.userMessage + '. Your input is preserved.' : 'Save could not be confirmed. Your input is preserved. Check saved entries before retrying.', 'error');
     } finally { adding = false; }
   }
 
@@ -189,7 +204,7 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       loadSubscriptions();
     } catch (err) {
-      U.showMsg(msgEl, 'Delete could not be confirmed. Reload to check the saved entries before retrying. ' + err.message, 'error');
+      U.showMsg(msgEl, 'Delete could not be confirmed. Check saved entries before retrying.', 'error');
     } finally { button.disabled = false; }
   }
 
@@ -222,7 +237,7 @@
       U.showMsg(subsMsgEl, 'Refresh failed: ' + err.message, 'error');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Refresh All';
+      btn.textContent = 'Refresh all';
     }
   }
 

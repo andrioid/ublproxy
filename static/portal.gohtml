@@ -10,36 +10,37 @@
 {{ template "nav" }}
 
 <main class="main">
+  {{ template "session-error" }}
   <div id="unauth-view" class="hidden">
-    <header class="page-header"><p class="eyebrow">NETWORK FILTERING</p><h1 class="page-title">Welcome to ublproxy</h1>
+    <header class="page-header"><p class="eyebrow">Network filtering</p><h1 class="page-title">Welcome to ublproxy</h1>
       <p class="page-subtitle">Network defaults apply without an account. Set up this device to use the proxy.</p></header>
     <section class="card setup-callout" aria-labelledby="setup-title">
-      <p class="eyebrow">START HERE</p><h2 id="setup-title">Set up your device</h2>
+      <p class="eyebrow">Start here</p><h2 id="setup-title">Set up your device</h2>
       <p>Follow the instructions for your platform, including trusting the proxy certificate. Opening this portal alone does not prove that this device's traffic is filtered.</p>
       <a href="/setup" class="btn btn-primary">Device setup</a>
     </section>
     <section class="card" aria-labelledby="personal-title">
       <h2 id="personal-title">Make filtering your own</h2><p class="help-text">An account lets you add personal rules and subscriptions. You can use network defaults without signing in.</p>
       <div class="auth-buttons">
-        <button class="btn btn-secondary" id="btn-register">Register Passkey</button>
-        <button class="btn btn-secondary" id="btn-login">Sign In</button>
+        <button class="btn btn-secondary" id="btn-register">Register passkey</button>
+        <button class="btn btn-secondary" id="btn-login">Sign in</button>
       </div>
       <div class="msg" id="auth-msg" role="status"></div>
     </section>
   </div>
   <div id="auth-view" class="hidden">
-    <header class="page-header"><p class="eyebrow">OVERVIEW</p><h1 class="page-title">Dashboard</h1>
+    <header class="page-header"><p class="eyebrow">Overview</p><h1 class="page-title">Dashboard</h1>
       <p class="page-subtitle">Network defaults cover everyone using the proxy. Your settings add to them.</p></header>
-    <section aria-labelledby="settings-title">
-      <h2 class="section-heading" id="settings-title">Your filtering <span class="scope">PERSONAL</span></h2>
+    <section class="card scope-group" aria-labelledby="settings-title">
+      <h2 class="section-heading" id="settings-title">Your filtering <span class="scope">Personal</span></h2>
       <p class="help-text">These settings affect your traffic only. Zero personal settings does not mean filtering is off.</p>
       <div class="stats-grid">
         <a class="stat-card" href="/rules"><span class="stat-value" id="stat-rules">—</span><span class="stat-label">Your rules →</span></a>
         <a class="stat-card" href="/subscriptions"><span class="stat-value" id="stat-subs">—</span><span class="stat-label">Your subscriptions →</span></a>
       </div>
     </section>
-    <section class="card" aria-labelledby="network-title">
-      <h2 class="section-heading" id="network-title">Network activity <span class="scope">NETWORK TOTALS</span></h2>
+    <section class="card scope-group" aria-labelledby="network-title">
+      <h2 class="section-heading" id="network-title">Network activity <span class="scope">Network totals</span></h2>
       <p class="help-text">Counts cover the rolling buffer of up to 1,000 network events, across all devices. They do not represent a fixed time window or prove this device is filtered.</p>
       <div class="stats-grid network-stats">
         <div><span class="stat-value" id="stat-blocked">—</span><span class="stat-label">Blocked requests</span></div>
@@ -49,7 +50,7 @@
     </section>
     <div class="msg info" id="stats-msg" role="status">Loading counts…</div>
     <button class="btn btn-secondary hidden" id="stats-retry">Retry counts</button>
-    <section class="card"><h2 class="card-title">Device setup</h2><p class="help-text">Adding another device or checking your connection?</p><a href="/setup">Open setup instructions →</a></section>
+    <section class="card"><h2 class="section-heading">Device setup</h2><p class="help-text">Adding another device or checking your connection?</p><a href="/setup">Open setup instructions →</a></section>
   </div>
 </main>
 

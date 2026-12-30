@@ -1,99 +1,150 @@
-# Existing portal
+# Portal and device setup
 
-Issue #42 covers the guest landing page, Dashboard, Rules, Subscriptions,
-Activity and Users. The architect selected the public site's dark brand with
-green and cyan accents. The portal uses local system monospace fonts and makes
-secondary text brighter than the website's decorative muted colour. Styles are
-scoped to `body.portal-ui`; the device setup wizard retains its existing theme.
-No external font or asset requests are needed.
+## Brand design
+
+[_brand.yml](_brand.yml) defines the shared identity, wordmark and site palette.
+[static/shared.css](static/shared.css) implements the portal and setup treatment.
+
+Portal-specific mixed typography uses system sans-serif for prose and controls,
+with monospace for the wordmark, counts, rules, URLs, commands and IDs. Secondary text is brighter than
+the site's decorative muted colour to preserve contrast in dense information.
+
+Green emphasizes primary actions and confirmed success. Cyan identifies links,
+scope cues and keyboard focus. Pink marks errors and destructive hover states.
+Reserve stronger status surfaces for pending or
+failed operations; routine refresh information stays muted. Establish hierarchy
+through page and section headings, aligned counts and consistent row groups.
+Use uniform neutral borders with no colored edge stripes. Keep focus clearly
+visible, and pair colour with text, checkbox state or other non-color cues for
+enabled, paused, pending, saved and failed states.
+
+## Filtering scope
 
 Personal settings and network activity have separate dashboard sections. A
 zero personal count does not mean filtering is off. Totals cover the rolling
 buffer of up to 1,000 network events across devices, not a time period. Activity
-shows the latest 200 entries and refreshes every five seconds. Neither the
-portal opening nor these shared totals verifies the current device's filtering.
-Guests can proceed directly to device setup without creating an account.
+shows the latest 200 entries and refreshes every five seconds. Neither opening
+the portal nor these shared totals verifies the current device's filtering.
+Guests can proceed directly to device setup without an account.
 
-Desktop entries align controls and information across rows. Phone entries give rule text, effect and saved state the full row width, with
-controls underneath in the same entry. Exact rules and credential
-IDs remain readable, wrapping when necessary. Delete controls have a quiet
-outline, item-specific accessible names, and remain discoverable. Rule inputs,
-site restrictions, search and subscription inputs retain visible labels.
+## Navigation and rows
+
+The phone header shows the wordmark, current page and a labeled Menu button.
+The disclosure exposes its expanded state and contains only destinations and
+sign-out available to the current role. Enter and Space activate the button;
+Escape closes the disclosure and returns focus to Menu. Desktop navigation
+stays visible. The same role checks control both forms of navigation.
+
+Desktop entries align information and controls across rows. Phone entries give
+technical text the full width, with controls and then feedback underneath in
+the same entry. Users has a separate row layout, with no switch column. The
+current account has one “Admin · you” label and no self-revocation action.
+Rule text, URLs and IDs receive `<wbr>` opportunities at logical punctuation;
+rendering uses text nodes, and selection/copy preserves the exact source text.
+Unbroken tokens can still wrap as a last resort to avoid page overflow.
+
+Suggestions use equal secondary actions and bottom-aligned buttons, with an
+explicit “✓ Added” state. Each list explains its coverage before subscribing.
+The custom-list form has its own heading and divider. Add forms keep labels
+visible and use short examples as placeholders.
 
 ## Interaction states
 
 Rule and subscription switches disable during saving and expose Enabled or
-Paused alongside the checkbox state. A successful response updates the confirmed
-state. Rejected requests and lost connections restore the last confirmed state
-and explain how to retry beside the affected row. A lost response can follow a committed server write:
-reloading reconciles the actual stored result. Add failures preserve input;
-delete failures keep the displayed entry and ask the user to reload before
-retrying. Subscription refresh preserves the existing per-list cached-fallback
-and superseded-result reporting.
+Paused beside the switch. Successful responses update the confirmed state.
+Rejected requests and lost connections restore the last confirmed state and
+show concise retry guidance after the row's controls. A lost response can
+follow a committed write: reloading reconciles the actual stored result.
+Add failures preserve input; delete failures retain the displayed entry and
+ask the user to check saved entries before retrying. Subscription refresh keeps
+its per-list cached-fallback and superseded-result reporting.
 
-List loading, empty results and failures are separate. A failed refresh retains
-entries with a stale warning and retry action. Activity shows its last successful
-update time. A temporary `/api/whoami` error preserves the token, hides protected
-views and offers a session retry; only HTTP 401 clears the invalid token and
-requires sign-in. API authorization remains the authority for access.
+Loading, empty results and failures are separate. Failed refreshes retain
+entries with a stale warning and spaced retry action. Activity's successful
+refresh time is a muted line beside the filters; errors get the stronger status
+treatment. Activity badges fit their text rather than stretching across a cell.
+
+A temporary `/api/whoami` error preserves the token, hides protected views and
+offers retry in a card inside the normal content width. HTTP 401 clears the
+invalid token and requires sign-in; sign-in links use the same cyan as other
+links. API authorization remains the authority for access.
 
 The authenticated `whoami` response includes `credential_id` alongside
-`is_admin` so Users can identify the current account by exact ID and omit its
-role-change control. Other role changes ask for confirmation naming the full
-credential and explaining admin capabilities. These identifiers stay in the
-protected portal/API; nothing is added to visited websites. No display names
-are invented for passkey credentials.
+`is_admin` so Users identifies the current account by exact ID. Other role
+changes open a themed modal dialog naming the full credential and explaining
+admin capabilities. Cancel receives initial focus; Escape cancels and restores
+focus to the originating button. No write happens before explicit confirmation.
+These identifiers remain in the protected portal/API; nothing is added to
+visited websites. No display names are invented for passkey credentials.
 
-A rule preview explains simple host exceptions as bypassing filtering and HTTPS
-inspection on new connections. Complex exceptions receive a qualified warning,
-rather than an inferred hostname. The exact rule is always available. Suggested
-lists describe their purpose and disable the add action once their URL is in
-the personal list, including paused subscriptions.
+Simple host-exception previews explain the HTTPS-inspection consequence on new
+connections. Complex exceptions receive a qualified warning rather than a
+guessed hostname. Exact rule text remains available.
+
+## Setup wizard
+
+The wizard shares the dark palette, typography, button sizing and keyboard
+focus treatment. Its certificate installation instructions, download endpoints,
+PAC URLs, origin selection and verification behavior remain unchanged. Explicit
+mode includes certificate, proxy, verification and completion steps; transparent
+mode omits proxy configuration. Apple profiles retain their mode-specific
+explanation. Android, Windows, Linux and Firefox instructions remain distinct.
+
+Platform buttons expose the selected state. Changing steps moves focus to the
+new heading; keyboard focus is visible without adding a decorative outline to
+pointer navigation. Selected platform and step persist in session storage.
+Pending, failed, retried and successful verification remain separate. When the
+portal origin is unavailable, the wizard explains the hostname requirement and
+omits automatic verification and the portal link, as before.
 
 ## Local verification
 
-Run the handler regressions and strict requirements check with Node 24:
+Run handler regressions, API/setup tests and the strict requirements check:
 
 ```sh
 node --test static/*.test.mjs
+go test ./...
 node .agents/skills/requirements-yaml/scripts/check.mts check --strict
 ```
 
-Use a locally installed Playwright module and Chromium for the browser review:
+Run the browser matrix with a local Playwright module, Chromium and Go:
 
 ```sh
 PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs \
 CHROMIUM_EXECUTABLE=/absolute/path/to/chromium \
+GO_BINARY=/absolute/path/to/go \
 node scripts/portal-review.mjs
 ```
 
-The executable override is optional when Playwright's matching browser is
-installed. The script starts a loopback fixture server rendering the actual
-portal templates with the shared navigation, CSS and JavaScript. All API data
-is synthetic; no passkeys, real accounts, traffic or remote lists are used.
-Output is gitignored under `tmp/portal-review/`.
+The executable overrides are optional when matching tools are on PATH.
+`--polish-only` runs the focused review regressions and dense portal matrix.
+`scripts/render-portal-fixtures.go` renders the actual Go setup template with
+synthetic explicit, transparent and unavailable-origin configurations. The
+loopback fixture server serves the actual portal templates, CSS and JavaScript.
+All accounts, requests, lists and verification responses are synthetic. The QR
+image is a visibly labeled placeholder; no certificate/profile downloads or
+real network configuration are performed. Output stays under the gitignored
+`tmp/portal-review/` directory, with console logs under `tmp/`.
 
-The matrix includes 1280, 390 and 320 CSS pixel widths; guest, ordinary-user and
-admin dashboards; empty and populated Rules/Subscriptions for both signed-in
-roles; and empty/populated Activity/Users for admins. Populated rules include a
-long rule and a host exception. Failure views include pending switches, failed adds with retained input, rejected and disconnected
-rule/subscription switches, temporary and invalid sessions, and stale Activity.
-The script checks page overflow and role-specific dashboard links and saves
-screenshots, Chromium accessibility trees, measured text contrast and focus
-evidence. Keyboard traversal through all navigation destinations and sign-out, Space activation of a switch, visible focus, item-specific control names and persistent labels are checked explicitly.
+The matrix covers 1280, 1024, 768, 390 and 320 CSS pixels; all roles; empty and
+populated screens; empty personal dashboards alongside nonzero network totals;
+long technical text; 20-plus-row rules, subscriptions, activity and users; pending
+and failed saves; retained input; session 401/503; stale Activity; and open/closed
+phone menus. Setup checks cover both modes, every platform's certificate and
+proxy instructions, saved platform/step, all verification states and completion,
+plus unavailable-origin guidance. Keyboard checks include menus, row switches,
+role confirmation, forms and wizard navigation.
 
-Physical phones, other browser engines and a screen reader still need manual
-verification. The fixture matrix exercises the shipped frontend but does not
-replace the Go API authorization and passkey tests. Network-wide editing,
+Captures wait for fonts and CSS transitions to settle. Screenshots, Chromium
+accessibility trees, exact-text/copy assertions, contrast measurements, keyboard
+traversal and browser-version evidence accompany the matrix. Text contrast must
+be at least 4.5:1 and checkbox focus contrast at least 3:1. The summary records
+measured minima; this fixture evidence does not establish full accessibility
+conformance. PR screenshot sections are replaced with the current run rather
+than accumulating old images.
+
+Physical devices, other browser engines and screen-reader testing remain manual
+gaps. The fixtures do not replace Go tests for real API authorization, setup
+origins, PAC/profile contents and passkey flows. Network-wide editing,
 first-admin list selection and administrative history remain issue #41, which
-will integrate after this independent change.
-
-## Review result
-
-The local Chromium review covers 63 views at 1280, 390 and 320 CSS pixels,
-including empty personal dashboards alongside nonzero network totals. It
-requires at least 4.5:1 text contrast and 3:1 focus contrast. The evidence summary
-records the actual browser version and measured minima. The captured run found
-at least 6.07:1 text contrast and 13.61:1 checkbox focus contrast against the card
-background. This is measured fixture evidence, not a claim of full accessibility
-conformance. The remaining manual coverage is listed above.
+will integrate through the coordinating architect after this independent change.

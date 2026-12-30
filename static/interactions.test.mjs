@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 function portal(fetch) {
   const elements = new Map();
   function element() { return { textContent: '', classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {}, addEventListener() {} }; }
-  const document = { querySelectorAll: () => [], createElement: element,
+  const document = { querySelectorAll: () => [], createElement: tag => ({...element(),tagName:tag}), createTextNode: text => ({textContent:text}),
     getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); } };
   const tokens = new Map([['ublproxy_token', 'saved-token']]);
   const window = {};
@@ -78,4 +78,14 @@ test('common rule explanations name the HTTPS inspection target without guessing
   assert.match(U.ruleEffect({rule:'@@||news.ycombinator.com^',domain:''}), /news.ycombinator.com.*subdomains.*HTTPS inspection/i);
   assert.match(U.ruleEffect({rule:'@@||example.test/path',domain:''}), /exception.*may.*inspection/i);
   assert.match(U.ruleEffect({rule:'||ads.test^',domain:'news.test'}), /news.test/);
+});
+
+test('technical wrapping preserves exact text and treats markup as plain text', () => {
+  const { U } = portal(async()=>({}));
+  const target={children:[],appendChild(node){this.children.push(node);}};
+  const text='@@||a-long.example.test/path^$script,<img src=x>';
+  U.setTechnicalText(target,text);
+  assert.equal(target.children.map(n=>n.textContent).join(''),text);
+  assert.ok(target.children.filter(n=>n.tagName==='wbr').length>=6);
+  assert.equal(target.children.filter(n=>n.tagName==='img').length,0);
 });

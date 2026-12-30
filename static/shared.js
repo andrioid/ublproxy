@@ -45,9 +45,34 @@
     el.className = 'msg';
   }
 
+  function setTechnicalText(el, text) {
+    el.textContent = '';
+    var parts = text.split(/(?<=[./^$,_-])/);
+    parts.forEach(function(part, index) {
+      el.appendChild(document.createTextNode(part));
+      if (index < parts.length - 1) el.appendChild(document.createElement('wbr'));
+    });
+  }
+
   // --- Navigation ---
   function initNav() {
     var currentPath = location.pathname;
+    var current = document.getElementById('nav-current');
+    if (current) current.textContent = ({'/':'Dashboard','/rules':'Rules','/subscriptions':'Subscriptions','/activity':'Activity','/users':'Users'})[currentPath] || 'Portal';
+    var menu = document.getElementById('nav-menu');
+    function closeMenu(restoreFocus) {
+      if (!menu) return;
+      menu.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) menu.focus();
+    }
+    if (menu) menu.addEventListener('click', function() {
+      menu.setAttribute('aria-expanded', menu.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+    });
+    if (document.addEventListener) document.addEventListener('keydown', function(event) {
+      if (event.key === 'Escape' && menu && menu.getAttribute('aria-expanded') === 'true') {
+        closeMenu(true);
+      }
+    });
     var links = document.querySelectorAll('.nav-link');
     links.forEach(function(link) {
       if (link.getAttribute('href') === currentPath) {
@@ -110,7 +135,7 @@
       if (resp.status !== 401) throw new Error('Session check unavailable');
     } catch (_) {
       hideAll();
-      if (navStatus) navStatus.textContent = 'Session check unavailable';
+      if (navStatus) navStatus.textContent = 'Session unavailable';
       if (sessionError) show(sessionError);
       var retry = document.getElementById('session-retry');
       if (retry) retry.onclick = function() { checkSession(onAuth, onUnauth); };
@@ -253,7 +278,7 @@
       } catch (err) {
         // A lost response may follow a committed write. Reload reconciles it.
         input.checked = checked;
-        showMsg(msgEl, 'Change could not be confirmed. Showing the last confirmed state. Retry the switch or reload to check the saved state. ' + err.message, 'error');
+        showMsg(msgEl, 'Change could not be confirmed. Last confirmed state restored. Retry or reload to check.', 'error');
       } finally {
         input.disabled = false;
       }
@@ -305,6 +330,7 @@
     logout: logout,
     apiPatch: apiPatch,
     createToggle: createToggle,
+    setTechnicalText: setTechnicalText,
     initNav: initNav
   };
 

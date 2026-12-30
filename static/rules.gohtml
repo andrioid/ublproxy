@@ -10,25 +10,27 @@
 {{ template "nav" }}
 
 <main class="main">
+  {{ template "session-error" }}
   <div id="unauth-view" class="hidden">
     <div class="card auth-card">
-      <p class="page-subtitle">You need to <a href="/" style="color:var(--color-primary)">sign in</a> to manage rules.</p>
+      <p class="page-subtitle">You need to <a href="/">sign in</a> to manage rules.</p>
     </div>
   </div>
 
   <div id="auth-view" class="hidden">
     <div class="page-header">
+      <p class="eyebrow">Personal settings</p>
       <h1 class="page-title">Rules <span class="card-count" id="rules-count"></span></h1>
       <p class="page-subtitle">Personal rules · Changes affect your traffic only. Network defaults still apply.</p>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <h3 class="card-title">Add Rule</h3>
+        <h3 class="card-title">Add rule</h3>
       </div>
       <div class="form-row">
-        <label class="field" for="rule-input"><span>Rule text</span><input type="text" class="form-input" id="rule-input" placeholder="Rule (e.g. ##.ad-banner or ||ads.example.com^)"></label>
-        <label class="field" for="rule-domain"><span>Site restriction (optional)</span><input type="text" class="form-input form-input-narrow" id="rule-domain" placeholder="Domain (optional)"></label>
+        <label class="field" for="rule-input"><span>Rule text</span><input type="text" class="form-input" id="rule-input" placeholder="||ads.example.com^"></label>
+        <label class="field" for="rule-domain"><span>Site restriction (optional)</span><input type="text" class="form-input form-input-narrow" id="rule-domain" placeholder="news.example.com"></label>
         <button class="btn btn-primary btn-sm" id="btn-add-rule">Add</button>
       </div>
       <p class="help-text" id="rule-preview" role="status">Changes affect your traffic only. Exceptions can turn off HTTPS inspection.</p>
@@ -49,7 +51,7 @@
 
     <div class="card">
       <div class="search-bar">
-        <label class="field" for="rules-search"><span>Search your rules</span><input type="text" class="search-input" id="rules-search" placeholder="Search rules..."></label>
+        <label class="field" for="rules-search"><span>Search your rules</span><input type="text" class="search-input" id="rules-search" placeholder="Domain or rule text"></label>
       </div>
       <div class="msg" id="load-msg" role="status">Loading…</div>
       <button class="btn btn-secondary btn-sm hidden" id="load-retry">Retry loading</button>
@@ -107,10 +109,10 @@
 
     if (filtered.length === 0) {
       if (rules.length === 0) {
+        rulesEmpty.textContent = 'No personal rules yet. Add one above.';
         U.show(rulesEmpty);
       } else {
         rulesEmpty.textContent = 'No rules match your search.';
-        rulesEmpty.style.fontStyle = 'italic';
         U.show(rulesEmpty);
       }
       return;
@@ -133,12 +135,12 @@
 
       var text = document.createElement('span');
       text.className = 'item-text';
-      text.textContent = r.rule;
+      U.setTechnicalText(text, r.rule);
       text.title = r.rule;
 
       var meta = document.createElement('span');
       meta.className = 'item-meta';
-      meta.textContent = U.ruleEffect(r);
+      U.setTechnicalText(meta, U.ruleEffect(r));
 
       var del = document.createElement('button');
       del.className = 'btn btn-danger btn-sm';
@@ -146,7 +148,6 @@
       del.setAttribute('aria-label', 'Delete ' + (r.rule));
       del.addEventListener('click', function() { deleteRule(r.id, rowMsg, del); });
 
-      li.appendChild(toggle);
       var info = document.createElement('div');
       info.className = 'item-info';
       info.appendChild(text);
@@ -154,10 +155,15 @@
       var state = document.createElement('span');
       state.className = 'state-text';
       state.textContent = r.enabled ? 'Enabled' : 'Paused';
-      info.appendChild(state);
-      info.appendChild(rowMsg);
+
       li.appendChild(info);
-      li.appendChild(del);
+      var controls = document.createElement('div');
+      controls.className = 'item-controls';
+      controls.appendChild(toggle);
+      controls.appendChild(state);
+      controls.appendChild(del);
+      li.appendChild(controls);
+      li.appendChild(rowMsg);
       rulesList.appendChild(li);
     });
   }
@@ -166,7 +172,12 @@
     var resp = await fetch('/api/rules', {
       method: 'POST', headers: U.authHeaders(), body: JSON.stringify({ rule: rule, domain: domain })
     });
-    if (!resp.ok) { var e = await resp.json(); throw new Error(e.error || 'Failed to add rule'); }
+    if (!resp.ok) {
+      var e = await resp.json();
+      var rejected = new Error('Rejected');
+      rejected.userMessage = e.error || 'The server rejected this rule.';
+      throw rejected;
+    }
     U.showMsg(rulesMsgEl, 'Rule saved. Reload the affected site to check the result; HTTPS exceptions apply on new connections.', 'success');
     loadRules();
   }
@@ -185,7 +196,7 @@
       ruleInput.value = '';
       ruleDomain.value = '';
     } catch (err) {
-      U.showMsg(rulesMsgEl, 'Could not confirm save: ' + err.message + '. Your input is preserved; reload to check saved entries before retrying Add.', 'error');
+      U.showMsg(rulesMsgEl, err.userMessage ? err.userMessage + '. Your input is preserved.' : 'Save could not be confirmed. Your input is preserved. Check saved entries before retrying.', 'error');
     } finally { addButton.disabled = false; }
   }
 
@@ -201,12 +212,12 @@
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       loadRules();
     } catch (err) {
-      U.showMsg(msgEl, 'Delete could not be confirmed. Reload to check the saved entries before retrying. ' + err.message, 'error');
+      U.showMsg(msgEl, 'Delete could not be confirmed. Check saved entries before retrying.', 'error');
     } finally { button.disabled = false; }
   }
 
   function previewRule() {
-    document.getElementById('rule-preview').textContent = ruleInput.value.trim() ? U.ruleEffect({rule:ruleInput.value.trim(),domain:ruleDomain.value.trim()}) : 'Changes affect your traffic only. Exceptions can turn off HTTPS inspection.';
+    U.setTechnicalText(document.getElementById('rule-preview'), ruleInput.value.trim() ? U.ruleEffect({rule:ruleInput.value.trim(),domain:ruleDomain.value.trim()}) : 'Changes affect your traffic only. Exceptions can turn off HTTPS inspection.');
   }
   ruleInput.addEventListener('input', previewRule);
   ruleDomain.addEventListener('input', previewRule);

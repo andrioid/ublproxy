@@ -103,7 +103,7 @@ non_functional:
     REL-03: a blocking filter that uses an option ublproxy can't apply is skipped rather than enforced without that option; so that a rule meant to edit or narrow traffic never blocks more than its list intended.
   portal_accessibility:
     POR-06: the existing portal remains usable by keyboard and at 320 and 390 CSS pixels with named controls, persistent field labels, visible focus and readable dense details; so that small screens and assistive navigation do not prevent management tasks.
-    POR-07: the portal uses the project's dark visual brand with green and cyan accents and sufficient contrast for primary and secondary text, focus and status messages; so that its screens form a coherent and legible experience.
+    POR-07: the portal and device setup use the project's dark visual brand with green and cyan accents and sufficient contrast for primary and secondary text, focus and status messages; so that its screens form a coherent and legible experience.
   maintainability:
     MNT-01: third-party dependencies are pure Go and added only when the standard library falls short; so that a proxy that sees decrypted traffic depends on as little outside code as possible.
 
