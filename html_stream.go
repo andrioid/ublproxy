@@ -66,12 +66,13 @@ import (
 // read. Personal rules are resolved once per response, so a rule change
 // takes effect from the next response (as with buffered filtering).
 type htmlPlan struct {
-	p        *proxyHandler
-	host     string
-	clientIP string
-	credID   string
-	encoding string // output Content-Encoding, "" for identity
-	strip    bool   // URL rules exist, so embeds may be stripped
+	recovering bool
+	p          *proxyHandler
+	host       string
+	clientIP   string
+	credID     string
+	encoding   string // output Content-Encoding, "" for identity
+	strip      bool   // URL rules exist, so embeds may be stripped
 	// always holds site selectors and complex generic selectors in order;
 	// segments hold the rest (see planSegment).
 	always       []string
@@ -134,10 +135,16 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 	if baseline.HasElementHiding() || userRS.HasElementHiding() {
 		pageURL := "https://" + host + "/"
 		cosmeticExc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
-		plan.addElementHiding(baseline, userRS, cosmeticExc)
+		// Suppress both layers together. Keep scriptlets and resource
+		// stripping, even when the same subscription supplied all three.
+		if p.api != nil && p.api.recovery.active(credID, host) {
+			plan.recovering = true
+		} else {
+			plan.addElementHiding(baseline, userRS, cosmeticExc)
+		}
 	}
 	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+plan.selectors > 0}
-	if !plan.strip && !plan.kinds.script && !plan.kinds.style {
+	if !plan.strip && !plan.kinds.script && !plan.kinds.style && !plan.recovering {
 		return nil
 	}
 	return plan
@@ -228,6 +235,14 @@ func (p *proxyHandler) planHTML(resp *http.Response, host, clientIP string) *htm
 	plan := p.htmlRules(host, clientIP)
 	if plan == nil {
 		return nil
+	}
+	// Keep the plan for 304 refetches even if hiding was the only edit.
+	// Avoid reusing a temporarily revealed page after undo or expiry.
+	if plan.recovering {
+		resp.Header.Set("Cache-Control", "private, no-store")
+		if !plan.strip && !plan.kinds.script {
+			return nil
+		}
 	}
 	encoding, acceptable := outputEncoding(resp)
 	if !acceptable {

@@ -24,6 +24,30 @@
       <p class="page-subtitle">Personal rules · Changes affect your traffic only. Network defaults still apply.</p>
     </div>
 
+    <section class="card" aria-labelledby="r-title">
+      <div class="card-header">
+        <h3 class="card-title" id="r-title">Show hidden elements</h3>
+        <span class="state-text" id="r-clock"></span>
+      </div>
+      <p class="help-text">Page stuck? Reveal hidden notices and ads on one exact hostname across devices using your account. Network blocking stays on.</p>
+      <form id="r-form" class="hidden">
+        <div class="form-row">
+          <label class="field" for="r-host"><span>Website address or hostname</span>
+            <input id="r-host" class="form-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="www.example.com" aria-describedby="r-preview">
+          </label>
+          <button type="submit" class="btn btn-primary" id="r-start" disabled>Show for 10 minutes</button>
+        </div>
+        <p id="r-preview" class="help-text" role="status" style="overflow-wrap:anywhere"></p>
+      </form>
+      <div class="msg" id="r-msg" role="status" style="overflow-wrap:anywhere">Checking status…</div>
+      <button type="button" class="btn btn-secondary hidden" id="r-undo">Undo now</button>
+      <button type="button" class="btn btn-secondary hidden" id="r-retry">Check status</button>
+      <details>
+        <summary>What changes?</summary>
+        <p class="help-text">Only the hostname is sent to the proxy. This pauses personal and network element hiding on that host, including other tabs. Other hosts and subdomains keep their settings. Scriptlets and URL cleanup stay active. This requires HTML filtering and cannot restore blocked scripts or help DNS-only devices.</p>
+      </details>
+    </section>
+
     <section class="card" aria-labelledby="cleanup-title">
       <div class="card-header">
         <h3 class="card-title" id="cleanup-title">Remove tracking parameters</h3>
@@ -92,6 +116,112 @@
   var ruleInput = document.getElementById('rule-input');
   var ruleDomain = document.getElementById('rule-domain');
   var searchInput = document.getElementById('rules-search');
+
+  function initRecovery() {
+    const field = document.getElementById('r-host');
+    const form = document.getElementById('r-form');
+    const preview = document.getElementById('r-preview');
+    const start = document.getElementById('r-start');
+    const undo = document.getElementById('r-undo');
+    const retry = document.getElementById('r-retry');
+    const msg = document.getElementById('r-msg');
+    const clock = document.getElementById('r-clock');
+    let active = null, deadline = 0, pending = false;
+
+    // Parse pasted links locally. Never include a path, query or fragment
+    // in the request, preview or validation error.
+    function hostname() {
+      const value = field.value.trim();
+      if (!value || /[\s\\]/.test(value)) return '';
+      try {
+        // URL accepts extra leading slashes and can mistake a path for a host.
+        const link = /^https?:\/\/[^/]/i.test(value);
+        if (!link && /[/?#:@%]/.test(value)) return '';
+        const url = new URL(link ? value : 'https://' + value);
+        const host = url.hostname.replace(/\.$/, '');
+        if (url.username || url.password || host.length > 253 ||
+            !/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(host)) return '';
+        return host;
+      } catch {
+        return '';
+      }
+    }
+
+    function showTarget() {
+      const host = hostname();
+      start.disabled = pending || !host;
+      preview.textContent = host ? 'Only on ' + host :
+        (field.value ? 'Enter a website address or hostname such as www.example.com.' : 'Include www if the address uses it.');
+    }
+
+    function tick() {
+      if (!active || pending) return;
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      clock.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' left';
+      if (!seconds) update('GET');
+    }
+
+    async function update(method, body) {
+      if (pending) return;
+      pending = true;
+      start.disabled = undo.disabled = retry.disabled = true;
+      field.disabled = method === 'POST';
+      if (method !== 'GET') U.showMsg(msg, 'Saving…', 'info');
+      const previous = active;
+      try {
+        const resp = await fetch('/api/rules/recovery', {
+          method, headers: U.authHeaders(), cache: 'no-store', body: JSON.stringify(body)
+        });
+        if (!resp.ok) throw Error();
+        const state = await resp.json();
+        active = state.host ? state : null;
+        U.hide(retry);
+        if (active) {
+          field.value = '';
+          deadline = Date.now() + state.seconds * 1000;
+          U.hide(form);
+          U.show(undo);
+          U.showMsg(msg, 'Reload ' + state.host + ' and dismiss the notice before the timer ends. Reload again after undo or expiry.', 'success');
+        } else {
+          clock.textContent = '';
+          U.hide(undo);
+          U.show(form);
+          if (previous) U.showMsg(msg, 'Hiding restored. Reload ' + previous.host + ' to apply it.', 'success');
+          else U.clearMsg(msg);
+        }
+      } catch {
+        clock.textContent = '';
+        active = null;
+        U.hide(form);
+        U.hide(undo);
+        U.show(retry);
+        U.showMsg(msg, 'Could not confirm hidden element settings. Check status before trying again.', 'error');
+        if (method !== 'GET') {
+          retry.disabled = false;
+          retry.focus();
+        }
+        return;
+      } finally {
+        pending = false;
+        field.disabled = undo.disabled = retry.disabled = false;
+        showTarget();
+        tick();
+      }
+      if (method !== 'GET') (active ? undo : field).focus();
+    }
+
+    field.addEventListener('input', showTarget);
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      const host = hostname();
+      if (host) return update('POST', {host});
+    });
+    undo.addEventListener('click', () => update('DELETE', {host: active.host, id: active.id}));
+    retry.addEventListener('click', () => update('GET'));
+    window.addEventListener('focus', () => update('GET'));
+    setInterval(tick, 1000);
+    update('GET');
+  }
 
   var cleanupPath = '/api/rules/tracking-cleanup';
   var cleanupState = document.getElementById('cleanup-state');
@@ -271,6 +401,7 @@
   searchInput.addEventListener('input', function() { renderRules(allRules); });
 
   U.authGate(function() {
+    initRecovery();
     loadCleanup();
     loadRules();
   });
