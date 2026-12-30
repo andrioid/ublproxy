@@ -844,55 +844,69 @@ func (rs *RuleSet) CosmeticFilterExceptions(pageURL string) CosmeticFilter {
 // $removeparam rules. Returns the original URL if no parameters were stripped.
 // Safe to call on a nil receiver (returns url unchanged).
 func (rs *RuleSet) ApplyRemoveParams(rawURL string, ctx MatchContext) string {
-	if rs == nil || len(rs.removeParamRules) == 0 {
+	return rs.ApplyRemoveParamsWithOverrides(rawURL, ctx, nil)
+}
+
+// ApplyRemoveParamsWithOverrides evaluates both layers against the original
+// URL. RULE-04: personal exceptions take precedence over baseline rules,
+// even important ones. Baseline exceptions never suppress personal rules.
+func (rs *RuleSet) ApplyRemoveParamsWithOverrides(rawURL string, ctx MatchContext, personal *RuleSet) string {
+	if (rs == nil || len(rs.removeParamRules) == 0) && (personal == nil || len(personal.removeParamRules) == 0) {
 		return rawURL
 	}
-
-	// Find the query string
 	qIdx := strings.IndexByte(rawURL, '?')
 	if qIdx < 0 {
 		return rawURL
 	}
-
 	lowerURL := strings.ToLower(rawURL)
 	lowerCtx := ctx.normalized()
 
-	// Exceptions cancel directives with the same modifier value, not
-	// arbitrary removals which happen to match the same parameter.
-	exempt := make(map[string]bool)
-	for _, rule := range rs.removeParamExc {
-		if rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) && !rs.isBadfiltered(rule) {
-			exempt[rule.options.RemoveParam] = true // empty means all
+	// Exceptions cancel directives with the same modifier value. The
+	// empty key cancels every ordinary removal in scope.
+	type exemptions map[string]bool
+	exceptions := func(layer *RuleSet) exemptions {
+		if layer == nil || len(layer.removeParamExc) == 0 {
+			return nil
 		}
+		exempt := make(exemptions)
+		for _, rule := range layer.removeParamExc {
+			if rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) && !layer.isBadfiltered(rule) {
+				exempt[rule.options.RemoveParam] = true
+			}
+		}
+		return exempt
 	}
-
-	// Collect which params to remove
-	var stripAll bool
 	var literalParams []string
 	var regexParams []*regexp.Regexp
-
-	for _, rule := range rs.removeParamRules {
-		if !rule.Important() && (exempt[""] || exempt[rule.options.RemoveParam]) {
-			continue
+	// Return true if a surviving directive strips the entire query.
+	collect := func(layer *RuleSet, own, overrides exemptions) bool {
+		if layer == nil || overrides[""] {
+			return false
 		}
-		if !rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) || rs.isBadfiltered(rule) {
-			continue
+		for _, rule := range layer.removeParamRules {
+			value := rule.options.RemoveParam
+			if overrides[value] || (!rule.Important() && (own[""] || own[value])) {
+				continue
+			}
+			if !rule.matchWithContextLower(rawURL, lowerURL, lowerCtx) || layer.isBadfiltered(rule) {
+				continue
+			}
+			if rule.options.RemoveParamAll {
+				return true
+			}
+			if rule.options.RemoveParamRe != nil {
+				regexParams = append(regexParams, rule.options.RemoveParamRe)
+			} else {
+				literalParams = append(literalParams, value)
+			}
 		}
-		if rule.options.RemoveParamAll {
-			stripAll = true
-			break
-		}
-		if rule.options.RemoveParamRe != nil {
-			regexParams = append(regexParams, rule.options.RemoveParamRe)
-		} else if rule.options.RemoveParam != "" {
-			literalParams = append(literalParams, rule.options.RemoveParam)
-		}
+		return false
 	}
 
-	if stripAll {
+	userExceptions := exceptions(personal)
+	if collect(personal, userExceptions, nil) || collect(rs, exceptions(rs), userExceptions) {
 		return rawURL[:qIdx]
 	}
-
 	if len(literalParams) == 0 && len(regexParams) == 0 {
 		return rawURL
 	}

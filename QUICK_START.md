@@ -241,6 +241,8 @@ Host exceptions can turn off HTTPS inspection for the host and its subdomains.
 
 Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then network baseline blocks from deployment sources and portal-managed network settings. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
 
+If a network rule removes a parameter a site needs, add a personal exception such as `@@||shop.example^$removeparam=ref` to cancel the matching `ref` rule for that site. Use `@@||shop.example^$removeparam` to exempt the site from all network parameter removal. Other users keep their filtering. Both forms keep HTTPS inspection and ordinary blocking active. See [query parameter removal](ADBLOCK_SYNTAX.md#query-parameter-removal).
+
 Header exceptions retain their URL, request-type and domain constraints. Bare `$header` exempts all header filters in scope; a named exception (for example `@@||example.com^$header=x-ad`) exempts only filters with the same header name and value condition (including regex or negation, when present). Other matching filters are still checked, and Activity/logs identify the first surviving block.
 
 After ublproxy restarts, a user's own rules apply again once they open the portal on that device. They don't need to sign in again.
