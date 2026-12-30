@@ -1,5 +1,3 @@
-//go:build network_main
-
 package main
 
 import (
@@ -10,9 +8,8 @@ import (
 	"ublproxy/internal/store"
 )
 
-// NET-01, NET-03, NET-08: compile with -tags network_main only in a temporary
-// combined tree containing main's HTTP/2 helpers (#43). The #45 stack base does
-// not contain those helpers, so ordinary stack checks do not enable this tag.
+// NET-01, NET-03, NET-08: both intercepted protocols use the shared HTTP
+// handler, preserving source identity and personal precedence across live edits.
 func TestNetworkHTTP2Integration(t *testing.T) {
 	for _, mode := range []string{"connect", "transparent"} {
 		for _, upstreamH2 := range []bool{false, true} {
