@@ -97,6 +97,11 @@ func (p *proxyHandler) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	// The incoming body is wrapped by net/http, so NewRequest cannot infer
 	// its length. Preserve known lengths and leave streamed uploads unknown.
 	outReq.ContentLength = r.ContentLength
+	// A wrapped HTTP/2 body can be known-empty. On client requests, a
+	// nonnil Body plus length zero means unknown unless Body is NoBody.
+	if r.ContentLength == 0 {
+		outReq.Body = http.NoBody
+	}
 	copyHeaders(outReq.Header, r.Header)
 	removeHopByHopHeaders(outReq.Header)
 
@@ -192,6 +197,11 @@ func (p *proxyHandler) handleHTTPUpgrade(w http.ResponseWriter, r *http.Request)
 	// The incoming body is wrapped by net/http, so NewRequest cannot infer
 	// its length. Preserve known lengths and leave streamed uploads unknown.
 	outReq.ContentLength = r.ContentLength
+	// A wrapped HTTP/2 body can be known-empty. On client requests, a
+	// nonnil Body plus length zero means unknown unless Body is NoBody.
+	if r.ContentLength == 0 {
+		outReq.Body = http.NoBody
+	}
 	copyHeaders(outReq.Header, r.Header)
 	removeHopByHopHeaders(outReq.Header)
 

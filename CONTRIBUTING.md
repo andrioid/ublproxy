@@ -140,7 +140,11 @@ retain nondefault CONNECT ports (`https://example.com:8443/ad.js`). Both the URL
 and upstream Host remain pinned to the intercepted destination, regardless of
 an absolute-form request authority or HTTP/2 `:authority`. The incoming body's
 ContentLength is preserved when constructing outbound requests, including -1
-for unknown-length uploads.
+for unknown-length uploads. A known-empty body (length zero) becomes
+`http.NoBody`, since an HTTP/2 server can wrap even an empty body and a Go
+client request with a nonnil body and length zero otherwise means unknown
+length. This preserves explicit zero-length POSTs without buffering or
+reclassifying genuinely unknown uploads, even those that end empty.
 
 The listener preserves `ConnectionState` on its wrapped TLS connection so Go's
 server recognizes negotiated HTTP/2. It waits for the connection to close;

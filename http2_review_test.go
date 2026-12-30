@@ -263,3 +263,51 @@ func TestInterceptedHTTP2OrdinaryDownloadBuffering(t *testing.T) {
 		t.Error("ordinary known-length response was explicitly flushed")
 	}
 }
+
+// INT-03: HTTP/2 wraps even a known-empty incoming body. Zero length must
+// still be explicit upstream, while unknown uploads that end empty stay unknown.
+func TestInterceptedHTTP2EmptyPOST(t *testing.T) {
+	interceptedProtocolMatrix(t, func(t *testing.T, mode string, up, down bool) {
+		env := startInterceptedEnv(t, mode, up, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				return
+			}
+			if r.URL.Path == "/empty" && r.ContentLength < 0 {
+				w.WriteHeader(http.StatusLengthRequired)
+			}
+			fmt.Fprintf(w, "%d %v %d", r.ContentLength, r.TransferEncoding, len(body))
+		}), nil)
+		do := interceptedDo(t, env.dial(t, down), down)
+		for _, known := range []bool{true, false} {
+			req, _ := http.NewRequest("POST", "https://example.com/empty", http.NoBody)
+			req.Header.Set("Content-Length", "0")
+			if !known {
+				req.URL.Path = "/unknown"
+				req.Header.Del("Content-Length")
+				req.Body = io.NopCloser(strings.NewReader(""))
+				req.ContentLength = -1
+				req.GetBody = nil
+			}
+			resp, err := do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "0 [] 0"
+			if !known {
+				want = "-1 [] 0"
+				if !up {
+					want = "-1 [chunked] 0"
+				}
+			}
+			if resp.StatusCode != http.StatusOK || string(body) != want {
+				t.Errorf("known empty=%t: status=%d, upstream=%q, want 200 / %q", known, resp.StatusCode, body, want)
+			}
+		}
+	})
+}
