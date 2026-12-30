@@ -119,11 +119,81 @@ No acceptable output skips filtering and preserves the upstream response. Compre
 BestSpeed, Brotli level 1, and zstd SpeedFastest with one encoder worker to keep
 CPU use reasonable on routers. This favors latency over the smallest output.
 
-Only after successful encoding does the proxy replace representation headers:
-Content-Length counts encoded bytes, upstream validators and digests are removed,
-and Vary gains Accept-Encoding without losing existing tokens or `*`. The HTTP,
-CONNECT and transparent HTTP paths all use this representation metadata.
-Scriptlet selection and matching are independent of this encoding layer.
+### Streaming HTML
+
+`html_stream.go` filters HTML token by token as it arrives (#46). Before the
+body is read, `planHTML` fixes what the rules can do to the page. Then one of
+three paths applies:
+
+1. **No edit possible** (no applicable hiding, scriptlet or URL rules): the
+   response is forwarded untouched and streams as usual.
+2. **Edit certain**: a scriptlet, a selector that can't be pre-checked
+   (combinators, attributes, pseudo-classes, bare tags), a stripped embed, or
+   a simple `.class`/`#id` selector whose classes or id have appeared. The
+   edited header is committed: validators, digests and `Content-Length` are
+   removed, `Vary` gains `Accept-Encoding`, and the body streams with an
+   unknown length. Output is flushed whenever the filter would otherwise
+   wait for the origin.
+3. **Undecided**: only later content can decide. The page is held. If it
+   ends unedited, the exact original bytes and header are forwarded,
+   validators and compression included (INT-02, INT-04). There is no size
+   bound: committing to an edited form past a size would break exact
+   preservation, and the alternatives are an open decision.
+
+CSS for simple selectors that match before commit goes before `</head>`, as
+before. The head injection point is the first `</head>`, `<body>`, `</body>`,
+`</html>` or the end of the page. A selector that first matches after the head
+was sent gets its own `<style>` just before the first element that carries its
+class or id, so that element is hidden before it renders. Inside SVG or MathML
+the style waits until the foreign element closes. CSP nonces follow the kinds
+ublproxy may still inject once the header is committed (see
+[ADBLOCK_SYNTAX.md](ADBLOCK_SYNTAX.md#sites-with-a-content-security-policy)).
+Meta policies are rewritten as they stream.
+
+Errors before commit forward the original response, so corrupt bytes pass
+through as received and an upstream failure is reproduced. After commit, an
+upstream, decoding or client failure aborts the response
+(`http.ErrAbortHandler`) instead of ending a truncated page cleanly.
+Client cancellation cancels the upstream request.
+
+`applyElementHiding` is the buffered form of the same filter. Unit tests use
+it, and it also sets `Content-Length`, because its whole body is known. The
+`stripBlockedResources` and `filterSelectors` test helpers drive the
+production token filter.
+
+### HTTP semantics
+
+INT-04: requests and responses that need no filtering keep their HTTP
+semantics. `prepareOutboundHeaders` and `writeResponseHeader` in `http.go`
+handle both directions, and every forwarding path uses them (explicit HTTP,
+CONNECT, transparent HTTPS and, through `handleHTTP`, plaintext transparent
+HTTP):
+
+- Hop-by-hop fields, including those a `Connection` header names, are
+  removed both ways (RFC 9110 section 7.6.1). `TE: trailers` is kept for gRPC
+  and similar clients.
+- A missing `User-Agent` stays missing, and so does a missing `Content-Type`:
+  net/http would otherwise add its own product name or a sniffed type.
+- Trailers are announced and copied. 1xx responses such as `103 Early
+  Hints` are forwarded, except 100 and 101, which net/http and the upgrade
+  path handle.
+- `Via` gains one entry after any existing chain: the protocol version
+  received, then the generic pseudonym `proxy` (RFC 9110 section 7.6.3). It
+  names no product, account, portal or machine (SEC-09). An added `Date` is
+  required by RFC 9110 section 6.6.1.
+- Conditional requests are forwarded as sent (RFC 9110 section 13.2.1). A
+  browser may hold a validator for a page it cached before a rule applied,
+  so a 304 for a bodiless document `GET` (`Sec-Fetch-Dest` document, iframe
+  or frame, or `text/html` in `Accept` without `Sec-Fetch-Dest`) is followed
+  by one unconditional fetch when some rule could edit the page. If
+  filtering then changes the page, the client gets the filtered 200;
+  otherwise it gets the origin's 304. There is never a second refetch.
+  Ranges, `If-Range`, `If-Match`, `If-Unmodified-Since`, unsafe or
+  body-bearing requests and sub-resources are never refetched.
+  Cost: with lists loaded, a document revalidation usually costs a full
+  download instead of a 304. Limit: a page the browser still considers
+  fresh is reused without contacting the proxy, so a new rule reaches it
+  only when it expires or is reloaded.
 
 ### Intercepted HTTP protocols
 
@@ -224,6 +294,30 @@ CONNECT and transparent TLS with every HTTP/1.1–HTTP/2 hop combination from
 
 Header order and capitalisation, TLS handshakes and HTTP/2 settings are known
 to differ and are not compared: ublproxy does not imitate client fingerprints.
+`html_stream_test.go` covers the three streaming paths, edits after commit,
+a large unchanged page, errors and cancellation, across the same matrix.
+
+### Writing timing-sensitive tests
+
+Tests are event-driven: a passing test never waits for a timer.
+
+- **Gate the origin on what the client has observed.** A streaming fixture
+  (`streamOrigin.holdTail`) sends its first part, then blocks on a channel
+  that the test closes only after the client has received that part. That
+  proves the part streamed. Defer the release so a failed assertion cannot
+  leave a handler blocked during cleanup.
+- **Prove that something did *not* happen with `testing/synctest`**, not a
+  pause. `TestHTMLStreamNoCommitBeforeDecision` runs the filter over an
+  in-memory pipe in a synctest bubble. `synctest.Wait` returns once the
+  filter is blocked reading the next chunk, so "nothing was sent before the
+  decision" holds regardless of machine speed.
+- **Timeouts only bound failure.** Connection deadlines and `select` guards
+  (`streamGuard`) are there so a broken build fails instead of hanging.
+  Successful runs never reach them, so do not tune them to make a test pass.
+- **No sleeps on the success path.** If a test needs to know that a
+  goroutine reached a point, have it signal a channel.
+- Slow matrix subtests call `t.Parallel()`. Keep per-test state on the
+  fixture (its own proxy handler and origin), not in package variables.
 
 `TestSelectiveInterceptionEligibility` measures, offline, whether deciding
 before decryption could avoid interception. It covers empty, host-only,
@@ -415,7 +509,9 @@ graph TB
 | `api_activity.go` | Activity log API (recent events and stats) |
 | `api_users.go` | Admin user management API |
 | `activity.go` | In-memory activity log ring buffer |
-| `elemhide_inject.go` | Element hiding CSS, scriptlet injection and resource stripping in HTML responses |
+| `elemhide_inject.go` | Element hiding selector merging, CSS and scriptlet tags, and the buffered `applyElementHiding` |
+| `html_stream.go` | Streaming HTML filter: plans edits, holds undecided pages, strips embeds, injects CSS and scriptlets, re-encodes |
+| `html_encoding.go` | Output encoding negotiation, wire-byte recording and representation headers |
 | `csp.go` | Adds a per-response nonce to content security policies so injected CSS and scriptlets run |
 | `websocket.go` | WebSocket upgrade detection and tunnel support |
 | `session_map.go` | Client IP to session/credential mapping |
