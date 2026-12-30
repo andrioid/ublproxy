@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: node --test static/subscriptions.test.mjs
+      - run: node --test static/*.test.mjs
 
   test:
     strategy:

@@ -52,12 +52,14 @@
     links.forEach(function(link) {
       if (link.getAttribute('href') === currentPath) {
         link.classList.add('active');
+        link.setAttribute('aria-current', 'page');
       }
     });
   }
 
   // --- Auth state ---
   var _isAdmin = false;
+  var _currentUser = '';
 
   function isAdmin() { return _isAdmin; }
 
@@ -66,10 +68,16 @@
   // onUnauth() is called when user is not authenticated
   async function checkSession(onAuth, onUnauth) {
     var token = getToken();
+    var sessionError = document.getElementById('session-error');
+    if (sessionError) hide(sessionError);
+    ['auth-view', 'unauth-view', 'forbidden-view'].forEach(function(id) {
+      var view = document.getElementById(id);
+      if (view) hide(view);
+    });
     var navStatus = document.getElementById('nav-status');
     var navLogout = document.getElementById('nav-logout');
     var authLinks = document.querySelectorAll('.nav-link[data-auth]');
-    var adminLinks = document.querySelectorAll('.nav-link[data-admin]');
+    var adminLinks = document.querySelectorAll('[data-admin]');
 
     function hideAll() {
       if (navStatus) navStatus.textContent = 'Not signed in';
@@ -77,6 +85,7 @@
       authLinks.forEach(function(l) { hide(l); });
       adminLinks.forEach(function(l) { hide(l); });
       _isAdmin = false;
+      _currentUser = '';
     }
 
     if (!token) {
@@ -90,6 +99,7 @@
       if (resp.ok) {
         var data = await resp.json();
         _isAdmin = data.is_admin || false;
+        _currentUser = data.credential_id || '';
         if (navStatus) navStatus.innerHTML = '<span class="ok">Signed in</span>';
         if (navLogout) show(navLogout);
         authLinks.forEach(function(l) { show(l); });
@@ -97,7 +107,15 @@
         if (onAuth) onAuth();
         return;
       }
-    } catch (_) {}
+      if (resp.status !== 401) throw new Error('Session check unavailable');
+    } catch (_) {
+      hideAll();
+      if (navStatus) navStatus.textContent = 'Session check unavailable';
+      if (sessionError) show(sessionError);
+      var retry = document.getElementById('session-retry');
+      if (retry) retry.onclick = function() { checkSession(onAuth, onUnauth); };
+      return;
+    }
 
     clearToken();
     hideAll();
@@ -212,19 +230,47 @@
 
   // --- API helpers ---
   async function apiPatch(path, body) {
-    try {
-      await fetch(path, {
-        method: 'PATCH', headers: authHeaders(), body: JSON.stringify(body)
-      });
-    } catch (_) {}
+    var resp = await fetch(path, {
+      method: 'PATCH', headers: authHeaders(), body: JSON.stringify(body)
+    });
+    if (!resp.ok) throw new Error('Server rejected the change (HTTP ' + resp.status + ').');
   }
 
-  function createToggle(checked, onChange) {
+  function createToggle(checked, onChange, name, msgEl) {
     var toggle = document.createElement('label');
     toggle.className = 'toggle';
     toggle.innerHTML = '<input type="checkbox"' + (checked ? ' checked' : '') + '><span class="toggle-slider"></span>';
-    toggle.querySelector('input').addEventListener('change', function() { onChange(this.checked); });
+    var input = toggle.querySelector('input');
+    input.setAttribute('aria-label', name);
+    input.addEventListener('change', async function() {
+      var requested = input.checked;
+      input.disabled = true;
+      showMsg(msgEl, 'Saving…', 'info');
+      try {
+        await onChange(requested);
+        checked = requested;
+        showMsg(msgEl, 'Saved. ' + name + (checked ? ' is enabled.' : ' is paused.'), 'success');
+      } catch (err) {
+        // A lost response may follow a committed write. Reload reconciles it.
+        input.checked = checked;
+        showMsg(msgEl, 'Change could not be confirmed. Showing the last confirmed state. Retry the switch or reload to check the saved state. ' + err.message, 'error');
+      } finally {
+        input.disabled = false;
+      }
+    });
     return toggle;
+  }
+
+  // Describe only simple syntax exactly; complex filters retain their source text.
+  function ruleEffect(rule) {
+    var text = rule.rule;
+    var host = text.match(/^@@\|\|([a-z0-9.-]+)\^$/i);
+    if (host) return host[1] + ' and subdomains: bypass filtering and HTTPS inspection on new connections.';
+    if (text.indexOf('@@') === 0) return 'Network exception: may bypass HTTPS inspection where it matches. Check the exact rule.';
+    var scope = rule.domain ? 'Only on ' + rule.domain + ' and subdomains.' : 'No extra site restriction.';
+    if (text.indexOf('#@#') >= 0) return 'Allow matching elements to remain visible. ' + scope;
+    if (text.indexOf('##') >= 0) return 'Hide matching elements or apply cosmetic filtering. ' + scope;
+    return 'Block matching requests. ' + scope;
   }
 
   // --- Logout ---
@@ -252,6 +298,8 @@
     checkSession: checkSession,
     authGate: authGate,
     isAdmin: isAdmin,
+    currentUser: function() { return _currentUser; },
+    ruleEffect: ruleEffect,
     register: register,
     login: login,
     logout: logout,

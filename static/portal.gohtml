@@ -6,64 +6,50 @@
 <title>ublproxy</title>
 <link rel="stylesheet" href="/static/shared.css">
 </head>
-<body>
+<body class="portal-ui">
 {{ template "nav" }}
 
 <main class="main">
-  <!-- Unauthenticated: show auth card -->
   <div id="unauth-view" class="hidden">
-    <div class="card auth-card">
-      <h2 class="page-title">Welcome to ublproxy</h2>
-      <p class="page-subtitle" style="margin-top:0.5rem">Network-wide ad-blocking proxy with adblock list support, custom rules and passkey users.</p>
-      <p class="help-text" style="margin-top:1rem">Register a passkey or sign in to manage your rules and subscriptions.</p>
-      <div class="auth-buttons" style="margin-top:1.25rem">
-        <button class="btn btn-primary" id="btn-register">Register Passkey</button>
+    <header class="page-header"><p class="eyebrow">NETWORK FILTERING</p><h1 class="page-title">Welcome to ublproxy</h1>
+      <p class="page-subtitle">Network defaults apply without an account. Set up this device to use the proxy.</p></header>
+    <section class="card setup-callout" aria-labelledby="setup-title">
+      <p class="eyebrow">START HERE</p><h2 id="setup-title">Set up your device</h2>
+      <p>Follow the instructions for your platform, including trusting the proxy certificate. Opening this portal alone does not prove that this device's traffic is filtered.</p>
+      <a href="/setup" class="btn btn-primary">Device setup</a>
+    </section>
+    <section class="card" aria-labelledby="personal-title">
+      <h2 id="personal-title">Make filtering your own</h2><p class="help-text">An account lets you add personal rules and subscriptions. You can use network defaults without signing in.</p>
+      <div class="auth-buttons">
+        <button class="btn btn-secondary" id="btn-register">Register Passkey</button>
         <button class="btn btn-secondary" id="btn-login">Sign In</button>
       </div>
-      <div class="msg" id="auth-msg"></div>
-      <p class="help-text" style="margin-top:1.5rem">
-        Need to install the CA certificate? <a href="/setup" style="color:var(--color-primary)">Setup instructions</a>
-      </p>
-    </div>
+      <div class="msg" id="auth-msg" role="status"></div>
+    </section>
   </div>
-
-  <!-- Authenticated: show dashboard -->
   <div id="auth-view" class="hidden">
-    <div class="page-header">
-      <h1 class="page-title">Dashboard</h1>
-      <p class="page-subtitle">Your ad-blocking proxy at a glance.</p>
-    </div>
-
-    <div class="stats-grid" id="stats-grid">
-      <div class="stat-card">
-        <div class="stat-value" id="stat-rules">-</div>
-        <div class="stat-label">Custom rules</div>
+    <header class="page-header"><p class="eyebrow">OVERVIEW</p><h1 class="page-title">Dashboard</h1>
+      <p class="page-subtitle">Network defaults cover everyone using the proxy. Your settings add to them.</p></header>
+    <section aria-labelledby="settings-title">
+      <h2 class="section-heading" id="settings-title">Your filtering <span class="scope">PERSONAL</span></h2>
+      <p class="help-text">These settings affect your traffic only. Zero personal settings does not mean filtering is off.</p>
+      <div class="stats-grid">
+        <a class="stat-card" href="/rules"><span class="stat-value" id="stat-rules">—</span><span class="stat-label">Your rules →</span></a>
+        <a class="stat-card" href="/subscriptions"><span class="stat-value" id="stat-subs">—</span><span class="stat-label">Your subscriptions →</span></a>
       </div>
-      <div class="stat-card">
-        <div class="stat-value" id="stat-subs">-</div>
-        <div class="stat-label">Subscriptions</div>
+    </section>
+    <section class="card" aria-labelledby="network-title">
+      <h2 class="section-heading" id="network-title">Network activity <span class="scope">NETWORK TOTALS</span></h2>
+      <p class="help-text">Counts cover the rolling buffer of up to 1,000 network events, across all devices. They do not represent a fixed time window or prove this device is filtered.</p>
+      <div class="stats-grid network-stats">
+        <div><span class="stat-value" id="stat-blocked">—</span><span class="stat-label">Blocked requests</span></div>
+        <div><span class="stat-value" id="stat-passthrough">—</span><span class="stat-label">Passed through without inspection</span></div>
       </div>
-      <div class="stat-card">
-        <div class="stat-value" id="stat-blocked">-</div>
-        <div class="stat-label">Blocked recently</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-value" id="stat-passthrough">-</div>
-        <div class="stat-label">Passthrough</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header">
-        <h3 class="card-title">Quick Links</h3>
-      </div>
-      <p class="help-text" style="margin-top:0">
-        <a href="/rules" style="color:var(--color-primary)">Manage Rules</a> &middot;
-        <a href="/subscriptions" style="color:var(--color-primary)">Manage Subscriptions</a> &middot;
-        <a href="/activity" style="color:var(--color-primary)">View Activity</a> &middot;
-        <a href="/setup" style="color:var(--color-primary)">Setup Instructions</a>
-      </p>
-    </div>
+      <a class="hidden" data-admin href="/activity">Inspect network activity →</a>
+    </section>
+    <div class="msg info" id="stats-msg" role="status">Loading counts…</div>
+    <button class="btn btn-secondary hidden" id="stats-retry">Retry counts</button>
+    <section class="card"><h2 class="card-title">Device setup</h2><p class="help-text">Adding another device or checking your connection?</p><a href="/setup">Open setup instructions →</a></section>
   </div>
 </main>
 
@@ -83,6 +69,7 @@
         fetch('/api/activity/stats', { headers: U.authHeaders() })
       ]);
 
+      if (!rulesResp.ok || !subsResp.ok || !statsResp.ok) throw new Error('Some counts are unavailable');
       if (rulesResp.ok) {
         var rules = await rulesResp.json();
         document.getElementById('stat-rules').textContent = rules.length;
@@ -96,8 +83,15 @@
         document.getElementById('stat-blocked').textContent = stats.blocked || 0;
         document.getElementById('stat-passthrough').textContent = stats.passthrough || 0;
       }
-    } catch (_) {}
+      U.clearMsg(document.getElementById('stats-msg'));
+      U.hide(document.getElementById('stats-retry'));
+    } catch (err) {
+      U.showMsg(document.getElementById('stats-msg'), 'Could not load counts. Displayed counts may be stale. Retry to update.', 'error');
+      U.show(document.getElementById('stats-retry'));
+    }
   }
+
+  document.getElementById('stats-retry').addEventListener('click', loadStats);
 
   function initAuth() {
     U.authGate(loadStats);

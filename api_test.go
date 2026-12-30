@@ -324,9 +324,13 @@ func TestWhoami(t *testing.T) {
 		t.Fatalf("whoami admin: status %d, body: %s", rec.Code, rec.Body.String())
 	}
 	var whoami struct {
-		IsAdmin bool `json:"is_admin"`
+		CredentialID string `json:"credential_id"`
+		IsAdmin      bool   `json:"is_admin"`
 	}
 	decodeJSON(t, rec, &whoami)
+	if whoami.CredentialID != base64.RawURLEncoding.EncodeToString([]byte("admin-cred")) {
+		t.Error("whoami must identify the current credential for safe user controls")
+	}
 	if !whoami.IsAdmin {
 		t.Error("first user should be admin in whoami response")
 	}

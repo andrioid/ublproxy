@@ -34,6 +34,12 @@ graph LR
     P --> UP["Internet"]
 ```
 
+The portal separates personal rules and subscriptions from network activity
+totals. Guests can open device setup without registering. Counts cover up to
+1,000 recent network events, rather than a fixed time window; opening the portal
+alone does not verify that a device is filtered. See [PORTAL.md](PORTAL.md) for
+portal behavior and verification.
+
 ### Transparent proxy mode (`--transparent`)
 
 A firewall redirects all traffic from a VLAN to the proxy. No client configuration needed.
