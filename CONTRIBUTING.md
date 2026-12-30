@@ -419,6 +419,10 @@ Results are written to `tmp/html-csp-browser/`.
 
 ### Filter list benchmarks
 
+For parser coverage, see the [filter compatibility tests](FILTER_COMPATIBILITY.md).
+For desktop and touch checks of hiding, focus, controls and scrolling, see
+the [browser fixtures](BROWSER_FIXTURES.md).
+
 Run the same offline workload with different local list snapshots or revisions.
 Without `BENCH_FILTER_LISTS` the benchmark generates 5,000 host, 5,000 path
 and 5,000 cosmetic rules. To substitute real lists, provide paths separated by

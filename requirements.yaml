@@ -160,4 +160,6 @@ docs:
   QUICK_START.md: setup, modes, rule precedence, passthrough timings and options — read before changing behaviour that users configure.
   ADBLOCK_SYNTAX.md: which filter syntax is supported, how request types are detected and what is out of scope — read before changing filtering.
   CONTRIBUTING.md: building, testing, project structure and code style — read before changing code.
+  FILTER_COMPATIBILITY.md: measuring list support, auditing local lists and refreshing compatibility fixtures.
+  BROWSER_FIXTURES.md: checking element hiding and page usability in desktop and touch Chromium.
   PORTAL.md: portal scope, interaction states, visual decisions and local fixture review — read before changing the existing portal.
