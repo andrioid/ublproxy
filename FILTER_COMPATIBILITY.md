@@ -88,3 +88,66 @@ Recorded here only. Filtering is unchanged.
 ## Limitations
 
 The census counts what the loader stores, not whether a rule hides or blocks anything on a real site. "Accepted" does not mean equivalent to uBlock Origin. Selector validity, request type detection and scriptlet behaviour are covered by their own tests and the browser fixtures (A5). Counts depend on the `preparseTokens` environment.
+
+## Query cleanup
+
+`TestCleanupCompatibility` checks exact output with a small offline list. Set
+`UBLPROXY_URL_LIST` to an absolute path to run the same cases against a local
+copy of [Actually Legitimate URL Shortener Tool](https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt).
+The tests never fetch a list. A newer revision may change the expected output.
+Check the version and hash before comparing measurements.
+
+```sh
+export UBLPROXY_URL_LIST="$PWD/tmp/url.txt"
+sha256sum "$UBLPROXY_URL_LIST"
+UBLPROXY_COMPAT_AUDIT="$UBLPROXY_URL_LIST" go test ./internal/blocklist -run 'Test(Cleanup|CompatAudit)' -count=1 -v
+go test ./internal/blocklist -run '^$' -bench '^BenchmarkQueryCleanup$' -benchmem -count=5 -benchtime=150ms
+go test ./internal/blocklist -run '^$' -bench '^BenchmarkCleanupScaling$' -benchmem
+BENCH_FILTER_LISTS="$UBLPROXY_URL_LIST" go test . -run '^$' -bench '^BenchmarkFilterLists$/(match|load)' -benchmem -count=3 -benchtime=250ms
+go test . -run 'TestRemoveParam(InterceptedRequest|CrossSiteScope)'
+```
+
+Version `25December2026v1` (SHA-256
+`57f2d353b0a839fbf6b9ada9c131bacad20dfa5cb6b688d265f0fa3a48730266`)
+loaded 3,080 removal rules, 48 removal exceptions, two network rules and
+three scriptlets. The census reported zero unsupported or malformed lines.
+Installing this whole list also enables actions beyond query cleanup.
+
+All 12 synthetic requests matched their expected output with this snapshot.
+Document requests lost campaign fields such as `utm_source`, `gclid` and
+`fbclid`. The login callback kept its code, state and encoded redirect,
+including a nested campaign field. Repeated values, flags, empty values
+and escapes survived unless individually matched. The script and unknown
+request kept `utm_source`. Steam lost `snr`, Amazon kept `smid`, and the
+unsubscribe exception preserved `mkt_tok`. An AWS-style download kept the
+entire signed query, even with campaign fields.
+
+The loopback HTTPS tests check the request target received by the origin
+with focused rules, including a navigation from another site and a script
+from the same referring page. These are synthetic inputs. They do not
+exercise live sign-in, validate signatures or establish that every rule
+in the list removes only tracking fields.
+
+### Local measurements
+
+Medians on Linux amd64, AMD EPYC, Go 1.27.5, comparing commit `46851ad`
+with the literal-name index. The cleanup benchmark checks the output
+before timing and excludes parsing the list.
+
+| Query | Before | Indexed | Allocations before → indexed |
+| --- | ---: | ---: | ---: |
+| Document with campaign fields | 414 µs | 41 µs | 1,323 → 18 |
+| Login callback | 469 µs | 87 µs | 1,335 → 26 |
+| Script | 264 µs | 17 µs | 1,058 → 12 |
+
+The separate filter-list benchmark adds two probe rules. Its script query
+including ordinary blocking went from 266 to 20 µs. Loading took 4.85 to
+5.45 ms and retained heap grew from 2,143,832 to 2,333,304 bytes (about
+185 KiB extra). Times vary by machine and load. These measure local rule
+processing only.
+
+The scaling benchmark varies unrelated literal rules and repeated pairs
+independently. A lookup took 184 ns with one unrelated rule and 187 ns
+with 3,000. Repeating a key with a failing URL condition took 4.1 µs
+for 100 repetitions and 124 µs for 3,000. Each distinct literal decision
+is reused within the request. Value expressions still run per pair.

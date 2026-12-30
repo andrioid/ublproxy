@@ -138,7 +138,17 @@ $doc,removeparam=fbclid
 @@||login.example^$removeparam
 ```
 
-The first rule works like `*$removeparam=utm_source`. The second removes `fbclid` only from document requests. On `shop.example` the third cancels just the first rule. On `login.example` the last cancels both. Both layers match the original URL before any parameters are removed. A personal exception overrides matching network removals for that user, including important network rules. A network exception leaves personal removal rules alone. They never allow blocked requests, disable DNS filtering or exempt a host from HTTPS inspection. A bare removal rule such as `||tracker.example^$removeparam` strips the entire query, which can break signed links.
+The first rule works like `*$removeparam=utm_source`. The second removes `fbclid` only from document requests. On `shop.example` the third cancels just the first rule. On `login.example` the last cancels both. Both layers match the original URL before any parameters are removed. A personal exception overrides matching network removals for that user, including important network rules. A network exception leaves personal removal rules alone. They never allow blocked requests, disable DNS filtering or exempt a host from HTTPS inspection. A bare removal rule such as `||tracker.example^$removeparam` strips the entire query, which can break links.
+
+On top-level documents, `$domain` for query removal uses the destination hostname. Subresources use the initiating page. Party conditions and ordinary blocking retain their original request context.
+
+To protect signed downloads, ublproxy leaves the entire query untouched when it finds any of these combinations of nonempty, case-sensitive fields, even for personal or important removal rules.
+
+- `X-Amz-Algorithm` and `X-Amz-Signature`
+- `X-Goog-Algorithm` and `X-Goog-Signature`
+- `Signature`, `Key-Pair-Id` and either `Expires` or `Policy`
+
+This checks raw field names only. It does not validate signatures. Matching links can retain tracking fields, and other signing formats can still break. Ordinary blocking still applies.
 
 Literal names are case-sensitive. A regular expression such as `$removeparam=/^src=mail$/i` tests the raw key, an equals sign and the percent-decoded value. A literal plus stays a plus. Retained pairs keep their original spelling, order and duplicates. Expressions use Go regex syntax with an optional `i` flag. An exception must specify the same modifier value, including any expression and flag. A literal exception does not cancel a broader regex or a strip-all directive. Within a rule set, `$important` removals survive exceptions and `$badfilter` disables the matching directive.
 

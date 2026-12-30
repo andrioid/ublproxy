@@ -9,7 +9,10 @@ import (
 
 // storedFilters counts everything the loader kept, of every kind.
 func storedFilters(rs *RuleSet) int {
-	count := rs.HostCount() + rs.RuleCount() + len(rs.exceptions) + len(rs.badfilters) + len(rs.removeParamRules) + len(rs.removeParamExc) + len(rs.cspRules) + len(rs.cspExceptions) + len(rs.permRules) + len(rs.permExceptions) + len(rs.headerRules) + len(rs.headerExceptions) + len(rs.redirectRules) + len(rs.redirectExc) + len(rs.elemHideRules) + len(rs.scriptletRules)
+	count := rs.HostCount() + rs.RuleCount() + len(rs.exceptions) + len(rs.badfilters) + len(rs.removeParamExc) + len(rs.cspRules) + len(rs.cspExceptions) + len(rs.permRules) + len(rs.permExceptions) + len(rs.headerRules) + len(rs.headerExceptions) + len(rs.redirectRules) + len(rs.redirectExc) + len(rs.elemHideRules) + len(rs.scriptletRules)
+	for _, entries := range rs.removeParamRules {
+		count += len(entries)
+	}
 	for _, entries := range rs.domainExc {
 		count += len(entries)
 	}

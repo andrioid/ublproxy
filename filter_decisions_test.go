@@ -248,7 +248,7 @@ func TestNamedHeaderExceptionWinningRuleReporting(t *testing.T) {
 
 // A query exception must leave HTTPS interception and request blocking intact.
 func TestRemoveParamInterceptedRequest(t *testing.T) {
-	rules := decisionRules("$doc,removeparam=ref", "$removeparam=utm_source", "@@||shop.test^$removeparam=ref", "||shop.test/blocked")
+	rules := decisionRules("$doc,removeparam=ref", "$removeparam=utm_source", "@@||shop.test^$removeparam=ref", "||shop.test/blocked", "$removeparam=smid,domain=~shop.test", "$removeparam=snr,domain=shop.test")
 	env := startInterceptedEnv(t, "connect", true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Target", r.RequestURI)
 	}), rules)
@@ -262,6 +262,9 @@ func TestRemoveParamInterceptedRequest(t *testing.T) {
 	}{
 		{"/?ref=mail&utm_source=ad&item=a%2Bb&item=c", "/?ref=mail&item=a%2Bb&item=c", 200},
 		{"/blocked?ref=mail&utm_source=ad", "", 204},
+		{"/?smid=keep&snr=remove", "/?smid=keep", 200},
+		{"/?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=x&utm_source=y", "/?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=x&utm_source=y", 200},
+		{"/blocked?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=x&utm_source=y", "", 204},
 	} {
 		conn := dialProxyHost(t, env, "shop.test", true)
 		got := roundTrip(t, conn, browserRequest(t, "shop.test", tc.path))
@@ -314,5 +317,33 @@ func TestRemoveParamLayersUseOriginalURL(t *testing.T) {
 	got := p.applyRemoveParams("owner", "https://shop.test/?tracking=1&ref=keep", blocklist.MatchContext{})
 	if got != "https://shop.test/?ref=keep" {
 		t.Fatalf("personal exception lost its trigger: %s", got)
+	}
+}
+
+func TestRemoveParamCrossSiteScope(t *testing.T) {
+	rules := decisionRules("$third-party,removeparam=ref", "$removeparam=campaign,domain=shop.test", "$removeparam=source,domain=news.test", "||shop.test/blocked$domain=news.test")
+	env := startInterceptedEnv(t, "connect", true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Target", r.RequestURI) }), rules)
+	for _, tc := range []struct {
+		dest, path, want string
+		status           int
+	}{
+		{"document", "/callback?code=a%2Bb&ref=z&campaign=x&state=a+z&source=y", "/callback?code=a%2Bb&state=a+z&source=y", 200},
+		{"script", "/file.js?campaign=x&source=y", "/file.js?campaign=x", 200},
+		{"document", "/blocked?campaign=x", "", 204},
+	} {
+		req := browserRequest(t, "shop.test", tc.path)
+		req.Header.Set("Referer", "https://news.test/")
+		req.Header.Del("Sec-Fetch-Site")
+		req.Header.Set("Sec-Fetch-Dest", tc.dest)
+		if tc.dest == "script" {
+			req.Header.Set("Sec-Fetch-Mode", "no-cors")
+		}
+		got := roundTrip(t, dialProxyHost(t, env, "shop.test", true), req)
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		if got.resp.StatusCode != tc.status || got.resp.Header.Get("X-Target") != tc.want {
+			t.Errorf("%s: got status %d, target %q, want %d %q", tc.path, got.resp.StatusCode, got.resp.Header.Get("X-Target"), tc.status, tc.want)
+		}
 	}
 }
