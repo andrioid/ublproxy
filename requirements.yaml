@@ -12,6 +12,7 @@ goals:
 
 non_goals:
   - never a tool for policing a network.
+  - never inject ublproxy’s user interface into visited websites.
   - hiding the effects of filtering itself, such as missing ads, blocked requests or injected styles, from sites that look for them, or defeating behavioural and network fingerprinting.
 
 roles:
