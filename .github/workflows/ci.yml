@@ -26,6 +26,26 @@ jobs:
           go-version: "1.27"
       - run: go test ./...
 
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PLAYWRIGHT_MODULE: ${{ github.workspace }}/tmp/browser-tools/node_modules/playwright-core/index.mjs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install Chromium headless shell
+        run: |
+          npm install --prefix tmp/browser-tools --no-save --ignore-scripts playwright-core@1.66.1
+          node tmp/browser-tools/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: node scripts/browser-fixtures.mjs
+      - run: node scripts/html-csp-browser.mjs
+
   diagrams:
     # Fails if a committed web/public/arch-*.svg doesn't match its .mmd source.
     runs-on: ubuntu-latest
