@@ -142,6 +142,17 @@ three paths applies:
    edited form past a size would break exact preservation, and there is no
    disk spooling.
 
+**Temporary site recovery.** The planner resolves personal and network
+selectors and their exceptions before applying a pause. When no selector
+survives, the pause alone leaves caching and conditional reloads unchanged.
+Otherwise recovery suppresses the CSS, keeps the normal document revalidation
+refetch and prevents storage of the revealed HTML. Existing `no-store` policies
+are preserved unless `must-understand` could override them (RFC 9111 §5.2.2.3). This avoids reusing a revealed page after undo or expiry.
+The decision happens before reading the body, so generic rules can still
+trigger the safeguard even if nothing ultimately matches. Scriptlets and
+resource blocking stay active. Run `go test . -run '^TestRecovery'` for
+scope, cache directives and conditional reloads.
+
 The head includes site-specific selectors even if their classes or IDs first
 appear after load. The filter records the head insertion point at the first
 `</head>`, `<body>`, `</body>`, `</html>` or the end of the page. Committing

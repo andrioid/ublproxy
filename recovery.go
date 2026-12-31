@@ -95,3 +95,54 @@ func (s *siteRecovery) handle(w http.ResponseWriter, r *http.Request, credential
 	}
 	writeJSON(w, http.StatusOK, recoveryState{p.host, p.id, int((left + time.Second - 1) / time.Second)})
 }
+
+// protectRecoveryCache prevents reuse after undo or expiry. Keep an existing
+// effective no-store policy verbatim, including multiple field lines. Otherwise replace
+// sharing and freshness directives while retaining unrelated restrictions.
+func protectRecoveryCache(h http.Header) {
+	var noStore, mustUnderstand bool
+	directives := []string{"private", "no-store"}
+	for _, field := range h.Values("Cache-Control") {
+		for field != "" {
+			var part string
+			part, field = nextCacheDirective(field)
+			name, _, _ := strings.Cut(part, "=")
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "no-store":
+				noStore = noStore || strings.EqualFold(part, "no-store")
+			case "must-understand":
+				mustUnderstand = true
+			case "", "private", "public", "max-age", "s-maxage":
+			default:
+				directives = append(directives, part)
+			}
+		}
+	}
+	// RFC 9111 §5.2.2.3 allows caches that implement must-understand
+	// to ignore no-store. Check all field lines before trusting it.
+	if noStore && !mustUnderstand {
+		return
+	}
+	h.Set("Cache-Control", strings.Join(directives, ", "))
+}
+
+// A quoted extension value or field-name list may contain commas and
+// escaped quotes. Only a comma outside quotes separates directives.
+func nextCacheDirective(field string) (string, string) {
+	quoted := false
+	for i := 0; i < len(field); i++ {
+		switch field[i] {
+		case '\\':
+			if quoted {
+				i++
+			}
+		case '"':
+			quoted = !quoted
+		case ',':
+			if !quoted {
+				return strings.TrimSpace(field[:i]), field[i+1:]
+			}
+		}
+	}
+	return strings.TrimSpace(field), ""
+}

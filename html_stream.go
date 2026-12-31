@@ -135,12 +135,13 @@ func (p *proxyHandler) htmlRules(host, clientIP string) (plan *htmlPlan) {
 	if baseline.HasElementHiding() || userRS.HasElementHiding() {
 		pageURL := "https://" + host + "/"
 		cosmeticExc := baseline.CosmeticFilterExceptions(pageURL) | userRS.CosmeticFilterExceptions(pageURL)
-		// Suppress both layers together. Keep scriptlets and resource
-		// stripping, even when the same subscription supplied all three.
-		if p.api != nil && p.api.recovery.active(credID, host) {
+		// SEC-09: a pause should not change caching or trigger a refetch
+		// unless a selector survives site and personal exceptions. Resolve
+		// the usual CSS plan before suppressing it, without reading the body.
+		plan.addElementHiding(baseline, userRS, cosmeticExc)
+		if len(plan.always)+plan.selectors > 0 && p.api != nil && p.api.recovery.active(credID, host) {
 			plan.recovering = true
-		} else {
-			plan.addElementHiding(baseline, userRS, cosmeticExc)
+			plan.always, plan.segments, plan.selectors = nil, nil, 0
 		}
 	}
 	plan.kinds = injectedKinds{script: plan.scriptletTag != "", style: len(plan.always)+plan.selectors > 0}
@@ -239,7 +240,7 @@ func (p *proxyHandler) planHTML(resp *http.Response, host, clientIP string) *htm
 	// Keep the plan for 304 refetches even if hiding was the only edit.
 	// Avoid reusing a temporarily revealed page after undo or expiry.
 	if plan.recovering {
-		resp.Header.Set("Cache-Control", "private, no-store")
+		protectRecoveryCache(resp.Header)
 		if !plan.strip && !plan.kinds.script {
 			return nil
 		}
