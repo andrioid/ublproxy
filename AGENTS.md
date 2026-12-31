@@ -4,15 +4,21 @@
 
 1. Understand the problem. Ask questions
 2. Use red/green (tdd). Test must fail before changes are made
-3. Always update documentation after making changes
+3. Keep documentation current where it belongs. A test or code comment can be the only documentation update a change needs.
 
 ## Requirements
 
-`requirements.yaml` is the source of truth for what ublproxy must do and why. `web/requirements.yaml` adds the website's requirements. Read the ones that apply before making changes, and use the `requirements-yaml` skill to edit them. Implementation details are not requirements: put them, and the reasoning behind them, in code comments or the docs listed there.
+`requirements.yaml` is the source of truth for what ublproxy must do and why. `web/requirements.yaml` adds the website's requirements. Read the ones that apply before making changes, and use the `requirements-yaml` skill to edit them.
 
 ```bash
 node .agents/skills/requirements-yaml/scripts/check.mts check --strict
 ```
+
+## Documentation
+
+Capture expected behavior and edge cases in tests. Explain implementation decisions in comments near the relevant code. Update user guides when instructions for users change.
+
+Reserve `CONTRIBUTING.md` for contributor guidance on setup, workflow, project structure and conventions. Avoid repeating requirements, test cases or implementation details there.
 
 ## Temporary files
 
