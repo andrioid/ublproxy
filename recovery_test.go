@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +170,113 @@ func TestRecoveryCSSOnly(t *testing.T) {
 	resp := cspPage(http.Header{"Cache-Control": {"public, max-age=3600"}}, "<html><body></body></html>")
 	if p.planHTML(resp, "read.test", "owner") != nil || resp.Header.Get("Cache-Control") != "private, no-store" {
 		t.Fatal("unexpected recovery plan or cache policy")
+	}
+}
+
+// SEC-09, INT-04: recovery alone should not change cache policy on a
+// hostname where no hiding selector survives the normal exceptions.
+func TestRecoveryCacheScope(t *testing.T) {
+	a := testAPI(t)
+	a.recovery.pauses.Store("owner", sitePause{"read.test", "pause", time.Now().Add(time.Minute)})
+	for _, tc := range []struct {
+		name              string
+		network, personal []string
+		protect           bool
+	}{
+		{"other host", []string{"other.test##.notice"}, nil, false},
+		{"excluded host", []string{"~read.test##.notice"}, nil, false},
+		{"site exception", []string{"read.test##.notice", "read.test#@#.notice"}, nil, false},
+		{"personal exception", []string{"##.notice"}, []string{"read.test#@#.notice"}, false},
+		{"disable hiding", []string{"##.notice", "read.test##.later"}, []string{"@@||read.test^$elemhide"}, false},
+		{"scriptlet only here", []string{"other.test##.notice", "read.test##+js(set, adsLoaded, true)"}, nil, false},
+		{"generic could match later", []string{"##.notice"}, nil, true},
+		{"delayed site content", nil, []string{"read.test##.later"}, true},
+		{"partial exception", []string{"##.notice", "##.other"}, []string{"read.test#@#.notice"}, true},
+		{"network exception leaves personal rule", []string{"read.test#@#.notice"}, []string{"read.test##.notice"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := selectorProxy(decisionRules(tc.network...), tc.personal)
+			p.api = a
+			const original = "public, max-age=3600"
+			resp := cspPage(http.Header{"Cache-Control": {original}}, "<html><body></body></html>")
+			plan := p.planHTML(resp, "read.test", "owner")
+			want := original
+			if tc.protect {
+				want = "private, no-store"
+			}
+			if got := resp.Header.Get("Cache-Control"); got != want {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if tc.name == "scriptlet only here" && (plan == nil || !plan.kinds.script) {
+				t.Fatal("lost scriptlet")
+			}
+			if tc.name == "other host" && p.htmlFilteringMayApply("read.test", "owner") {
+				t.Fatal("unnecessary 304 refetch")
+			}
+		})
+	}
+}
+
+func TestRecoveryCacheDirectives(t *testing.T) {
+	p := selectorProxy(decisionRules("read.test##.notice"), nil)
+	p.api = testAPI(t)
+	p.api.recovery.pauses.Store("owner", sitePause{"read.test", "pause", time.Now().Add(time.Minute)})
+	for _, tc := range []struct{ in, want []string }{
+		{nil, []string{"private, no-store"}},
+		{[]string{"no-store"}, []string{"no-store"}},
+		{[]string{"no-transform", "No-Store, must-revalidate"}, []string{"no-transform", "No-Store, must-revalidate"}},
+		{[]string{"public, max-age=600", "no-transform, must-revalidate"}, []string{"private, no-store, no-transform, must-revalidate"}},
+		{[]string{`extension="x, no-store, y", public`}, []string{`private, no-store, extension="x, no-store, y"`}},
+		{[]string{"must-understand, max-age=600"}, []string{"private, no-store"}},
+		{[]string{"no-store, max-age=600", "Must-Understand, no-transform"}, []string{"private, no-store, no-transform"}},
+		{[]string{`extension="x\", no-store, y", public`}, []string{`private, no-store, extension="x\", no-store, y"`}},
+		{[]string{"x-no-store, private"}, []string{"private, no-store, x-no-store"}},
+	} {
+		resp := cspPage(http.Header{"Cache-Control": tc.in}, "<html></html>")
+		p.planHTML(resp, "read.test", "owner")
+		if got := resp.Header.Values("Cache-Control"); !slices.Equal(got, tc.want) {
+			t.Errorf("%q became %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// RULE-05, INT-04: recovery should only cause an unconditional retry of
+// an origin's 304 when CSS could have been suppressed on that host.
+func TestRecoveryConditionalReload(t *testing.T) {
+	for _, tc := range []struct {
+		rule   string
+		status int
+	}{
+		{"other.test##.notice", http.StatusNotModified},
+		{"read.test##.notice", http.StatusOK},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			env := startInterceptedEnv(t, "connect", true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", `"v1"`)
+				if r.Header.Get("If-None-Match") == `"v1"` {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				w.Header().Set("Content-Type", "text/html")
+				w.Write([]byte(`<html><body><aside class="notice">Notice</aside></body></html>`))
+			}), decisionRules(tc.rule))
+			p := env.proxy
+			p.api = testAPI(t)
+			p.sessions = newSessionMap()
+			p.sessions.Set("127.0.0.1", sessionEntry{CredentialID: "owner"})
+			p.api.recovery.pauses.Store("owner", sitePause{"read.test", "pause", time.Now().Add(time.Minute)})
+			req := browserRequest(t, "read.test", "/")
+			req.Header.Set("If-None-Match", `"v1"`)
+			got := roundTrip(t, dialProxyHost(t, env, "read.test", true), req)
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			if got.resp.StatusCode != tc.status {
+				t.Fatalf("got %d want %d", got.resp.StatusCode, tc.status)
+			}
+			if tc.status == http.StatusOK && got.resp.Header.Get("Cache-Control") != "private, no-store" {
+				t.Fatal("unprotected refetch")
+			}
+		})
 	}
 }
