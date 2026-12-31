@@ -11,6 +11,8 @@ import (
 
 func (a *apiHandler) routeRules(w http.ResponseWriter, r *http.Request, path string, sess *store.Session) {
 	switch {
+	case path == "/rules/recovery":
+		a.recovery.handle(w, r, sess.CredentialID)
 	case path == "/rules/tracking-cleanup" && (r.Method == http.MethodGet || r.Method == http.MethodPatch):
 		a.trackingCleanup(w, r, sess)
 	case path == "/rules" && r.Method == http.MethodGet:

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // POR-02, POR-03, POR-05, ADM-02, ADM-04, RULE-01, RULE-02: local fixtures only, real page handlers.
 function page(name, fetch, admin = false) {
   const elements = new Map(), messages = [];
-  const element = () => ({ value: '', textContent: '', children: [], style: {}, dataset: {},
+  const element = () => ({ focus() { this.focused = true; }, value: '', textContent: '', children: [], style: {}, dataset: {},
     appendChild(child) { this.children.push(child); }, insertBefore(child,before) { this.children.splice(this.children.indexOf(before),0,child); }, setAttribute(k,v) { this[k] = v; },
     addEventListener(k,fn) { this[k] = fn; } });
   const document = { createElement: element, querySelectorAll: () => [],
@@ -18,7 +18,7 @@ function page(name, fetch, admin = false) {
     authGate(fn) { ready = fn; }, createToggle: (checked, change) => ({...element(), checked, change}),
     apiPatch: (path, body) => fetch(path, {method:'PATCH', body:JSON.stringify(body)}) };
   runInNewContext(readFileSync(new URL(`./${name}.gohtml`, import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1], {
-    document, window: { ublproxy: U }, fetch, setInterval() {}, clearInterval() {}
+    document, URL, window: { ublproxy: U, addEventListener() {} }, fetch, setInterval() {}, clearInterval() {}
   });
   return { elements, messages, ready };
 }
@@ -105,6 +105,7 @@ test('personal cleanup retries loading and saves only the preference', async () 
   const calls = [];
   let available = false;
   const p = page('rules', async (path, opts) => {
+    if (path === '/api/rules/recovery') return {ok:true,json:async()=>({host:''})};
     if (path === '/api/rules') return {ok:true,json:async()=>[]};
     calls.push([path, opts?.method || 'GET', opts?.body]);
     return {ok:available, json:async()=>({enabled:false})};
@@ -124,4 +125,60 @@ test('personal cleanup retries loading and saves only the preference', async () 
     ['/api/rules/tracking-cleanup','GET',undefined],
     ['/api/rules/tracking-cleanup','PATCH','{"enabled":true}']
   ]);
+});
+
+test('site recovery previews and sends only the hostname, then undoes the same pause', async () => {
+  const calls = [];
+  let available = false;
+  const p = page('rules', async (path, opts) => {
+    if (path !== '/api/rules/recovery') return {ok:true, json:async()=>[]};
+    calls.push([opts.method,opts.body]);
+    return {ok:available, json:async()=>opts.method === 'POST'
+      ? {host:'www.read.test',id:'pause',seconds:600} : {host:'',id:'',seconds:0}};
+  });
+  const el = key => p.elements.get('r-'+key);
+  await p.ready();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(el('retry').hidden, false);
+  available = true;
+  await el('retry').click();
+  for (const bad of ['/john.smith/profile?secret=1','https:///john.smith/private','//john.smith/private','*.read.test','ftp://read.test','https://user:pass@read.test','127.0.0.1','read..test']) {
+    el('host').value = bad;
+    el('host').input();
+    assert.equal(el('start').disabled, true);
+  }
+  el('host').value = 'https://WWW.Read.test:8443/path?private=1#fragment';
+  el('host').input();
+  assert.match(el('preview').textContent, /www\.read\.test/);
+  await el('form').submit({preventDefault() {}});
+  assert.equal(el('host').value, '');
+  assert.equal(el('undo').focused, true);
+  assert.match(el('msg').textContent,/dismiss/i);
+  await el('undo').click();
+  assert.equal(el('host').focused, true);
+  assert.deepEqual(calls, [
+    ['GET',undefined],['GET',undefined],
+    ['POST','{"host":"www.read.test"}'],
+    ['DELETE','{"host":"www.read.test","id":"pause"}']
+  ]);
+});
+
+test('failed recovery changes focus the visible status check', async () => {
+  for (const active of [false, true]) {
+    const p = page('rules', async (path, opts) => {
+      if (path !== '/api/rules/recovery') return {ok:true, json:async()=>[]};
+      if (opts.method !== 'GET') throw Error('offline');
+      return {ok:true, json:async()=>active ? {host:'read.test', id:'id', seconds:30} : {host:''}};
+    });
+    const el = key => p.elements.get('r-'+key);
+    await p.ready();
+    await new Promise(resolve=>setImmediate(resolve));
+    if (active) await el('undo').click();
+    else {
+      el('host').value = 'read.test';
+      await el('form').submit({preventDefault() {}});
+    }
+    assert.equal(el('retry').hidden, false);
+    assert.equal(el('retry').focused, true);
+  }
 });

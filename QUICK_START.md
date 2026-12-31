@@ -241,6 +241,16 @@ Host exceptions can turn off HTTPS inspection for the host and its subdomains.
 
 Rules are evaluated in layers. User exceptions take the highest priority, followed by user blocks, then network baseline blocks from deployment sources and portal-managed network settings. This also applies to response-header (`@@…$header`) and scriptlet (`#@#+js(name)`) exceptions: personal exceptions suppress the matching baseline filtering for that user only. Scriptlet exceptions retain name-based matching within the exception's domain scope. Baseline exceptions do not suppress independent personal blocks or scriptlets.
 
+**Show hidden elements** can help when a page stops scrolling because a hidden notice is waiting for you.
+
+1. Copy the address of the stuck page. Sign in, open **Rules** and paste the address under **Show hidden elements**. The portal extracts the hostname locally. Only the hostname goes to the proxy.
+2. Check the preview, including any `www` prefix. Select **Show for 10 minutes** and reload the stuck page.
+3. Dismiss the notice yourself before the timer ends. Return to **Rules** and select **Undo now**, or let the timer expire. Reload again to restore normal hiding.
+
+One exact hostname at a time can have a pause on your account. It applies to all tabs and devices associated with that account, across paths and ports. Other subdomains keep their settings. Restarting the proxy ends the pause. Reloading is necessary because the proxy cannot change pages already open.
+
+Personal and network element hiding both pause, so ads can reappear. Blocking, HTTPS inspection, scriptlets and URL cleanup keep working. No saved rule or subscription changes. This cannot fix a blocked or broken dismissal script, a notice inside a frame on another hostname, or a page the proxy cannot filter, including on DNS-only devices.
+
 **Remove tracking parameters** is off by default. To enable it for your account, sign in and open **Rules**. The switch takes effect on the next page navigation. Turning it off leaves your custom rules, subscriptions and network settings intact.
 
 For example, opening `https://shop.example/?item=42&utm_source=mail&gclid=abc` sends `/?item=42` to the shop. The address bar, browsing history and copied links can still include the original parameters. Scripts on the page can read them.

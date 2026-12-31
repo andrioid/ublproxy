@@ -28,6 +28,7 @@ type challengeEntry struct {
 
 // apiHandler handles all /api/* routes on the portal.
 type apiHandler struct {
+	recovery     siteRecovery
 	allowedHosts *AllowedHostLog
 	network      *proxyHandler
 	store        *store.Store
@@ -50,6 +51,7 @@ type apiHandler struct {
 
 func newAPIHandler(s *store.Store, cfg webauthn.Config, sm *sessionMap) *apiHandler {
 	return &apiHandler{
+		recovery:    siteRecovery{now: time.Now},
 		store:       s,
 		webauthnCfg: cfg,
 		sessions:    sm,
