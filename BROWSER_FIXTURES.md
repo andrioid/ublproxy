@@ -1,6 +1,6 @@
 # Browser fixtures
 
-The [browser CI job](.github/workflows/ci.yml) checks page usability, CSP, templates and cross-site sign-in on pull requests to `main`. All checks use local pages in Chromium and require no live websites.
+The [browser CI job](.github/workflows/ci.yml) checks page usability, CSP, templates, cross-site sign-in and checkout on pull requests to `main`. All checks use local pages in Chromium and require no live websites.
 
 ## Running
 
@@ -11,10 +11,10 @@ export PLAYWRIGHT_MODULE=/path/to/playwright-core/index.mjs
 export CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell
 node scripts/browser-fixtures.mjs
 node scripts/html-csp-browser.mjs
-BROWSER_SIGN_IN=1 go test . -run '^TestBrowserSignIn$' -count=1
+BROWSER_JOURNEYS=1 go test . -run '^TestBrowser(SignIn|Checkout)$' -count=1
 ```
 
-Both runners default to the `playwright` package, its bundled browser and `go`. Use `GO_BINARY` to select another Go executable. The CSP runner writes results to `tmp/html-csp-browser/`. The usability runner writes these files to `tmp/browser-fixtures/`.
+The browser scripts default to the `playwright` package, its bundled browser and `go`. Use `GO_BINARY` to select another Go executable. The CSP runner writes results to `tmp/html-csp-browser/`. The usability runner writes these files to `tmp/browser-fixtures/`.
 
 - `fixtures.json`: the filtered pages.
 - `results.json`: per-run observations, diagnostics and failures.
@@ -28,9 +28,12 @@ The script exits with 1 if any assertion fails.
 - Controls, tab stops and the site's script survived filtering.
 - Delayed markup does not appear in the HTML.
 
-## Cross-site sign-in
+## Cross-site journeys
 
-`TestBrowserSignIn` starts local HTTPS sites and drives desktop Chromium directly, through the CONNECT proxy with empty rules, and with a tracker rule. Each run uses a fresh browser. The browser accepts the temporary test certificates. This fixture exercises redirects, cookies and a session reload. It uses a simulated identity provider and no real credentials.
+Each journey runs in fresh desktop Chromium directly, through a CONNECT proxy with empty rules and through the same kind of proxy with one filter. The browser accepts the local HTTPS test certificates.
+
+- `TestBrowserSignIn` checks a simulated identity provider, an authenticated reload and tracker blocking.
+- `TestBrowserCheckout` checks the form submission to a simulated payment provider, query cleanup on return and a receipt reload without a second payment.
 
 ## How the usability checks work
 
