@@ -3,10 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"os"
-	"os/exec"
 	"sync/atomic"
 	"testing"
 )
@@ -15,39 +12,17 @@ import (
 // without filtering. Count hits at the origin so a broken script can't
 // masquerade as a successful block.
 func TestBrowserSignIn(t *testing.T) {
-	if os.Getenv("BROWSER_SIGN_IN") != "1" {
-		t.Skip("requires Node and Chromium")
-	}
-	for _, mode := range []string{"direct", "proxy", "filtered"} {
-		t.Run(mode, func(t *testing.T) {
-			var hits atomic.Int32
-			sites := signInSites(&hits)
-			var address string
-			if mode == "direct" {
-				server := httptest.NewTLSServer(sites)
-				t.Cleanup(server.Close)
-				address = server.Listener.Addr().String()
-			} else {
-				rules := decisionRules()
-				if mode == "filtered" {
-					rules.AddLine("||tracker.test/visit.js")
-				}
-				address = startInterceptedEnv(t, "connect", true, sites, rules).address
-			}
-			cmd := exec.Command("node", "scripts/browser-signin.mjs", mode, address)
-			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-			if err := cmd.Run(); err != nil {
-				t.Fatal(err)
-			}
-			want := int32(2)
-			if mode == "filtered" {
-				want = 0
-			}
-			if got := hits.Load(); got != want {
-				t.Errorf("tracker origin received %d requests, want %d", got, want)
-			}
-		})
-	}
+	browserModes(t, func(t *testing.T, mode string) {
+		var hits atomic.Int32
+		runBrowserJourney(t, "signin", mode, signInSites(&hits), "||tracker.test/visit.js")
+		want := int32(2)
+		if mode == "filtered" {
+			want = 0
+		}
+		if got := hits.Load(); got != want {
+			t.Errorf("tracker origin received %d requests, want %d", got, want)
+		}
+	})
 }
 
 func signInSites(hits *atomic.Int32) http.Handler {
