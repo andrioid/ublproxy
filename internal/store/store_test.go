@@ -414,28 +414,48 @@ func TestSessionRevocationOnUpgrade(t *testing.T) {
 	}
 }
 
-func TestTrackingCleanupPersists(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "prefs.db")
-	for i, enabled := range []bool{false, true, false} {
-		s, err := Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if i == 0 {
-			if err := s.SaveCredential("alice", []byte("key")); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got, err := s.TrackingCleanup("alice"); err != nil || got != enabled {
-			t.Fatalf("open %d: got %v, %v, want %v", i, got, err, enabled)
-		}
-		for range 2 {
-			if err := s.SetTrackingCleanup("alice", !enabled); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := s.Close(); err != nil {
-			t.Fatal(err)
-		}
+func TestRetireTrackingCleanup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upgrade.db")
+	old, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SaveCredential("alice", []byte("key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.Exec(`CREATE TABLE IF NOT EXISTS tracking_cleanup (
+		credential_id TEXT PRIMARY KEY NOT NULL REFERENCES credentials(id) ON DELETE CASCADE
+	); INSERT INTO tracking_cleanup VALUES ('alice')`); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := old.CreateRule("alice", "@@||shop.test^$removeparam=gclid", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := old.CreateSubscription("alice", "https://example.test/list", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SetSubscriptionEnabled(list.ID, "alice", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var count int
+	if err := s.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tracking_cleanup'").Scan(&count); err != nil || count != 0 {
+		t.Errorf("obsolete preference table count = %d, err = %v", count, err)
+	}
+	if rules, err := s.ListRules("alice"); err != nil || len(rules) != 1 || rules[0].ID != rule.ID || rules[0].Rule != rule.Rule || !rules[0].Enabled {
+		t.Errorf("upgrade changed rules: %+v, %v", rules, err)
+	}
+	if lists, err := s.ListSubscriptions("alice"); err != nil || len(lists) != 1 || lists[0].ID != list.ID || lists[0].URL != list.URL || lists[0].Enabled {
+		t.Errorf("upgrade changed subscriptions: %+v, %v", lists, err)
 	}
 }

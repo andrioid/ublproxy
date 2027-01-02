@@ -24,34 +24,71 @@
       <p class="page-subtitle">Personal subscriptions · Add community lists to the network defaults for your traffic only.</p>
     </div>
 
-    <!-- Suggested lists — prominent for new users -->
-    <div class="card" id="suggested-card">
+    <section class="card" id="suggested-card" aria-labelledby="suggested-title">
       <div class="card-header">
-        <h3 class="card-title">Suggested lists</h3>
+        <h2 class="card-title" id="suggested-title">Suggested lists</h2>
+        <a href="#saved-lists">Your subscriptions</a>
       </div>
-      <p class="help-text" style="margin-top:0;margin-bottom:0.75rem">
-        Click to add a community-maintained blocklist. These lists are updated periodically and contain thousands of rules.
-      </p>
+      <p class="help-text">Community lists can change and may overlap with network defaults. Try one at a time. If a site breaks, pause the list below and reload the page.</p>
       <div class="suggestions">
-        <div class="suggestion"><h3>EasyList</h3><p class="help-text">Blocks common advertising requests and hides ad elements.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/easylist.txt" data-name="EasyList">Add EasyList</button></div>
-        <div class="suggestion"><h3>EasyPrivacy</h3><p class="help-text">Blocks known tracking and analytics requests.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/easyprivacy.txt" data-name="EasyPrivacy">Add EasyPrivacy</button></div>
-        <div class="suggestion"><h3>Fanboy Social</h3><p class="help-text">Blocks social widgets and sharing buttons; embedded social features may disappear.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/fanboy-social.txt" data-name="Fanboy Social">Add Fanboy Social</button></div>
-        <div class="suggestion"><h3>Fanboy Annoyances</h3><p class="help-text">Hides cookie notices, popups and other distractions; some site controls may be affected.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://secure.fanboy.co.nz/fanboy-annoyance.txt" data-name="Fanboy Annoyances">Add Fanboy Annoyances</button></div>
-        <div class="suggestion"><h3>No Google</h3><p class="help-text">Blocks Google domains, including services you may rely on such as sign-in, video and search.</p><button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://raw.githubusercontent.com/nickspaargaren/no-google/refs/heads/master/pihole-google.txt" data-name="No Google">Add No Google</button></div>
+        <div class="suggestion">
+          <h3>Ads</h3>
+          <p class="help-text"><strong>EasyList</strong> blocks ad requests and hides advertising on pages. Some sites may ask you to disable filtering.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/easylist.txt" data-name="EasyList">Add EasyList</button>
+          <div class="msg" role="status"></div>
+        </div>
+        <div class="suggestion">
+          <h3>Trackers</h3>
+          <p class="help-text"><strong>EasyPrivacy</strong> blocks tracking and analytics requests. Some embedded content may stop working.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/easyprivacy.txt" data-name="EasyPrivacy">Add EasyPrivacy</button>
+          <div class="msg" role="status"></div>
+        </div>
+        <div class="suggestion" id="tracking-links">
+          <h3>Tracking parameters</h3>
+          <p class="help-text"><strong>Actually Legitimate URL Shortener Tool</strong> removes parameters from requests, including some beyond tracking tags. It can also block requests and run scriptlets. Links may break. The address bar can still show the original URL.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://raw.githubusercontent.com/DandelionSprout/adfilt/master/LegitimateURLShortener.txt" data-name="Actually Legitimate URL Shortener Tool">Add URL list</button>
+          <div class="msg" role="status"></div>
+        </div>
+        <div class="suggestion">
+          <h3>Social widgets</h3>
+          <p class="help-text"><strong>Fanboy Social</strong> blocks and hides social widgets. Sharing buttons and embedded posts may disappear.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://easylist.to/easylist/fanboy-social.txt" data-name="Fanboy Social">Add Fanboy Social</button>
+          <div class="msg" role="status"></div>
+        </div>
+        <div class="suggestion">
+          <h3>Chat widgets</h3>
+          <p class="help-text"><strong>EasyList Chat</strong> blocks and hides chat widgets. This can also remove live support.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://ublockorigin.github.io/uAssets/thirdparties/easylist-chat.txt" data-name="EasyList Chat">Add EasyList Chat</button>
+          <div class="msg" role="status"></div>
+        </div>
+        <div class="suggestion">
+          <h3>Popups and notices</h3>
+          <p class="help-text"><strong>Fanboy Annoyances</strong> targets popups, cookie notices and social widgets. It overlaps with Fanboy Social. A hidden notice can leave scrolling locked.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://secure.fanboy.co.nz/fanboy-annoyance.txt" data-name="Fanboy Annoyances">Add Fanboy Annoyances</button>
+          <div class="msg" role="status"></div>
+        </div>
       </div>
-      <div class="msg" role="status" id="suggest-msg"></div>
-    </div>
+      <details>
+        <summary>Block Google services</summary>
+        <div class="suggestion">
+          <h3>Google domains</h3>
+          <p class="help-text"><strong>No Google</strong> blocks Google domains, including services you may rely on for sign-in, video and search.</p>
+          <button disabled class="btn btn-secondary btn-sm suggest-link" data-url="https://raw.githubusercontent.com/nickspaargaren/no-google/refs/heads/master/pihole-google.txt" data-name="No Google">Add No Google</button>
+          <div class="msg" role="status"></div>
+        </div>
+      </details>
+    </section>
 
     <!-- Subscription list + add form -->
     <div class="card">
       <div class="card-header">
-        <h3 class="card-title">Your subscriptions</h3>
+        <h2 class="card-title" id="saved-lists">Your subscriptions</h2>
         <button class="btn btn-secondary btn-sm" id="btn-refresh-subs">Refresh all</button>
       </div>
       <div class="msg" id="load-msg" role="status">Loading…</div>
       <button class="btn btn-secondary btn-sm hidden" id="load-retry">Retry loading</button>
       <ul class="item-list" id="subs-list"></ul>
-      <div class="empty-state hidden" id="subs-empty">No subscriptions yet. Add one from the popular lists above, or enter a custom URL below.</div>
+      <div class="empty-state hidden" id="subs-empty">No subscriptions yet. Add one from the suggested lists above, or enter a custom URL below.</div>
 
       <div class="custom-list-form">
       <h3 class="card-title">Add a custom list</h3>
@@ -77,7 +114,6 @@
   var subsEmpty = document.getElementById('subs-empty');
   var subsCount = document.getElementById('subs-count');
   var subsMsgEl = document.getElementById('subs-msg');
-  var suggestMsgEl = document.getElementById('suggest-msg');
   var subUrl = document.getElementById('sub-url');
   var subName = document.getElementById('sub-name');
 
@@ -99,13 +135,21 @@
     }
   }
 
-  function renderSubscriptions(subs) {
+  function updateSuggestions(subs) {
     document.querySelectorAll('.suggest-link').forEach(function(button) {
-      var added = subs.some(function(sub) { return sub.url === button.dataset.url; });
-      button.disabled = added;
-      button.textContent = added ? '✓ Added' : 'Add ' + button.dataset.name;
-      button.setAttribute('aria-label', added ? button.dataset.name + ' already added' : 'Add ' + button.dataset.name);
+      var saved = subs.find(function(sub) { return sub.url === button.dataset.url; });
+      button.disabled = !!saved;
+      var label = !saved ? button.dataset.action : saved.enabled ? '✓ Added' : 'Added · Paused';
+      button.textContent = label;
+      button.setAttribute('aria-label', saved
+        ? button.dataset.name + ' already added' + (saved.enabled ? '' : ', paused')
+        : label);
+      if (!saved) U.clearMsg(button.nextElementSibling);
     });
+  }
+
+  function renderSubscriptions(subs) {
+    updateSuggestions(subs);
     subsCount.textContent = '(' + subs.length + ')';
     subsList.innerHTML = '';
 
@@ -126,6 +170,7 @@
       var toggle = U.createToggle(s.enabled, async function(checked) {
         await toggleSubscription(s.id, checked);
         s.enabled = checked;
+        updateSuggestions(subs);
         state.textContent = checked ? 'Enabled' : 'Paused';
       }, 'Subscription ' + (s.name || s.url), rowMsg);
 
@@ -184,12 +229,16 @@
         rejected.userMessage = e.error || 'The server rejected this subscription.';
         throw rejected;
       }
-      subUrl.value = '';
-      subName.value = '';
+      if (msgEl === subsMsgEl) {
+        subUrl.value = '';
+        subName.value = '';
+      }
       U.showMsg(msgEl, 'Subscription added.', 'success');
-      loadSubscriptions();
+      await loadSubscriptions();
     } catch (err) {
-      U.showMsg(msgEl, err.userMessage ? err.userMessage + '. Your input is preserved.' : 'Save could not be confirmed. Your input is preserved. Check saved entries before retrying.', 'error');
+      var message = err.userMessage || 'Save could not be confirmed. Check saved entries before retrying.';
+      if (msgEl === subsMsgEl) message += ' Your input is preserved.';
+      U.showMsg(msgEl, message, 'error');
     } finally { adding = false; }
   }
 
@@ -251,13 +300,19 @@
   document.getElementById('btn-refresh-subs').addEventListener('click', refreshSubscriptions);
 
   document.querySelectorAll('.suggest-link').forEach(function(link) {
+    link.dataset.action = link.textContent;
     link.addEventListener('click', function(e) {
       e.preventDefault();
-      addSubscription(this.dataset.url, this.dataset.name, suggestMsgEl);
+      return addSubscription(this.dataset.url, this.dataset.name, this.nextElementSibling);
     });
   });
 
-  U.authGate(loadSubscriptions);
+  U.authGate(function() {
+    if (window.location.hash === '#tracking-links') {
+      document.getElementById('tracking-links').scrollIntoView();
+    }
+    return loadSubscriptions();
+  });
 })();
 </script>
 </body>

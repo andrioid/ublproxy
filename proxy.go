@@ -150,9 +150,9 @@ func (p *proxyHandler) getUserRules(credentialID string) *blocklist.RuleSet {
 }
 
 // loadUserRules builds a RuleSet from a user's DB rules and subscriptions.
-// The second result requests a retry after a transient load failure.
+// Retry database errors. Retrying unreachable sources here would stall a browsing request each minute.
 func (p *proxyHandler) loadUserRules(credentialID string) (*blocklist.RuleSet, bool) {
-	complete := true
+	retry := false
 	rs := blocklist.NewRuleSet()
 	rs.OnWarning = func(msg string) {
 		slog.Warn("filter parse", "user", shortUserID(credentialID), "msg", msg)
@@ -160,12 +160,11 @@ func (p *proxyHandler) loadUserRules(credentialID string) (*blocklist.RuleSet, b
 
 	subURLs, err := p.store.ListEnabledSubscriptionURLs(credentialID)
 	if err != nil {
-		complete = false
+		retry = true
 		slog.Warn("user-rules: failed to load subscriptions", "user", shortUserID(credentialID), "err", err)
 	} else {
 		for _, url := range subURLs {
 			if err := p.loadBlocklistSource(rs, url); err != nil {
-				complete = false
 				slog.Warn("user-rules: failed to load subscription", "url", url, "err", err)
 			}
 		}
@@ -173,7 +172,7 @@ func (p *proxyHandler) loadUserRules(credentialID string) (*blocklist.RuleSet, b
 
 	dbRules, err := p.store.ListEnabledRules(credentialID)
 	if err != nil {
-		complete = false
+		retry = true
 		slog.Warn("user-rules: failed to load rules", "user", shortUserID(credentialID), "err", err)
 	} else {
 		for _, r := range dbRules {
@@ -193,16 +192,9 @@ func (p *proxyHandler) loadUserRules(credentialID string) (*blocklist.RuleSet, b
 		}
 	}
 
-	// RULE-13: an unavailable personal list may contain an exception.
-	// Leave the switch inactive until all its exceptions can be read.
-	enabled, err := p.store.TrackingCleanup(credentialID)
-	if err != nil {
-		slog.Warn("user-rules: failed to load tracking cleanup", "user", shortUserID(credentialID), "err", err)
-	}
-	rs.TrackingCleanup = err == nil && enabled && complete
 	// Derived before the rule set is published (see getUserRules).
 	prepareRuleSet(rs)
-	return rs, err != nil || (enabled && !complete)
+	return rs, retry
 }
 
 // invalidateUserRules evicts the cached RuleSet for a user so it will be

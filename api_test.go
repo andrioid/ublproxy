@@ -600,3 +600,16 @@ func TestRulesPageCannotBeFramed(t *testing.T) {
 		t.Error("rules page must prevent framing")
 	}
 }
+
+func TestRetiredTrackingCleanupAPI(t *testing.T) {
+	api := testAPI(t)
+	const path = "/api/rules/tracking-cleanup"
+	owner := registerAndGetToken(t, api)
+	if rec := doRequest(t, api, "GET", path, nil, owner); rec.Code != http.StatusNotFound {
+		t.Errorf("GET returned %d", rec.Code)
+	}
+	// PATCH /rules/{id} rejects a nonnumeric ID.
+	if rec := doRequest(t, api, "PATCH", path, map[string]bool{"enabled": true}, owner); rec.Code != http.StatusBadRequest {
+		t.Errorf("PATCH returned %d", rec.Code)
+	}
+}

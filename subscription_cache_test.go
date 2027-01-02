@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -202,5 +203,62 @@ func TestRefreshWinsOverSlowInFlightDownload(t *testing.T) {
 	rs := p.getUserRules("alice")
 	if !rs.IsHostBlocked("new.example") || rs.IsHostBlocked("old.example") {
 		t.Fatal("slow download overwrote refreshed rules")
+	}
+}
+
+// RULE-02: cleanup follows the personal list and the owner's exceptions.
+func TestPersonalRemoveParamSubscription(t *testing.T) {
+	db := subscriptionTestStore(t)
+	list := filepath.Join(t.TempDir(), "list.txt")
+	if _, err := db.CreateSubscription("alice", list, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateRule("alice", "@@||shop.test^$removeparam=gclid", ""); err != nil {
+		t.Fatal(err)
+	}
+	p := &proxyHandler{store: db, sessions: newSessionMap()}
+	p.sessions.Set("owner", sessionEntry{CredentialID: "alice"})
+	ctx := blocklist.MatchContext{ResourceType: blocklist.ResourceDocument, Method: "GET"}
+	const raw = "https://shop.test/?gclid=keep&utm_source=drop&fbclid=keep"
+	check := func(client, want string) {
+		t.Helper()
+		if got := p.applyRemoveParams(client, raw, ctx); got != want {
+			t.Errorf("%s got %s, want %s", client, got, want)
+		}
+	}
+	check("owner", raw)
+	if _, ok := p.userRulesRetryAfter["alice"]; ok {
+		t.Fatal("unavailable source scheduled a blocking retry during browsing")
+	}
+	if err := os.WriteFile(list, []byte("$removeparam=utm_source\n$removeparam=gclid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("owner", raw)
+	p.invalidateUserRules("alice")
+	check("owner", "https://shop.test/?gclid=keep&fbclid=keep")
+	check("guest", raw)
+	if _, ok := p.userRulesRetryAfter["alice"]; ok {
+		t.Error("retry still pending")
+	}
+}
+
+func TestPersonalRulesRetryAfterReadError(t *testing.T) {
+	db := subscriptionTestStore(t)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p := &proxyHandler{store: db}
+	p.getUserRules("alice")
+	if _, ok := p.userRulesRetryAfter["alice"]; !ok {
+		t.Fatal("failed rule read cached indefinitely")
+	}
+	p.store = subscriptionTestStore(t)
+	if _, err := p.store.CreateRule("alice", "$removeparam=utm_source", ""); err != nil {
+		t.Fatal(err)
+	}
+	p.userRulesRetryAfter["alice"] = time.Now().Add(-time.Second)
+	rs := p.getUserRules("alice")
+	if got := rs.ApplyRemoveParams("https://shop.test/?utm_source=x", blocklist.MatchContext{}); got != "https://shop.test/" {
+		t.Errorf("personal rule did not recover: %s", got)
 	}
 }

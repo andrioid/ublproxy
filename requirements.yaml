@@ -6,6 +6,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/andrioid/requirements-yaml/v0.11.0/requirements.schema.json
 goals:
   - people on a network get privacy and ad blocking.
+  - prefer community filter lists for deciding what to filter. Add custom detection only when it offers a clear benefit that existing rules cannot deliver.
   - blocking is best effort and never comes at the cost of breaking clients.
   - improve the perceived performance of browsing.
   - improve the everyday browsing experience by making the web less distracting and easier to use.
@@ -40,11 +41,10 @@ functional:
   rules:
     As a user, I can:
       RULE-01: add, pause and remove filter rules of my own, of which a DNS-only device follows only those for whole hosts; so that filtering matches my taste without affecting anyone else.
-      RULE-02: subscribe to published filter lists of my choice; so that I decide which lists apply to me beyond the network-wide ones.
+      RULE-02: compare the benefits and risks of suggested community lists and subscribe to published lists of my choice; so that I decide which lists apply to me beyond the network-wide ones.
       RULE-04: override network-wide blocks for my own traffic; so that I can fix a site I need without changing filtering for others.
       RULE-05: see a rule change take effect on the next page load, or on the next new connection when it exempts a site from decryption, or once cached answers expire on a DNS-only device; so that I can quickly tell whether it worked.
       RULE-06: exempt chosen sites from decryption; so that banking and other sensitive traffic stays private between me and the site.
-      RULE-13: opt in to removing known click identifiers and campaign parameters from my GET page navigations without changing my other rules or anyone else's settings; so that I share less tracking information with destination sites.
     As an operator, I can:
       RULE-07: apply filter lists to every device, including those without an account; so that the whole network is covered from the start.
       RULE-08: use published adblock lists and hosts files unchanged; so that I benefit from the lists the community already maintains.

@@ -89,6 +89,10 @@ func (s *Store) migrate() error {
 			return err
 		}
 	}
+	// Retire the per-account switch without creating subscriptions.
+	if _, err := tx.Exec("DROP TABLE IF EXISTS tracking_cleanup"); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -111,10 +115,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 	credential_id TEXT NOT NULL REFERENCES credentials(id),
 	created_at    TEXT NOT NULL DEFAULT (datetime('now')),
 	expires_at    TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS tracking_cleanup (
- credential_id TEXT PRIMARY KEY NOT NULL REFERENCES credentials(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS rules (

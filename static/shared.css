@@ -855,6 +855,16 @@ kbd {
 .portal-ui .activity-detail { font-size: .9rem; word-break: normal; overflow-wrap: break-word; }
 .portal-ui .filter-btn { min-height: 44px; }
 .portal-ui .filter-btn.active { color: #08080c; }
+/* Personal recovery and subscription discovery */
+#r-clock:empty, #r-form.hidden ~ #r-help .r-before { display: none; }
+#r-undo, #r-help { margin-top: .75rem; }
+#suggested-card > .help-text { margin-bottom: .75rem; }
+#suggested-card > details { margin-top: .5rem; }
+#suggested-card summary, [aria-labelledby="r-title"] summary {
+  cursor: pointer;
+  color: var(--color-info-text);
+  padding: .65rem 0;
+}
 .portal-ui .suggestions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }
 .portal-ui .suggestion { display: flex; flex-direction: column; border: 1px solid var(--color-border-light); border-radius: 4px; padding: 1rem; }
 .portal-ui .suggestion p { margin: .5rem 0 1rem; }

@@ -131,8 +131,6 @@ Header exceptions must match their URL, type and domain constraints. Bare `@@…
 
 These rules change the request forwarded to the origin. The address bar and links in the page can still contain the original parameters. No cleanup list is enabled by default.
 
-The personal [Remove tracking parameters](QUICK_START.md) switch (RULE-13) uses the same query processing as literal removals. A personal named or blanket removal exception protects the matching fields. Existing custom rules can still remove other fields or affect other requests. The switch creates no editable rules or subscriptions. If the proxy cannot read the preference or an enabled personal rule source, it leaves the switch inactive and retries on a request after one minute. This avoids applying cleanup without a site exception.
-
 ```adblock
 $removeparam=utm_source
 $doc,removeparam=fbclid
