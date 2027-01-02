@@ -1419,6 +1419,29 @@ func TestTransparencyRevalidationPolicyModifiers(t *testing.T) {
 				policies(t, got, []string{sitePolicy}, []string{sitePermissions, "camera=()"})
 				noValidators(t, got)
 			})
+			t.Run("a permissions rule cannot reopen a denied feature", func(t *testing.T) {
+				rules("||example.com^$permissions=geolocation=(self)")
+				got := get(t, true, nil)
+				if got.resp.StatusCode != http.StatusOK || !reflect.DeepEqual(take(), []seen{{`"v1"`}, {""}}) {
+					t.Fatal("expected a full response on revalidation")
+				}
+				policies(t, got, []string{sitePolicy}, []string{sitePermissions})
+				if got.resp.Header.Get("ETag") != `"v1"` || got.resp.Header.Get("Last-Modified") == "" {
+					t.Error("skipping a conflicting rule removed validators")
+				}
+			})
+			t.Run("personal rules cannot reopen network or site denials", func(t *testing.T) {
+				rules("||example.com^$permissions=camera=()")
+				p := env.proxy
+				p.sessions = newSessionMap()
+				p.sessions.Set("127.0.0.1", sessionEntry{CredentialID: "reader"})
+				p.userRules.Store("reader", decisionRules("||example.com^$permissions=camera=(self)|geolocation=*|microphone=()"))
+				t.Cleanup(func() { p.sessions.Delete("127.0.0.1") })
+				got := get(t, false, nil)
+				take()
+				policies(t, got, []string{sitePolicy}, []string{sitePermissions, "camera=()", "microphone=()"})
+				noValidators(t, got)
+			})
 			t.Run("remove: the original page and validators return", func(t *testing.T) {
 				rules()
 				got := get(t, false, nil)

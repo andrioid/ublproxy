@@ -530,3 +530,24 @@ func writeResponseTrailers(w http.ResponseWriter, resp *http.Response) {
 		w.Header()[http.TrailerPrefix+name] = values
 	}
 }
+
+// A quoted extension value or field-name list may contain commas and
+// escaped quotes. Only a comma outside quotes separates directives.
+func nextHeaderMember(field string) (string, string) {
+	quoted := false
+	for i := 0; i < len(field); i++ {
+		switch field[i] {
+		case '\\':
+			if quoted {
+				i++
+			}
+		case '"':
+			quoted = !quoted
+		case ',':
+			if !quoted {
+				return strings.TrimSpace(field[:i]), field[i+1:]
+			}
+		}
+	}
+	return strings.TrimSpace(field), ""
+}
