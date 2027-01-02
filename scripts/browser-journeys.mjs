@@ -51,6 +51,6 @@ async function checkout(page) {
   for (const visit of ['return', 'reload']) {
     if (visit === 'reload') await page.reload();
     assert.equal(page.url(), 'https://shop.test/receipt');
-    assert.ok(await page.getByRole('heading', {name: 'Paid $12.50'}).isVisible());
+    await page.getByRole('heading', {name: 'Paid $12.50'}).waitFor({state: 'visible'});
   }
 }
