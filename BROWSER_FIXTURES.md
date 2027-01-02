@@ -1,18 +1,19 @@
 # Browser fixtures
 
-Offline Chromium checks for #51. They test whether element hiding keeps pages usable on desktop and touch, both for content present at load and for content a site adds later. They relate to FLT-02 (hidden ads leave no placeholders) and BRW-02 (pages keep their own content and scripts).
+The [browser CI job](.github/workflows/ci.yml) runs the desktop and touch usability checks and the CSP and template checks on pull requests to `main`. Both runners use locally generated pages in Chromium and require no live websites.
 
 ## Running
 
 From the repository root with Go 1.27, Node 24, `playwright-core` and a Chromium headless shell:
 
 ```sh
-PLAYWRIGHT_MODULE=/path/to/playwright-core/index.js \
-CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell \
+export PLAYWRIGHT_MODULE=/path/to/playwright-core/index.mjs
+export CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell
 node scripts/browser-fixtures.mjs
+node scripts/html-csp-browser.mjs
 ```
 
-The environment variables are the same as for `scripts/html-csp-browser.mjs`. They are all optional: `PLAYWRIGHT_MODULE` defaults to `playwright`, `CHROMIUM_EXECUTABLE` to Playwright's own browser, and `GO_BINARY` to `go`. A CommonJS `index.js` path also works. A run takes a few seconds and writes to `tmp/browser-fixtures/`:
+Both runners default to the `playwright` package, its bundled browser and `go`. Use `GO_BINARY` to select another Go executable. The CSP runner writes results to `tmp/html-csp-browser/`. The usability runner writes these files to `tmp/browser-fixtures/`.
 
 - `fixtures.json`: the filtered pages.
 - `results.json`: per-run observations, diagnostics and failures.
