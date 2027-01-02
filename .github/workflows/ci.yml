@@ -49,8 +49,8 @@ jobs:
           node tmp/browser-tools/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: node scripts/browser-fixtures.mjs
       - run: node scripts/html-csp-browser.mjs
-      - name: Sign in and check out across local HTTPS sites
-        run: go test . -run '^TestBrowser(SignIn|Checkout)$' -count=1
+      - name: Run cross-site browser journeys
+        run: go test . -run '^TestBrowser(SignIn|Checkout|Downloads|Media)$' -count=1
         env:
           BROWSER_JOURNEYS: "1"
 

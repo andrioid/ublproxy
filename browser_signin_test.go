@@ -14,7 +14,7 @@ import (
 func TestBrowserSignIn(t *testing.T) {
 	browserModes(t, func(t *testing.T, mode string) {
 		var hits atomic.Int32
-		runBrowserJourney(t, "signin", mode, signInSites(&hits), "||tracker.test/visit.js")
+		runBrowserJourney(t, "signin", mode, signInSites(&hits), []string{"shop.test", "identity.test", "tracker.test"}, "||tracker.test/visit.js")
 		want := int32(2)
 		if mode == "filtered" {
 			want = 0
