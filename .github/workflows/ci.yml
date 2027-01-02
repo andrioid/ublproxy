@@ -45,6 +45,10 @@ jobs:
           node tmp/browser-tools/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
       - run: node scripts/browser-fixtures.mjs
       - run: node scripts/html-csp-browser.mjs
+      - name: Sign in across local HTTPS sites
+        run: go test . -run '^TestBrowserSignIn$' -count=1
+        env:
+          BROWSER_SIGN_IN: "1"
 
   diagrams:
     # Fails if a committed web/public/arch-*.svg doesn't match its .mmd source.

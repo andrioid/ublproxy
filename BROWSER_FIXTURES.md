@@ -1,6 +1,6 @@
 # Browser fixtures
 
-The [browser CI job](.github/workflows/ci.yml) runs the desktop and touch usability checks and the CSP and template checks on pull requests to `main`. Both runners use locally generated pages in Chromium and require no live websites.
+The [browser CI job](.github/workflows/ci.yml) checks page usability, CSP, templates and cross-site sign-in on pull requests to `main`. All checks use local pages in Chromium and require no live websites.
 
 ## Running
 
@@ -11,6 +11,7 @@ export PLAYWRIGHT_MODULE=/path/to/playwright-core/index.mjs
 export CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell
 node scripts/browser-fixtures.mjs
 node scripts/html-csp-browser.mjs
+BROWSER_SIGN_IN=1 go test . -run '^TestBrowserSignIn$' -count=1
 ```
 
 Both runners default to the `playwright` package, its bundled browser and `go`. Use `GO_BINARY` to select another Go executable. The CSP runner writes results to `tmp/html-csp-browser/`. The usability runner writes these files to `tmp/browser-fixtures/`.
@@ -27,7 +28,11 @@ The script exits with 1 if any assertion fails.
 - Controls, tab stops and the site's script survived filtering.
 - Delayed markup does not appear in the HTML.
 
-## How it works
+## Cross-site sign-in
+
+`TestBrowserSignIn` starts local HTTPS sites and drives desktop Chromium directly, through the CONNECT proxy with empty rules, and with a tracker rule. Each run uses a fresh browser. The browser accepts the temporary test certificates. This fixture exercises redirects, cookies and a session reload. It uses a simulated identity provider and no real credentials.
+
+## How the usability checks work
 
 `compatFixtures` in `browser_fixtures_test.go` builds each production case and filters it with `applyElementHiding` for `example.com`, through `filterPage`. The separately labeled prototype uses the same HTML filter with an experimental plan. `TestBrowserCompatFixtureFile` writes those pages to JSON when `BROWSER_COMPAT_FIXTURES` is set. Chromium serves each page from `page.route`, and every other request is aborted, so nothing reaches the network.
 
