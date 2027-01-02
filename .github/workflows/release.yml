@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**/*.md"
+      - requirements.yaml
+      - web/**
+      - tools/diagrams/**
+      - _brand.yml
+      - .github/workflows/pages.yml
+      - .github/workflows/ci.yml
 
 permissions:
   contents: write
@@ -75,6 +83,7 @@ jobs:
         with:
           name: ublproxy-${{ matrix.goos }}-${{ matrix.goarch }}
           path: "ublproxy-${{ matrix.goos }}-${{ matrix.goarch }}.*"
+          retention-days: 1
 
   release:
     needs: binaries
@@ -145,5 +154,3 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
