@@ -73,7 +73,7 @@ func TestCustomEntryProtocolWidePatterns(t *testing.T) {
 
 // NET-10: obvious whole-page hiding shares the one-effective-site exemption.
 func TestCustomWholePageCosmeticConfirmation(t *testing.T) {
-	for _, selector := range []string{"body", "html", "*", ":root", "html,body", "body *", "body > *", "body>*", "body   >   *", "html *", "html>*", ":root *", ":root > *", "* *", "*>*", "html > * > *", "* * *", ".ad, :root >*", " HTML ", ".ad, body", "body, .ad", "[data-label=',body,'], html"} {
+	for _, selector := range []string{"body", "body:style(display:none!important)", "html", "*", ":root", "html,body", "body *", "body > *", "body>*", "body   >   *", "html *", "html>*", ":root *", ":root > *", "* *", "*>*", "html > * > *", "* * *", ".ad, :root >*", " HTML ", ".ad, body", "body, .ad", "[data-label=',body,'], html"} {
 		for _, sites := range []string{"", "~example.com", "example.com,example.org", "co.uk", "example.test"} {
 			line := sites + "##" + selector
 			broad, err := ValidateEntry(line)

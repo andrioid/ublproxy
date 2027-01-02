@@ -69,11 +69,17 @@ To add a list, append a line with `-` as its sha256 and run step 3.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | EasyList | 87,341 | 83,984 | 284 | 3,073 | 0 |
 | EasyPrivacy | 57,726 | 57,207 | 515 | 4 | 0 |
-| EasyList Cookie | 29,254 | 25,658 | 943 | 2,653 | 0 |
+| EasyList Cookie | 29,254 | 25,659 | 943 | 2,652 | 0 |
 
 - EasyList: 2,714 `$popup` rules, 301 extended cosmetic rules (`#?#`, `#$#`), 45 `selector { css }` rules and 7 options-only rules.
-- EasyList Cookie: 2,426 calls to unimplemented scriptlets. These are `set-cookie` (1,961), `set-local-storage-item` (418), `set-session-storage-item` (24), `rc` (12, which is aliased to the missing `remove-class`), `set-cookie-reload`, `remove-class`, `rmnt`, `norafif` and `prevent-dialog`. The list also has 167 procedural cosmetic rules.
+- EasyList Cookie: 2,426 calls to unimplemented scriptlets. These are `set-cookie` (1,961), `set-local-storage-item` (418), `set-session-storage-item` (24), `rc` (12, which is aliased to the missing `remove-class`), `set-cookie-reload`, `remove-class`, `rmnt`, `norafif` and `prevent-dialog`. The list also has 166 unsupported procedural cosmetic rules.
 - EasyPrivacy: 94 lines sit in inactive conditional sections.
+
+## Hide-only style actions
+
+The pinned cookie list gained one accepted rule for a pseudo-element. The separate AdGuard Mobile App Banners snapshot (version `2.0.35.45`, SHA-256 `1e56785adc89a844fe8e08e051d035361cdff93a25d64462c0f356b476037a12`) gained 301. Five other mobile entries ending in the same declaration still require `:contains()` or `:matches-path()`.
+
+To reproduce, compare the audit reports for those inputs against commit `6de4e58` by file and line number. Chromium 161 parsed all 302 newly accepted selectors as individual stylesheet rules. This checks syntax only. Of the 301 mobile entries, 139 shared at least one explicitly included hostname with a separate unsupported `:style()` rule mentioning overflow. This overlap flags possible scroll locks. It cannot tell us whether the rules apply on the same page. The [browser fixtures](BROWSER_FIXTURES.md) exercise a locked page and a delayed promotion.
 
 ## Loader behaviour found by the census
 

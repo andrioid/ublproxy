@@ -131,9 +131,9 @@ func parseElementHideRule(line string) *ElementHideRule {
 		return nil
 	}
 
-	// Try #@# (exception) first since it contains ##
+	// Try #@# first because the selector can start with an ID.
 	if idx := strings.Index(line, "#@#"); idx >= 0 {
-		selector := strings.TrimSpace(line[idx+3:])
+		selector := hidingSelector(line[idx+3:])
 		if selector == "" {
 			return nil
 		}
@@ -153,7 +153,7 @@ func parseElementHideRule(line string) *ElementHideRule {
 	}
 
 	if idx := strings.Index(line, "##"); idx >= 0 {
-		selector := strings.TrimSpace(line[idx+2:])
+		selector := hidingSelector(line[idx+2:])
 		if selector == "" || validateSelector(selector) != nil {
 			return nil
 		}

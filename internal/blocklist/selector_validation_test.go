@@ -110,3 +110,51 @@ func TestValidateElementHidingRuleIgnoresOtherRules(t *testing.T) {
 		}
 	}
 }
+
+// SEC-05, RULE-08: the action is discarded before indexing the selector.
+func TestHideOnlyStyle(t *testing.T) {
+	for _, action := range []string{
+		":style(display: none !important;)",
+		":style(display:none!important)",
+		":style( DISPLAY : None !IMPORTANT ; )",
+	} {
+		for _, sel := range []string{".app", "main:has(> .banner)", "body.notice::after", `[title=":style(x)"]`} {
+			line := "site.test,~news.site.test##" + sel + action
+			if err := ValidateElementHidingRule(line); err != nil {
+				t.Errorf("%s: %v", line, err)
+			}
+			rs := NewRuleSet()
+			rs.AddLine(line)
+			for _, host := range []string{"site.test", "news.site.test", "other.test"} {
+				eh := rs.ElementHidingForDomain(host)
+				if host == "site.test" {
+					if eh == nil || !slices.Equal(eh.Selectors, []string{sel}) {
+						t.Errorf("%s: got %+v", line, eh)
+					}
+				} else if eh != nil && len(eh.Selectors) > 0 {
+					t.Errorf("%s applied to %s", line, host)
+				}
+			}
+		}
+	}
+}
+
+func TestHideOnlyStyleRejectsUnsafeRules(t *testing.T) {
+	const action = ":style(display:none!important)"
+	for _, sel := range []string{
+		action, ".ad " + action, ".ad\u00a0" + action, ".ad:style(diſplay:none!important)", ".ad" + action + action, ".ad" + action + " .other",
+		".ad:style(display:none)", ".ad:style(display:block!important)",
+		".ad:style(display:none!important;color:red)", ".ad:style(display:none!important;;)",
+		".ad:style(display:none!important/*comment*/)", ".ad:style(display:var(--v)!important)",
+		".ad:style(display:none!important){}", ".ad:style(display:none!important)/*",
+		".ad:has-text(Sale)" + action, ".ad:remove()" + action, ".ad{color:red}" + action,
+		".ad:not(" + action, "a[title='" + action, ".ad\\" + action,
+	} {
+		line := "site.test##" + sel
+		rs := NewRuleSet()
+		rs.AddLine(line)
+		if ValidateElementHidingRule(line) == nil || rs.HasElementHiding() {
+			t.Errorf("allowed %s", line)
+		}
+	}
+}

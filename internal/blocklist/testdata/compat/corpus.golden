@@ -1,6 +1,6 @@
    1 ignored     header                       [Adblock Plus 2.0]
    2 ignored     comment                      ! Title: ublproxy compatibility corpus
-   3 ignored     comment                      ! Version: 2026.12.30.3
+   3 ignored     comment                      ! Version: 2027.01.02.1
    4 ignored     comment                      ! Hand-written entries covering each classification. Not copied from any list.
    5 ignored     comment                      ! Bump the version when entries change. See FILTER_COMPATIBILITY.md.
    6 ignored     blank
@@ -92,17 +92,21 @@
   92 ignored     directive                    !#if !ext_ublock
   93 ignored     inactive-conditional         ||not-ublock.example^
   94 ignored     directive                    !#endif
+  95 accepted    element-hiding               example.com##.app:style(display: none !important;)
+  96 accepted    element-hiding-exception     example.com#@#.app:style(display:none!important)
+  97 unsupported procedural-cosmetic          example.com##.app:style(display:none!important;color:red)
+  98 unsupported procedural-cosmetic          example.com##.app:has-text(Download):style(display:none!important)
 
-lines 94
-accepted    29
+lines 98
+accepted    31
 ignored     32
-unsupported 26
+unsupported 28
 malformed   7
 
 accepted/badfilter                           1
 accepted/csp                                 1
-accepted/element-hiding                      4
-accepted/element-hiding-exception            1
+accepted/element-hiding                      5
+accepted/element-hiding-exception            2
 accepted/header                              1
 accepted/hostname                            4
 accepted/network                             3
@@ -128,7 +132,7 @@ unsupported/include                          1
 unsupported/option                           3
 unsupported/options-only                     1
 unsupported/popup                            1
-unsupported/procedural-cosmetic              5
+unsupported/procedural-cosmetic              7
 unsupported/scriptlet-arguments              1
 unsupported/scriptlet-exception-all          1
 unsupported/scriptlet-exception-unknown      1

@@ -197,11 +197,13 @@ func TestSEC05APIRejectsUnsafeHidingRules(t *testing.T) {
 	api := testAPI(t)
 	token := registerAndGetToken(t, api)
 	for rule, want := range map[string]int{
-		"example.com##.ad":                        http.StatusCreated,
-		"||ads.example.com^":                      http.StatusCreated,
-		"example.com##a{} body{background:red}":   http.StatusBadRequest,
-		"example.com##.ad:has-text(Sponsored)":    http.StatusBadRequest,
-		"##.ad /* swallow the selectors after me": http.StatusBadRequest,
+		"example.com##.ad":                                          http.StatusCreated,
+		"||ads.example.com^":                                        http.StatusCreated,
+		"example.com##a{} body{background:red}":                     http.StatusBadRequest,
+		"example.com##.app:style(display:none!important)":           http.StatusCreated,
+		"example.com##.app:style(display:none!important;opacity:0)": http.StatusBadRequest,
+		"example.com##.ad:has-text(Sponsored)":                      http.StatusBadRequest,
+		"##.ad /* swallow the selectors after me":                   http.StatusBadRequest,
 	} {
 		rec := doRequest(t, api, "POST", "/api/rules", map[string]string{"rule": rule}, token)
 		if rec.Code != want {

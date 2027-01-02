@@ -73,12 +73,20 @@ Synthesized touch scroll gestures do not scroll the headless shell. Raw `Input.d
 Fixtures:
 
 - `initial`: generic and site-specific selectors, plus a full-page fixed overlay. All are present at load and must be hidden. The controls under the overlay must work, and the page must scroll.
-- `delayed`: the browser must hide the site-specific promo and the overlay above Read more, skip the overlay’s button during keyboard navigation and activate Read more by click or tap. A generic selector seen in the initial document must also work on later insertions. Delayed article text must remain visible.
+- `delayed`: the browser must hide the site-specific promo targeted by `:style(display: none !important;)` and the overlay above Read more, skip the overlay’s button during keyboard navigation and activate Read more by click or tap. A generic selector seen in the initial document must also work on later insertions. Delayed article text must remain visible.
 - `generic-prototype`: the same delayed page with a test-only 1 KiB budget. All three generic rules fit, so the popup and second overlay must also disappear and Continue must work.
 - `hydration` (#61): a server-rendered app whose own script checks the DOM node by node after parsing. It fails on an unexpected element inside the app and accepts extra nodes at the end of `<body>`, which models what two captured React pages showed. It is a simulation, not React, so it shows where the filter puts late CSS rather than how any framework behaves. A site-specific rule commits the edit early. The fixture supplies the body in a separate read so the filter flushes the head before it encounters the generic ads. It checks that their CSS appears at the end of the body. They must be hidden, the page must hydrate (`data-hydrated="done"`) without page errors, and its controls must work.
-- `scroll-lock`: the cookie wall disappears but the site’s `body{overflow:hidden}` remains.
+- `scroll-lock`: a hide-only style action hides the cookie wall. The separate `:style(overflow:auto!important)` rule is skipped and the site’s `body{overflow:hidden}` remains.
 
 The production fixture reports the delayed generic popup, generic overlay, covered Continue button and locked scroll as diagnostics. A missing class or ID in the initial HTML still prevents injection of a simple generic selector. Complex selectors bypass that token check.
+
+## Literal text matching experiment
+
+Run `node scripts/has-text-study.mjs` with the Chromium settings above. This optional offline experiment for #54 runs outside CI. The proxy still skips `:has-text()`. The prototype takes one already parsed rule, `.card:has-text(Join now)`, and tests a case-sensitive substring of each card’s `textContent`. It rescans all cards after text or child changes. Attribute changes alone are outside the study.
+
+Both desktop and touch Chromium hid the initial and delayed promotions and restored a card when its text changed. The same match hid a help button quoting the phrase and a sign-in button next to invisible text. Removing that hidden text restored sign-in by click and tap. A promotion with extra spaces escaped detection even though the rendered text read “Join now”.
+
+The script times 100 batches of ten text edits, alternating runs with and without the observer. After one warmup pair it reports the median of nine runs per mode. One local run measured 0.2 ms without matching, 4.5–4.6 ms with 100 cards and 29.9–34.7 ms with 1,000 cards across the two profiles. These totals cover DOM edits and observer work in a microtask loop. They exclude setup, initial matching and paint. Touch emulation uses the same computer. Timings are diagnostic and vary by machine.
 
 ## Generic CSS experiment
 
