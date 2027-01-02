@@ -1,6 +1,6 @@
 # Browser fixtures
 
-The [browser CI job](.github/workflows/ci.yml) checks page usability, CSP, templates, cross-site sign-in and checkout on pull requests to `main`. All checks use local pages in Chromium and require no live websites.
+The [browser CI job](.github/workflows/ci.yml) checks page usability, CSP, templates and cross-site journeys on pull requests to `main`. All checks use local pages in Chromium and require no live websites.
 
 ## Running
 
@@ -11,7 +11,7 @@ export PLAYWRIGHT_MODULE=/path/to/playwright-core/index.mjs
 export CHROMIUM_EXECUTABLE=/path/to/chrome-headless-shell
 node scripts/browser-fixtures.mjs
 node scripts/html-csp-browser.mjs
-BROWSER_JOURNEYS=1 go test . -run '^TestBrowser(SignIn|Checkout)$' -count=1
+BROWSER_JOURNEYS=1 go test . -run '^TestBrowser(SignIn|Checkout|Downloads|Media)$' -count=1
 ```
 
 The browser scripts default to the `playwright` package, its bundled browser and `go`. Use `GO_BINARY` to select another Go executable. The CSP runner writes results to `tmp/html-csp-browser/`. The usability runner writes these files to `tmp/browser-fixtures/`.
@@ -30,10 +30,18 @@ The script exits with 1 if any assertion fails.
 
 ## Cross-site journeys
 
-Each journey runs in fresh desktop Chromium directly, through a CONNECT proxy with empty rules and through the same kind of proxy with one filter. The browser accepts the local HTTPS test certificates.
+Each journey runs in fresh desktop Chromium directly, through a CONNECT proxy with empty rules and through the same kind of proxy with one filter. The runner exempts the fixture public keys from Chromium certificate checks. It leaves the system trust store unchanged.
 
 - `TestBrowserSignIn` checks a simulated identity provider, an authenticated reload and tracker blocking.
 - `TestBrowserCheckout` checks the form submission to a simulated payment provider, query cleanup on return and a receipt reload without a second payment.
+- `TestBrowserDownloads` compares redirected downloads with and without a signature-shaped query. It checks the exact query at the origin and the downloaded filename and contents. No signing service is involved.
+- `TestBrowserMedia` plays a silent clip in a cross-site frame, checks tracker blocking and probes byte ranges and title revalidation in that frame.
+
+The 0.6-second WebM test pattern is checked in so CI needs no media tools. To regenerate it locally, run
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=64x48:rate=10 -t 0.6 -an -c:v libvpx -threads 1 -fflags +bitexact -flags:v +bitexact testdata/clip.webm
+```
 
 ## How the usability checks work
 

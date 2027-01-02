@@ -13,7 +13,7 @@ import (
 func TestBrowserCheckout(t *testing.T) {
 	browserModes(t, func(t *testing.T, mode string) {
 		var counts checkoutCounts
-		runBrowserJourney(t, "checkout", mode, checkoutSites(&counts), "||shop.test^$removeparam=utm_source")
+		runBrowserJourney(t, "checkout", mode, checkoutSites(&counts), []string{"shop.test", "payments.test"}, "||shop.test^$removeparam=utm_source")
 		if n := counts.payments.Load(); n != 1 {
 			t.Errorf("payment submissions = %d, want 1", n)
 		}
