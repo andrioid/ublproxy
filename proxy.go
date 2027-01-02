@@ -376,8 +376,8 @@ func (m modifierPolicies) applyTo(resp *http.Response) bool {
 	for _, v := range m.csp {
 		resp.Header.Add("Content-Security-Policy", v)
 	}
-	for _, v := range m.permissions {
-		resp.Header.Add("Permissions-Policy", v)
+	if !addPermissionsPolicy(resp.Header, m.permissions) && len(m.csp) == 0 {
+		return false
 	}
 	dropValidators(resp.Header)
 	dropValidators(resp.Trailer)

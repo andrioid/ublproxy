@@ -105,7 +105,7 @@ func protectRecoveryCache(h http.Header) {
 	for _, field := range h.Values("Cache-Control") {
 		for field != "" {
 			var part string
-			part, field = nextCacheDirective(field)
+			part, field = nextHeaderMember(field)
 			name, _, _ := strings.Cut(part, "=")
 			switch strings.ToLower(strings.TrimSpace(name)) {
 			case "no-store":
@@ -124,25 +124,4 @@ func protectRecoveryCache(h http.Header) {
 		return
 	}
 	h.Set("Cache-Control", strings.Join(directives, ", "))
-}
-
-// A quoted extension value or field-name list may contain commas and
-// escaped quotes. Only a comma outside quotes separates directives.
-func nextCacheDirective(field string) (string, string) {
-	quoted := false
-	for i := 0; i < len(field); i++ {
-		switch field[i] {
-		case '\\':
-			if quoted {
-				i++
-			}
-		case '"':
-			quoted = !quoted
-		case ',':
-			if !quoted {
-				return strings.TrimSpace(field[:i]), field[i+1:]
-			}
-		}
-	}
-	return strings.TrimSpace(field), ""
 }
