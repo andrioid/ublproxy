@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,16 +34,23 @@ type interceptedEnv struct {
 	done     <-chan struct{}
 }
 
+// Generating a CA for every protocol combination dominates fixture setup.
+// Share only the read-only signer and certificate within this test process.
+var interceptionTestCA = sync.OnceValues(func() (*x509.Certificate, *rsa.PrivateKey) {
+	cert, key, err := ca.Generate()
+	if err != nil {
+		panic(fmt.Errorf("generate interception test CA: %w", err))
+	}
+	return cert, key
+})
+
 func startInterceptedEnv(t *testing.T, mode string, upstreamH2 bool, handler http.Handler, rules *blocklist.RuleSet) *interceptedEnv {
 	t.Helper()
 	upstream := httptest.NewUnstartedServer(handler)
 	upstream.EnableHTTP2 = upstreamH2
 	upstream.StartTLS()
 	t.Cleanup(upstream.Close)
-	cert, key, err := ca.Generate()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cert, key := interceptionTestCA()
 	certs := ca.NewCache(cert, key)
 	p := newProxyHandler(certs, ca.EncodeCertPEM(cert))
 	p.baselineRules.Store(rules)
@@ -82,6 +91,22 @@ func startInterceptedEnv(t *testing.T, mode string, upstreamH2 bool, handler htt
 		}
 	})
 	return env
+}
+
+func TestInterceptedFixtureCertificates(t *testing.T) {
+	a := startInterceptedEnv(t, "connect", true, http.NotFoundHandler(), nil)
+	b := startInterceptedEnv(t, "transparent", true, http.NotFoundHandler(), nil)
+	if !a.proxy.certs.CACert.Equal(b.proxy.certs.CACert) {
+		t.Fatal("interception fixtures generated separate test CAs")
+	}
+	if a.proxy.certs == b.proxy.certs || a.roots == b.roots {
+		t.Fatal("fixtures share a mutable certificate cache or trust pool")
+	}
+	first := a.dial(t, false).ConnectionState().PeerCertificates[0]
+	second := b.dial(t, false).ConnectionState().PeerCertificates[0]
+	if first.Equal(second) {
+		t.Fatal("independent proxies served the same leaf certificate for example.com")
+	}
 }
 
 func (e *interceptedEnv) dial(t *testing.T, h2 bool) *tls.Conn {
