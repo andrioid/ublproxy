@@ -166,7 +166,7 @@ environment:
   - UBLPROXY_BLOCKLIST=https://easylist.to/easylist/easylist.txt,https://easylist.to/easylist/easyprivacy.txt
 ```
 
-Authenticated users can add their own subscriptions (EasyList, EasyPrivacy, etc.) via the portal's Subscriptions page, which includes a "Popular Lists" section with one-click buttons.
+Sign in and open **Subscriptions** to compare suggested lists by what they do. Choose **Add** on a list or enter a custom URL. Try one list at a time because lists can overlap. Under **Your subscriptions**, pause a list and reload the affected page to check whether the list caused a problem. Network defaults still apply.
 
 "Refresh all" downloads your enabled subscriptions immediately, even if their cached copies are still fresh. It keeps the last good copy of any list that cannot be downloaded or read completely, skips disabled subscriptions and preserves unrelated cached lists. Downloads are shared by URL, but other users' loaded rules and network-wide loaded rules are not rebuilt. Your next page load uses the refreshed rules. If refreshes overlap for the same URL, the latest refresh started takes priority; an older response cannot replace it, even if the latest refresh fails.
 
@@ -251,16 +251,9 @@ One exact hostname at a time can have a pause on your account. It applies to all
 
 Personal and network element hiding both pause, so ads can reappear. Blocking, HTTPS inspection, scriptlets and URL cleanup keep working. No saved rule or subscription changes. This cannot fix a blocked or broken dismissal script, a notice inside a frame on another hostname, or a page the proxy cannot filter, including on DNS-only devices.
 
-**Remove tracking parameters** is off by default. To enable it for your account, sign in and open **Rules**. The switch takes effect on the next page navigation. Turning it off leaves your custom rules, subscriptions and network settings intact.
+**Upgrading from the Remove tracking parameters switch** removes the saved preference immediately. If you relied on it, the proxy stops removing those eight fields unless your rules or subscriptions already cover them. The upgrade adds no subscription and leaves existing rules and lists intact.
 
-For example, opening `https://shop.example/?item=42&utm_source=mail&gclid=abc` sends `/?item=42` to the shop. The address bar, browsing history and copied links can still include the original parameters. Scripts on the page can read them.
-
-The switch removes these exact, case-sensitive names on GET requests with `Sec-Fetch-Dest: document`.
-
-- Click IDs include `gclid`, `fbclid` and `msclkid`.
-- Campaign tags include `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` and `utm_term`.
-
-Requests from clients that omit that header, embedded frames, scripts and form POSTs are unaffected by the switch. HTTPS requires inspection. The proxy preserves [recognized signed downloads](ADBLOCK_SYNTAX.md#query-parameter-removal). A site can rely on a campaign tag or use another signing format. If a link breaks, turn cleanup off and reopen the original link, or add a personal exception such as `@@||shop.example^$removeparam=utm_source`.
+For broader cleanup, open **Subscriptions → Tracking parameters** and review the list before choosing **Add URL list**. It can affect more requests and parameters than the old switch, block requests and run scriptlets. If a link breaks, pause the list and reopen the original link. For narrower control, add a personal rule such as `$doc,removeparam=utm_source` under **Rules**. The address bar and copied links can still include the parameter. HTTPS requires inspection.
 
 If a network rule removes a parameter a site needs, add a personal exception such as `@@||shop.example^$removeparam=ref` to cancel the matching `ref` rule for that site. Use `@@||shop.example^$removeparam` to exempt the site from all network parameter removal. Other users keep their filtering. Both forms keep HTTPS inspection and ordinary blocking active. See [query parameter removal](ADBLOCK_SYNTAX.md#query-parameter-removal).
 

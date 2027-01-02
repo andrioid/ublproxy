@@ -163,19 +163,3 @@ func (s *Store) SetRuleEnabled(id int64, credentialID string, enabled bool) erro
 	}
 	return nil
 }
-
-// TrackingCleanup reports whether this credential opted in. Missing rows are off.
-func (s *Store) TrackingCleanup(id string) (bool, error) {
-	var enabled bool
-	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM tracking_cleanup WHERE credential_id = ?)", id).Scan(&enabled)
-	return enabled, err
-}
-
-func (s *Store) SetTrackingCleanup(id string, enabled bool) error {
-	query := "DELETE FROM tracking_cleanup WHERE credential_id = ?"
-	if enabled {
-		query = "INSERT INTO tracking_cleanup (credential_id) VALUES (?) ON CONFLICT(credential_id) DO NOTHING"
-	}
-	_, err := s.db.Exec(query, id)
-	return err
-}

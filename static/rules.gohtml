@@ -21,7 +21,7 @@
     <div class="page-header">
       <p class="eyebrow">Personal settings</p>
       <h1 class="page-title">Rules <span class="card-count" id="rules-count"></span></h1>
-      <p class="page-subtitle">Personal rules · Changes affect your traffic only. Network defaults still apply.</p>
+      <p class="page-subtitle">Personal rules · Changes affect your traffic only. Network defaults still apply. <a href="/subscriptions#tracking-links">Find a list for tracking parameters</a>.</p>
     </div>
 
     <section class="card" aria-labelledby="r-title">
@@ -29,7 +29,7 @@
         <h3 class="card-title" id="r-title">Show hidden elements</h3>
         <span class="state-text" id="r-clock"></span>
       </div>
-      <p class="help-text">Page stuck? Reveal hidden notices and ads on one exact hostname across devices using your account. Network blocking stays on.</p>
+      <p class="help-text">Temporarily reveal hidden content on one exact hostname across devices using your account. Ads may reappear. Network blocking stays on.</p>
       <form id="r-form" class="hidden">
         <div class="form-row">
           <label class="field" for="r-host"><span>Website address or hostname</span>
@@ -42,26 +42,15 @@
       <div class="msg" id="r-msg" role="status" style="overflow-wrap:anywhere">Checking status…</div>
       <button type="button" class="btn btn-secondary hidden" id="r-undo">Undo now</button>
       <button type="button" class="btn btn-secondary hidden" id="r-retry">Check status</button>
+      <details id="r-help">
+        <summary>Missing a video or map?</summary>
+        <p class="help-text r-before">If the content loaded but is hidden, you can reveal it. Enter the address of the page you’re viewing. Choose <strong>Show for 10 minutes</strong>, then go back and reload that page.</p>
+        <p class="help-text"><strong>Still missing?</strong> Choose <strong>Undo now</strong> here and reload the page again. A blocked request or a site error may have stopped the content from loading.</p>
+      </details>
       <details>
         <summary>What changes?</summary>
         <p class="help-text">Only the hostname is sent to the proxy. This pauses personal and network element hiding on that host, including other tabs. Other hosts and subdomains keep their settings. Scriptlets and URL cleanup stay active. This requires HTML filtering and cannot restore blocked scripts or help DNS-only devices.</p>
       </details>
-    </section>
-
-    <section class="card" aria-labelledby="cleanup-title">
-      <div class="card-header">
-        <h3 class="card-title" id="cleanup-title">Remove tracking parameters</h3>
-        <div class="item-controls" id="cleanup-toggle">
-          <span class="state-text" id="cleanup-state">Loading…</span>
-        </div>
-      </div>
-      <p class="help-text">When you open a page, remove common click IDs and campaign tags from the request sent to the site. They can still appear in the address bar, history and copied links.</p>
-      <details>
-        <summary>Which parameters?</summary>
-        <p class="help-text">Only <code>gclid</code>, <code>fbclid</code>, <code>msclkid</code>, <code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>, <code>utm_content</code> and <code>utm_term</code>. Applies to GET requests the browser marks as top-level pages. Recognized signed links are skipped. If a link breaks, turn this off and reload. Your other rules and network defaults still apply.</p>
-      </details>
-      <div class="msg" role="status" id="cleanup-msg"></div>
-      <button type="button" class="btn btn-secondary btn-sm hidden" id="cleanup-retry">Retry loading setting</button>
     </section>
 
     <div class="card">
@@ -181,7 +170,7 @@
           deadline = Date.now() + state.seconds * 1000;
           U.hide(form);
           U.show(undo);
-          U.showMsg(msg, 'Reload ' + state.host + ' and dismiss the notice before the timer ends. Reload again after undo or expiry.', 'success');
+          U.showMsg(msg, 'Reload ' + state.host + ' to check the page. If a notice appears, you can dismiss it. Still stuck? Choose Undo now. Reload again after you undo or the timer ends.', 'success');
         } else {
           clock.textContent = '';
           U.hide(undo);
@@ -221,34 +210,6 @@
     window.addEventListener('focus', () => update('GET'));
     setInterval(tick, 1000);
     update('GET');
-  }
-
-  var cleanupPath = '/api/rules/tracking-cleanup';
-  var cleanupState = document.getElementById('cleanup-state');
-  var cleanupMsg = document.getElementById('cleanup-msg');
-  var cleanupRetry = document.getElementById('cleanup-retry');
-  cleanupRetry.addEventListener('click', loadCleanup);
-
-  async function loadCleanup() {
-    U.hide(cleanupRetry);
-    U.clearMsg(cleanupMsg);
-    cleanupState.textContent = 'Loading…';
-    try {
-      var resp = await fetch(cleanupPath, { headers: U.authHeaders() });
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      var setting = await resp.json();
-      if (typeof setting.enabled !== 'boolean') throw new Error('Missing setting');
-      var toggle = U.createToggle(setting.enabled, async function(enabled) {
-        await U.apiPatch(cleanupPath, { enabled: enabled });
-        cleanupState.textContent = enabled ? 'Enabled' : 'Off';
-      }, 'Remove tracking parameters', cleanupMsg);
-      cleanupState.textContent = setting.enabled ? 'Enabled' : 'Off';
-      document.getElementById('cleanup-toggle').appendChild(toggle);
-    } catch (err) {
-      cleanupState.textContent = 'Unavailable';
-      U.showMsg(cleanupMsg, 'Could not load tracking cleanup. Retry to check your setting.', 'error');
-      U.show(cleanupRetry);
-    }
   }
 
   var allRules = [];
@@ -402,7 +363,6 @@
 
   U.authGate(function() {
     initRecovery();
-    loadCleanup();
     loadRules();
   });
 })();

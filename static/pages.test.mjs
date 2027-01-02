@@ -6,21 +6,24 @@ import assert from 'node:assert/strict';
 // POR-02, POR-03, POR-05, ADM-02, ADM-04, RULE-01, RULE-02: local fixtures only, real page handlers.
 function page(name, fetch, admin = false) {
   const elements = new Map(), messages = [];
-  const element = () => ({ focus() { this.focused = true; }, value: '', textContent: '', children: [], style: {}, dataset: {},
+  const element = () => ({ scrollIntoView() { this.scrolled = true; }, focus() { this.focused = true; }, value: '', textContent: '', children: [], style: {}, dataset: {},
     appendChild(child) { this.children.push(child); }, insertBefore(child,before) { this.children.splice(this.children.indexOf(before),0,child); }, setAttribute(k,v) { this[k] = v; },
     addEventListener(k,fn) { this[k] = fn; } });
-  const document = { createElement: element, querySelectorAll: () => [],
+  const html = readFileSync(new URL(`./${name}.gohtml`, import.meta.url), 'utf8');
+  const suggestions = Array.from(html.matchAll(/<button disabled [^>]*data-url="([^"]+)" data-name="([^"]+)"/g),
+    ([,url,name]) => ({...element(), disabled:true, dataset:{url,name}, nextElementSibling:element()}));
+  const document = { createElement: element, querySelectorAll: selector => selector === '.suggest-link' ? suggestions : [],
     getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); } };
   let ready;
   const U = { authHeaders: () => ({}), isAdmin: () => admin, currentUser: () => "current-admin", ruleEffect: () => 'Block matching requests.', setTechnicalText: (el,text) => el.textContent=text,
     show: el => el.hidden = false, hide: el => el.hidden = true,
-    showMsg(el,text,type) { el.textContent = text; messages.push({text,type}); }, clearMsg() {},
+    showMsg(el,text,type) { el.textContent = text; messages.push({text,type}); }, clearMsg(el) { el.textContent = ""; },
     authGate(fn) { ready = fn; }, createToggle: (checked, change) => ({...element(), checked, change}),
     apiPatch: (path, body) => fetch(path, {method:'PATCH', body:JSON.stringify(body)}) };
-  runInNewContext(readFileSync(new URL(`./${name}.gohtml`, import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1], {
-    document, URL, window: { ublproxy: U, addEventListener() {} }, fetch, setInterval() {}, clearInterval() {}
+  runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], {
+    document, URL, window: { ublproxy: U, location: {hash:'#tracking-links'}, addEventListener() {} }, fetch, setInterval() {}, clearInterval() {}
   });
-  return { elements, messages, ready };
+  return { elements, messages, ready, suggestions };
 }
 for (const name of ['rules', 'subscriptions', 'activity', 'users']) {
   for (const failure of ['http', 'connection']) {
@@ -101,30 +104,53 @@ for (const name of ['rules','subscriptions']) {
   });
 }
 
-test('personal cleanup retries loading and saves only the preference', async () => {
+test('Rules offers recovery help and never loads a cleanup preference', async () => {
   const calls = [];
-  let available = false;
-  const p = page('rules', async (path, opts) => {
-    if (path === '/api/rules/recovery') return {ok:true,json:async()=>({host:''})};
-    if (path === '/api/rules') return {ok:true,json:async()=>[]};
-    calls.push([path, opts?.method || 'GET', opts?.body]);
-    return {ok:available, json:async()=>({enabled:false})};
+  const p = page('rules', async path => {
+    calls.push(path);
+    return {ok:true,json:async()=>path === '/api/rules' ? [] : {host:''}};
   });
   await p.ready();
+  assert.deepEqual(calls.sort(), ['/api/rules','/api/rules/recovery']);
+  const html = readFileSync(new URL('./rules.gohtml', import.meta.url), 'utf8');
+  assert.match(html, /Missing a video or map/);
+  assert.doesNotMatch(html, /cleanup-toggle/);
+});
+
+test('RULE-02 suggestions require a choice and respect paused custom subscriptions', async () => {
+  const saved = [], writes = [];
+  const p = page('subscriptions', async (path, opts) => {
+    assert.equal(path, '/api/subscriptions');
+    if (opts.method === 'POST') {
+      const entry = JSON.parse(opts.body);
+      writes.push(entry);
+      saved.push({...entry, id:2, enabled:true});
+    }
+    return {ok:true,json:async()=>saved};
+  });
+  const chat = p.suggestions.find(s => s.dataset.url.endsWith('/easylist-chat.txt'));
+  const cleanup = p.suggestions.find(s => s.dataset.url.endsWith('/LegitimateURLShortener.txt'));
+  assert.ok(chat && cleanup);
+  assert.ok(p.suggestions.every(s => s.disabled));
+  saved.push({id:1,name:'Support',url:chat.dataset.url,enabled:false});
+  await p.ready();
+  assert.equal(p.elements.get('tracking-links')?.scrolled, true);
+  assert.deepEqual(writes, []);
+  assert.equal(chat.disabled, true);
+  assert.match(chat.textContent, /paused/i);
+  assert.equal(cleanup.disabled, false);
+  const input = p.elements.get('sub-url');
+  input.value = 'https://example.test/unfinished';
+  await cleanup.click({preventDefault() {}});
   await new Promise(resolve=>setImmediate(resolve));
-  const retry = p.elements.get('cleanup-retry');
-  assert.equal(retry.hidden, false);
-  available = true;
-  await retry.click();
-  const toggle = p.elements.get('cleanup-toggle').children[0];
-  assert.equal(toggle.checked, false);
-  await toggle.change(true);
-  assert.equal(p.elements.get('cleanup-state').textContent, 'Enabled');
-  assert.deepEqual(calls, [
-    ['/api/rules/tracking-cleanup','GET',undefined],
-    ['/api/rules/tracking-cleanup','GET',undefined],
-    ['/api/rules/tracking-cleanup','PATCH','{"enabled":true}']
-  ]);
+  assert.deepEqual(writes, [{url:cleanup.dataset.url,name:cleanup.dataset.name}]);
+  assert.equal(cleanup.disabled, true);
+  assert.equal(input.value, 'https://example.test/unfinished');
+  assert.match(cleanup.nextElementSibling.textContent, /added/i);
+  saved.pop();
+  await p.ready();
+  assert.equal(cleanup.disabled, false);
+  assert.equal(cleanup.nextElementSibling.textContent, '');
 });
 
 test('site recovery previews and sends only the hostname, then undoes the same pause', async () => {

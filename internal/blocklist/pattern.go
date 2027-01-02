@@ -57,11 +57,10 @@ const (
 // MatchContext provides additional information about a request for evaluating
 // context-dependent filter options like $third-party, $domain, and $script.
 type MatchContext struct {
-	DocumentNavigation bool         // explicit document destination, never inferred from Accept
-	PageDomain         string       // domain of the page that initiated the request (from Referer)
-	ResourceType       ResourceType // type of the network request (0 = unknown, only untyped/exclude-only rules match)
-	Method             string       // HTTP method (GET, POST, etc.) for $method option (empty = match any)
-	Party              Party        // explicit party signal; PartyUnknown falls back to PageDomain comparison
+	PageDomain   string       // domain of the page that initiated the request (from Referer)
+	ResourceType ResourceType // type of the network request (0 = unknown, only untyped/exclude-only rules match)
+	Method       string       // HTTP method (GET, POST, etc.) for $method option (empty = match any)
+	Party        Party        // explicit party signal; PartyUnknown falls back to PageDomain comparison
 
 	// anyType skips resource-type checks entirely. Only used for host-level
 	// checks (CONNECT/SNI) where no request exists yet, preserving the
