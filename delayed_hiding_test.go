@@ -141,3 +141,19 @@ func TestDelayedExcludeOnly(t *testing.T) {
 		}
 	}
 }
+
+// RULE-04: both spellings share one selector in the two rule layers.
+func TestHideOnlyStyleExceptions(t *testing.T) {
+	const action = ":style(display:none!important)"
+	p := selectorProxy(decisionRules("##.app"+action, "site.test##.promo", "site.test##.banner"+action,
+		"site.test#@#.banner"), []string{"site.test#@#.app", "site.test#@#.promo" + action, "site.test##.mine" + action})
+	page := "<html><head></head><body class='app'>article</body></html>"
+	for _, ip := range []string{"owner", "guest"} {
+		got := filtered(t, p, "site.test", ip, page)
+		for sel, want := range map[string]bool{".app": ip == "guest", ".promo": ip == "guest", ".mine": ip == "owner", ".banner": false} {
+			if hidesSelector(got, sel) != want || strings.Contains(got, ":style(") {
+				t.Errorf("%s %s want hidden=%t: %s", ip, sel, want, got)
+			}
+		}
+	}
+}

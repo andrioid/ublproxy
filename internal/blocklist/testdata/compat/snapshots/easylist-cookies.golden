@@ -1,10 +1,10 @@
 lines 29254
-accepted    25658
+accepted    25659
 ignored     943
-unsupported 2653
+unsupported 2652
 malformed   0
 
-accepted/element-hiding                      23220
+accepted/element-hiding                      23221
 accepted/element-hiding-exception            281
 accepted/hostname                            183
 accepted/network                             1507
@@ -15,7 +15,7 @@ ignored/comment                              938
 ignored/header                               1
 unsupported/css-injection                    2
 unsupported/extended-cosmetic                58
-unsupported/procedural-cosmetic              167
+unsupported/procedural-cosmetic              166
 unsupported/scriptlet-unknown                2426
 
 unimplemented scriptlets 9 (name [-> alias target] rules exceptions)

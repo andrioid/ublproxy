@@ -196,9 +196,9 @@ All procedural operators are **not implemented**. Lines containing `#?#` are ski
 
 ### Action Operators
 
-All action operators are **not implemented**, and rules using them are skipped.
+A final `:style(display: none !important;)` attached directly to a supported selector works as ordinary element hiding. For example, `shop.example##.app:style(display:none!important)` is equivalent to `shop.example##.app`. Both spellings work in site exceptions such as `shop.example#@#.app`. The declaration accepts spaces or tabs, ASCII case variations and an optional final semicolon. The proxy emits its own fixed hiding declaration (SEC-05).
 
-- `:style()`, `:remove()`, `:remove-attr()`, `:remove-class()`
+Other `:style()` actions, extra declarations, `:remove()`, `:remove-attr()` and `:remove-class()` remain unsupported. A rule combining a supported action with an unsupported selector such as `:has-text()` is skipped in full. Separate rules are independent, so a list can hide a notice while its overflow rule is skipped. If the page stops scrolling, use **Rules → Show hidden elements** and reload to dismiss the notice.
 
 ## HTML Filters
 

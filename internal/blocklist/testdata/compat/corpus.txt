@@ -1,6 +1,6 @@
 [Adblock Plus 2.0]
 ! Title: ublproxy compatibility corpus
-! Version: 2026.12.30.3
+! Version: 2027.01.02.1
 ! Hand-written entries covering each classification. Not copied from any list.
 ! Bump the version when entries change. See FILTER_COMPATIBILITY.md.
 
@@ -92,3 +92,7 @@ example.com##^script:has-text(html-filter)
 !#if !ext_ublock
 ||not-ublock.example^
 !#endif
+example.com##.app:style(display: none !important;)
+example.com#@#.app:style(display:none!important)
+example.com##.app:style(display:none!important;color:red)
+example.com##.app:has-text(Download):style(display:none!important)

@@ -3,6 +3,7 @@ package blocklist
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ func ValidateElementHidingRule(line string) error {
 	if idx < 0 {
 		return nil
 	}
-	selector := strings.TrimSpace(line[idx+2:])
+	selector := hidingSelector(line[idx+2:])
 	if selector == "" {
 		return errors.New("element hiding rule has no selector")
 	}
@@ -29,6 +30,28 @@ func ValidateElementHidingRule(line string) error {
 		return fmt.Errorf("element hiding selector %q: %w", selector, err)
 	}
 	return nil
+}
+
+// SEC-05: this one action is equivalent to our fixed hiding declaration.
+// Strip it before selector validation and exception matching. Never emit list CSS.
+var hideOnlyAction = regexp.MustCompile(`^:style\([ \t]*(?i:display[ \t]*:[ \t]*none[ \t]*!important)[ \t]*;?[ \t]*\)$`)
+
+func hidingSelector(raw string) string {
+	sel := strings.TrimSpace(raw)
+	i := strings.LastIndex(sel, ":style(")
+	if i < 0 || strings.TrimSpace(sel[:i]) != sel[:i] {
+		return sel
+	}
+	// CSS keywords are ASCII case-insensitive. Go's regexp folds Unicode too.
+	for _, c := range sel[i:] {
+		if c > 127 {
+			return sel
+		}
+	}
+	if hideOnlyAction.MatchString(sel[i:]) {
+		return sel[:i]
+	}
+	return sel
 }
 
 // functionalPseudos are the standard CSS pseudo-classes and pseudo-elements

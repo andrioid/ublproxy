@@ -237,7 +237,7 @@ func compatFixtures(t *testing.T) []compatFixture {
 		},
 		{
 			Name:    "delayed",
-			Rules:   []string{"##.ad-banner", "##.late-popup", "example.com##.late-promo", "example.com##.site-overlay", "##.late-overlay"},
+			Rules:   []string{"##.ad-banner", "##.late-popup", "example.com##.late-promo:style(display: none !important;)", "example.com##.site-overlay", "##.late-overlay"},
 			Delayed: true,
 			Body: compatPage(`#late-box,#site-box{position:relative}.site-overlay,.late-overlay{position:absolute;inset:0;background:#c33}`, compatChrome+
 				`<main id="main">`+article+`<div id="site-box"><button id="read-more">Read more</button></div><div id="late-box"><button id="late-button">Continue</button></div></main>`, map[string]string{
@@ -277,7 +277,7 @@ func compatFixtures(t *testing.T) []compatFixture {
 		},
 		{
 			Name:  "scroll-lock",
-			Rules: []string{"##.ad-banner", "##.cookie-wall"},
+			Rules: []string{"##.ad-banner", "example.com##.cookie-wall:style(display:none!important)", "example.com##body:style(overflow:auto!important)"},
 			Body: compatPage(`main{min-height:3000px}body{overflow:hidden}.cookie-wall{position:fixed;inset:0;background:#333;color:#fff}`, compatChrome+
 				`<main id="main">`+article+`<button id="read-more">Read more</button></main><div class="cookie-wall"><button id="accept">Accept</button></div>`, nil),
 			Probes:     []compatProbe{{Selector: ".cookie-wall", When: "initial", Expect: "hidden"}, {Selector: ".article", When: "initial", Expect: "visible"}},

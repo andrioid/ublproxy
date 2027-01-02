@@ -190,6 +190,7 @@ func TestRecoveryCacheScope(t *testing.T) {
 		{"disable hiding", []string{"##.notice", "read.test##.later"}, []string{"@@||read.test^$elemhide"}, false},
 		{"scriptlet only here", []string{"other.test##.notice", "read.test##+js(set, adsLoaded, true)"}, nil, false},
 		{"generic could match later", []string{"##.notice"}, nil, true},
+		{"hide-only style", []string{"read.test##.notice:style(display:none!important)"}, nil, true},
 		{"delayed site content", nil, []string{"read.test##.later"}, true},
 		{"partial exception", []string{"##.notice", "##.other"}, []string{"read.test#@#.notice"}, true},
 		{"network exception leaves personal rule", []string{"read.test#@#.notice"}, []string{"read.test##.notice"}, true},
